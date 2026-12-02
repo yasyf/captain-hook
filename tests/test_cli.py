@@ -968,10 +968,12 @@ class TestNlpProvisioning:
         # sys.modules["hooks"] does not shadow the hooks package of a later test.
         import sys
 
+        repo_root = Path(__file__).resolve().parent.parent
+
         def purge() -> None:
             for key in [k for k in sys.modules if k == "hooks" or k.startswith("hooks.")]:
                 del sys.modules[key]
-            sys.path[:] = [p for p in sys.path if not (Path(p) / "hooks").is_dir()]
+            sys.path[:] = [p for p in sys.path if Path(p).resolve() == repo_root or not (Path(p) / "hooks").is_dir()]
 
         purge()
         yield
