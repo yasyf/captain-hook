@@ -584,7 +584,7 @@ func TestSweepLogsEachRetirementWithItsTimeAndReason(t *testing.T) {
 
 	for _, want := range []string{
 		"captain: 2026-11-03T21:00:00Z retire worker gone/0: root gone, idle 0s\n",
-		"captain: 2026-11-03T21:00:00Z retire worker cold/0: idle, idle 30m0s\n",
+		"captain: 2026-11-03T21:00:00Z retire worker cold/0: idle, idle 10m0s\n",
 		"captain: 2026-11-03T21:00:00Z retire worker pool/1: spare, idle 2m0s\n",
 		"captain: 2026-11-03T21:00:00Z retire worker large/0: over limit at 513 MiB, idle 1m0s\n",
 	} {

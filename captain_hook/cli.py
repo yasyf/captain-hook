@@ -295,6 +295,8 @@ def dispatch_event(
     caller invokes it once the envelope has been delivered.
     """
     from captain_hook.context import HookContext
+    from captain_hook.harness.cursor.cloud import claim_lazy_init, mark_session_initialized
+    from captain_hook.harness.registry import current_adapter
     from captain_hook.heartbeat import record_heartbeat
     from captain_hook.orca import coordinator_transcript
     from captain_hook.transcripts import (
@@ -308,8 +310,14 @@ def dispatch_event(
     )
     from captain_hook.util import reqenv
 
-    provider = reqenv.provider()
+    provider = current_adapter().provider
     record_heartbeat(event, raw)
+    lazy_init = False
+    if provider == "cursor_cloud":
+        if event is Event.SessionStart:
+            mark_session_initialized(session_dir)
+        elif claim_lazy_init(session_dir):
+            lazy_init = True
     resolved_path = raw.get("agent_transcript_path") or (
         lane_transcript_path(parent, agent_id)
         if event in TOOL_EVENTS and (parent := raw.get("transcript_path")) and (agent_id := raw.get("agent_id"))
@@ -348,6 +356,20 @@ def dispatch_event(
         root_transcript=root_transcript(lane_root, ROOT_TAIL_EVENTS) if lane_root else None,
         root_path=lane_root,
     )
+    if lazy_init:
+        init_raw: dict[str, Any] = {
+            "session_id": raw.get("session_id", ""),
+            "source": "startup",
+            **({"cwd": raw["cwd"]} if raw.get("cwd") else {}),
+        }
+        init_transcript = evidence()
+        try:
+            init_evt = Event.SessionStart.event_class(_raw=init_raw, ctx=ctx.fork(init_transcript))
+            dispatch(Event.SessionStart, init_evt, session_dir=session_dir, advisory=True)
+        except Exception:
+            logger.opt(exception=True).debug("lazy cursor_cloud SessionStart init failed")
+        finally:
+            init_transcript.release()
     evt = event.event_class(_raw=raw, ctx=ctx)
     within_margin = reqenv.deadline_within(SYNC_DEADLINE_MARGIN_SECONDS)
     try:
@@ -361,13 +383,37 @@ def dispatch_event(
         fresh = event.event_class(_raw=raw, ctx=ctx.fork(background_transcript))
         try:
             after_reply(event, fresh, raw, session_dir)
+            if lazy_init and event is not Event.SessionStart:
+                _run_session_start_maintenance(raw)
         finally:
             background_transcript.release()
 
     return envelope, background
 
 
-def after_reply(event: Event, evt: BaseHookEvent, raw: dict[str, Any], session_dir: Path | None) -> None:
+def _run_session_start_maintenance(raw: dict[str, Any]) -> None:
+    try:
+        dispatch_update()
+    except Exception as exc:
+        logger.exception("native update dispatch failed")
+        faults.record("update dispatch", exc, raw.get("cwd"))
+    try:
+        dispatch_launcher_check()
+    except Exception as exc:
+        logger.exception("native launcher check dispatch failed")
+        faults.record("launcher check dispatch", exc, raw.get("cwd"))
+    try:
+        cleanup_stale(exclude=SessionId(sid) if (sid := raw.get("session_id")) else None)
+    except Exception:
+        logger.opt(exception=True).debug("stale-session cleanup on SessionStart failed")
+
+
+def after_reply(
+    event: Event,
+    evt: BaseHookEvent,
+    raw: dict[str, Any],
+    session_dir: Path | None,
+) -> None:
     if event in DISPATCH_EVENTS:
         try:
             dispatch_review(event.name, raw)
@@ -375,26 +421,15 @@ def after_reply(event: Event, evt: BaseHookEvent, raw: dict[str, Any], session_d
             logger.exception("native review dispatch failed")
             faults.record("review dispatch", exc, raw.get("cwd"))
     if event is Event.SessionStart:
-        try:
-            dispatch_update()
-        except Exception as exc:
-            logger.exception("native update dispatch failed")
-            faults.record("update dispatch", exc, raw.get("cwd"))
-        try:
-            dispatch_launcher_check()
-        except Exception as exc:
-            logger.exception("native launcher check dispatch failed")
-            faults.record("launcher check dispatch", exc, raw.get("cwd"))
-        try:
-            cleanup_stale(exclude=SessionId(sid) if (sid := raw.get("session_id")) else None)
-        except Exception:
-            logger.opt(exception=True).debug("stale-session cleanup on SessionStart failed")
+        _run_session_start_maintenance(raw)
     dispatch_async(evt, session_dir)
 
 
 def run_event(state: CliState, event_name: str) -> None:
+    from captain_hook.harness.registry import normalize_event, resolve_event_name, use_dispatch
+
     try:
-        event = Event[event_name]
+        event = resolve_event_name(event_name)
     except KeyError:
         valid = ", ".join(n for e in Event if (n := e.name))
         print(
@@ -419,7 +454,12 @@ def run_event(state: CliState, event_name: str) -> None:
         print(f"Malformed stdin: {e}", file=sys.stderr)
         return
 
-    session_id = raw.get("session_id")
+    if not isinstance(raw, dict):
+        print("Malformed stdin: expected a JSON object", file=sys.stderr)
+        return
+
+    normalized = normalize_event(event_name, raw)
+    session_id = normalized.session_id
     setup_logging(session_id)
 
     session_dir = ensure_session(SessionId(session_id)) if session_id else None
@@ -429,10 +469,10 @@ def run_event(state: CliState, event_name: str) -> None:
     tools = pack_tool_specs(state.discover())
     writer = decision_writer.install()
     try:
-        with client_scope() as client:
+        with use_dispatch(normalized), client_scope() as client:
             client.bind_tool_registry(tools)
-            output, background = dispatch_event(state.root, event, raw, session_dir=session_dir)
-            output = attributed(event, raw, output)
+            output, background = dispatch_event(state.root, normalized.event, normalized.raw, session_dir=session_dir)
+            output = attributed(normalized.event, normalized.raw, output)
             if output:
                 print(envelope_text(output), flush=True)
             background()
@@ -541,7 +581,9 @@ def hook_message_first_line(hook: RegisteredHook) -> str:
     return (text.splitlines() or [""])[0]
 
 
-def run_tests(json_output: bool = False) -> None:
+def run_tests(
+    json_output: bool = False, *, provider: Literal["claude", "codex", "cursor", "cursor_cloud"] = "claude"
+) -> None:
     from captain_hook.app import _state
     from captain_hook.testing.helpers import run_inline_tests
 
@@ -569,7 +611,7 @@ def run_tests(json_output: bool = False) -> None:
         for exemption in hook_lint.lint_exemptions(hook_dirs):
             print(f"  EXEMPT {exemption}")
 
-    results = run_inline_tests()
+    results = run_inline_tests(provider=provider)
     if not results:
         if load_errors or findings:
             if not json_output:
@@ -680,8 +722,19 @@ def search_guard() -> None:
 
 @cli.command()
 @click.option("--json", "json_output", is_flag=True, default=False, help="Emit one JSON record per test (CI mode)")
+@click.option(
+    "--provider",
+    type=click.Choice(["claude", "codex", "cursor", "cursor_cloud"]),
+    default="claude",
+    show_default=True,
+    help="Harness provider to simulate when running inline tests",
+)
 @click.pass_obj
-def test(state: CliState, json_output: bool) -> None:
+def test(
+    state: CliState,
+    json_output: bool,
+    provider: Literal["claude", "codex", "cursor", "cursor_cloud"],
+) -> None:
     """Run inline tests from the project's own hooks in .claude/hooks (or --hooks).
 
     Only the repo's own hooks are tested here. The wheel builtins are tested by captain-hook itself,
@@ -689,7 +742,7 @@ def test(state: CliState, json_output: bool) -> None:
     so live machine state never leaks into fixtures.
     """
     state.discover(scope="hooks")
-    run_tests(json_output=json_output)
+    run_tests(json_output=json_output, provider=provider)
 
 
 @cli.command(name="lint")

@@ -43,7 +43,7 @@ from captain_hook.testing.session_cache import SessionCache
 from captain_hook.testing.snapshots import fixture_transcript
 from captain_hook.testing.types import Allow, Ask, Block, FileFixture, Input, Rewrite, TranscriptFixture, Warn
 from captain_hook.transcripts import lift_session, load_transcript
-from captain_hook.types import Event, HookResult, Tool
+from captain_hook.types import Action, Event, HookResult, Tool
 from captain_hook.util import reqenv
 
 if TYPE_CHECKING:
@@ -883,11 +883,36 @@ def fresh_tickets(seeds: list[Ticket] | None) -> None:
 def approves(event: Event, result: HookResult | None) -> bool:
     """Whether *result* renders as a ``PreToolUse`` approval, which lets the call skip the permission mode."""
     envelope = format_output(event, result) if result is not None and event is Event.PreToolUse else None
-    return isinstance(envelope, dict) and envelope["hookSpecificOutput"].get("permissionDecision") == "allow"
+    if not isinstance(envelope, dict):
+        return False
+    specific = envelope.get("hookSpecificOutput")
+    return isinstance(specific, dict) and specific.get("permissionDecision") == "allow"
 
 
-def run_inline_tests() -> list[tuple[str, str, bool, str]]:
+def validate_cursor_envelope(event: Event, result: HookResult, envelope: Any, hook_name: str) -> None:
+    if envelope is None:
+        return
+    assert isinstance(envelope, dict), (
+        f"[{hook_name}] Cursor envelope must be a JSON object, got {type(envelope).__name__}"
+    )
+    assert "hookSpecificOutput" not in envelope, f"[{hook_name}] Cursor envelope leaked Claude hookSpecificOutput"
+    json.dumps(envelope)
+    if event is Event.PreToolUse:
+        assert envelope.get("permission") in ("allow", "deny", "ask"), (
+            f"[{hook_name}] Cursor PreToolUse envelope missing valid permission: {envelope!r}"
+        )
+    elif event is Event.UserPromptSubmit and result.action is Action.block:
+        assert envelope.get("continue") is False, (
+            f"[{hook_name}] Cursor beforeSubmitPrompt block must set continue=False"
+        )
+    elif event in (Event.Stop | Event.SubagentStop) and result.action is Action.block and result.message:
+        assert "followup_message" in envelope, f"[{hook_name}] Cursor stop block must emit followup_message"
+
+
+def run_inline_tests(*, provider: reqenv.Provider = "claude") -> list[tuple[str, str, bool, str]]:
     from captain_hook.app import _state, is_planning_agent_skip
+    from captain_hook.harness.cursor.common import to_cursor_wire
+    from captain_hook.harness.registry import adapter_for, use_dispatch
 
     results: list[tuple[str, str, bool, str]] = []
 
@@ -905,7 +930,10 @@ def run_inline_tests() -> list[tuple[str, str, bool, str]]:
                         # shape, e.g. WebFetch/WebSearch). No Tool condition => pure inference.
                         spec_tools = [p for c in entry.spec.only_if if isinstance(c, Tool) for p in c.names]
                         fresh_tickets(key.tickets)
-                        with hermetic_request(key.env, key.cwd, key.session_id):
+                        effective_env = ({"CAPT_HOOK_PROVIDER": provider} if provider != "claude" else {}) | (
+                            key.env or {}
+                        )
+                        with hermetic_request(effective_env, key.cwd, key.session_id):
                             evt = input_to_event(
                                 next(iter(entry.spec.events)),
                                 key,
@@ -913,26 +941,48 @@ def run_inline_tests() -> list[tuple[str, str, bool, str]]:
                                 if spec_tools
                                 else None,
                             )
+                            active_provider = reqenv.provider()
+                            normalized = None
+                            if active_provider in ("cursor", "cursor_cloud"):
+                                cursor_event_name, wire_raw = to_cursor_wire(evt.event, evt._raw)
+                                normalized = adapter_for(active_provider).normalize(cursor_event_name, wire_raw)
+                                evt = evt.event.event_class(_raw=normalized.raw, ctx=evt.ctx)
                             with (
                                 home_env(evt.__dict__.get("_home_dir") or str(scratch_home)),
                                 stubbed_commands(key.commands),
                             ):
-                                hook_result = (
-                                    execute_hook(entry, evt)
-                                    if matches_conditions(entry.spec, evt)
-                                    and not is_planning_agent_skip(entry.spec, evt)
-                                    else None
-                                )
-                        assert_result(hook_result, expected, entry.name)
-                        assert not approves(evt.event, hook_result) or (
-                            isinstance(expected, Allow) and expected.explicit
-                        ), (
-                            f"[{entry.name}] answers permissionDecision allow on a call its test does not mark "
-                            "Allow(explicit=True); a rewrite or a warn leaves the call to the permission mode"
-                        )
-                        assert hook_result is None or not (copy := result_violations(hook_result)), (
-                            f"[{entry.name}] message misses the copy bar: {'; '.join(copy)}"
-                        )
+                                if normalized is not None:
+                                    with use_dispatch(normalized):
+                                        hook_result = (
+                                            execute_hook(entry, evt)
+                                            if matches_conditions(entry.spec, evt)
+                                            and not is_planning_agent_skip(entry.spec, evt)
+                                            else None
+                                        )
+                                        if hook_result is not None:
+                                            validate_cursor_envelope(
+                                                evt.event,
+                                                hook_result,
+                                                format_output(evt.event, hook_result, context=normalized),
+                                                entry.name,
+                                            )
+                                else:
+                                    hook_result = (
+                                        execute_hook(entry, evt)
+                                        if matches_conditions(entry.spec, evt)
+                                        and not is_planning_agent_skip(entry.spec, evt)
+                                        else None
+                                    )
+                            assert_result(hook_result, expected, entry.name)
+                            assert not approves(evt.event, hook_result) or (
+                                isinstance(expected, Allow) and expected.explicit
+                            ), (
+                                f"[{entry.name}] answers permissionDecision allow on a call its test does not mark "
+                                "Allow(explicit=True); a rewrite or a warn leaves the call to the permission mode"
+                            )
+                            assert hook_result is None or not (copy := result_violations(hook_result)), (
+                                f"[{entry.name}] message misses the copy bar: {'; '.join(copy)}"
+                            )
                     elif jsonl := SessionCache.for_root().load(key):
                         with hermetic_request(), home_env(str(scratch_home)):
                             replays = list(replay_session(entry, jsonl))

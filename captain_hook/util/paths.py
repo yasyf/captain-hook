@@ -56,7 +56,11 @@ def resolve_long_running_state() -> Path:
 
 
 def resolve_project_dir() -> str | None:
-    return reqenv.getenv("CLAUDE_PROJECT_DIR") or reqenv.getenv("FACTORY_PROJECT_DIR")
+    return (
+        reqenv.getenv("CLAUDE_PROJECT_DIR")
+        or reqenv.getenv("FACTORY_PROJECT_DIR")
+        or reqenv.getenv("CURSOR_PROJECT_DIR")
+    )
 
 
 def resolve_cache_home() -> Path:

@@ -106,6 +106,7 @@ PINNED_EXPORTS: tuple[str, ...] = (
     "GlobCall",
     "GrepCall",
     "HOST_EVENTS",
+    "Harness",
     "Headless",
     "HookContext",
     "HookResponse",

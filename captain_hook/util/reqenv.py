@@ -135,9 +135,25 @@ _OVERRIDES: ContextVar[RequestOverrides | None] = ContextVar("captain_hook_reque
 _ABANDONED: ContextVar[Cutoff | None] = ContextVar("captain_hook_abandoned", default=None)
 
 
+type Provider = Literal["claude", "codex", "cursor", "cursor_cloud"]
+
+PROVIDERS: frozenset[str] = frozenset({"claude", "codex", "cursor", "cursor_cloud"})
+CURSOR_CLOUD_ENV_KEYS = ("CURSOR_AGENT_SOCKET",)
+CURSOR_ENV_KEYS = (
+    "CURSOR_VERSION",
+    "CURSOR_PROJECT_DIR",
+    "CURSOR_TRANSCRIPT_PATH",
+    "CURSOR_PLUGIN_ROOT",
+    "CURSOR_CODE_REMOTE",
+    "CURSOR_CONVERSATION_ID",
+    "CURSOR_AGENT",
+)
+_UNSET = object()
+
+
 def is_whitelisted(key: str) -> bool:
     return key in {"XDG_CACHE_HOME", "CEREBRAS_API_KEY"} or key.startswith(
-        ("CAPT_HOOK_", "CAPTAIN_HOOK_", "HOOKS_", "CLAUDE_", "FACTORY_", "ORCA_")
+        ("CAPT_HOOK_", "CAPTAIN_HOOK_", "HOOKS_", "CLAUDE_", "FACTORY_", "ORCA_", "CURSOR_")
     )
 
 
@@ -195,14 +211,23 @@ def getenv[T](key: str, default: str | T | None = None) -> str | T | None:
     return os.environ.get(key, default)
 
 
-def provider() -> Literal["claude", "codex"]:
-    match getenv("CAPT_HOOK_PROVIDER", "claude"):
-        case "claude":
-            return "claude"
-        case "codex":
-            return "codex"
-        case value:
-            raise ValueError(f"unsupported hook provider: {value!r}")
+def provider() -> Provider:
+    explicit = getenv("CAPT_HOOK_PROVIDER", _UNSET)
+    if explicit is not _UNSET:
+        match explicit:
+            case "claude" | "codex" | "cursor" | "cursor_cloud":
+                return explicit
+            case value:
+                raise ValueError(f"unsupported hook provider: {value!r}")
+    if any(getenv(key) for key in CURSOR_CLOUD_ENV_KEYS):
+        return "cursor_cloud"
+    if any(getenv(key) for key in CURSOR_ENV_KEYS):
+        return "cursor"
+    return "claude"
+
+
+def is_explicit_provider() -> bool:
+    return getenv("CAPT_HOOK_PROVIDER", _UNSET) is not _UNSET
 
 
 def env_map() -> Mapping[str, str]:

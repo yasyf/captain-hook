@@ -24,6 +24,8 @@ captain-hook/
 ├── .github/            # CI (pytest, go test, wheel smoke test), docs deploy, and release workflows
 ├── .claude/            # This repo's own hook wiring, settings, and the fragments this guide renders from
 ├── .claude-plugin/     # Marketplace manifest publishing this repo's skills as a Claude Code plugin
+├── .cursor-plugin/     # Native Cursor plugin manifest pointing at bundled skills and Cursor hooks
+├── hooks/              # Native Cursor hooks configuration (`cursor-hooks.json`)
 ├── .superset/          # Superset devbox config for this repo
 ├── go.mod / go.sum     # Go module for capt-hookd and its daemon internals
 ├── hatch_build.py      # Hatchling build hook — regenerates the ast-grep language tables

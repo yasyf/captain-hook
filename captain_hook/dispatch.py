@@ -800,7 +800,9 @@ def denies(envelope: Envelope | None) -> bool:
     return (
         specific.get("permissionDecision") == "deny"
         or decision.get("behavior") == "deny"
-        or envelope.get("decision") == "block"
+        or envelope.get("decision") in ("block", "deny")
+        or envelope.get("permission") == "deny"
+        or envelope.get("continue") is False
     )
 
 

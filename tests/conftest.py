@@ -98,6 +98,9 @@ def clean_state(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Mo
     monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
     monkeypatch.delenv("ORCA_TERMINAL_HANDLE", raising=False)
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ATTENDED", raising=False)
+    monkeypatch.delenv("CAPT_HOOK_PROVIDER", raising=False)
+    for key in [k for k in os.environ if k.startswith("CURSOR_")]:
+        monkeypatch.delenv(key, raising=False)
     config_dir = tmp_path_factory.mktemp("claude-config")
     (config_dir / "plugins").mkdir()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_dir))
@@ -125,6 +128,9 @@ def clear_global_caches():
     READY_BACKENDS.clear()
     decisions.reset_cached_log()
     heartbeat.reset_cached_log()
+    from captain_hook.harness.cursor.cloud import clear_socket_cache
+
+    clear_socket_cache()
     yield
     for cached in caches:
         cached.cache_clear()
@@ -134,6 +140,7 @@ def clear_global_caches():
     READY_BACKENDS.clear()
     decisions.reset_cached_log()
     heartbeat.reset_cached_log()
+    clear_socket_cache()
 
 
 @pytest.fixture(autouse=True)

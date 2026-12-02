@@ -149,6 +149,7 @@ reference:
       - FromTeammate
       - FreshSession
       - Headless
+      - Harness
       - RewritingExistingPlan
       - ScratchPath
       - EditedSource
