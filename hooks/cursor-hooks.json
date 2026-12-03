@@ -6,6 +6,16 @@
         "command": "\"${CURSOR_PLUGIN_ROOT}/captain_hook/bin/hook\" run preToolUse"
       }
     ],
+    "beforeShellExecution": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/captain_hook/bin/hook\" run beforeShellExecution"
+      }
+    ],
+    "beforeMCPExecution": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/captain_hook/bin/hook\" run beforeMCPExecution"
+      }
+    ],
     "postToolUse": [
       {
         "command": "\"${CURSOR_PLUGIN_ROOT}/captain_hook/bin/hook\" run postToolUse"

@@ -138,6 +138,8 @@ _ABANDONED: ContextVar[Cutoff | None] = ContextVar("captain_hook_abandoned", def
 type Provider = Literal["claude", "codex", "cursor", "cursor_cloud"]
 
 PROVIDERS: frozenset[str] = frozenset({"claude", "codex", "cursor", "cursor_cloud"})
+_LIVE_AGENT_SOCKET = "/run/cursor/api.sock"
+DEFAULT_AGENT_SOCKET = _LIVE_AGENT_SOCKET
 CURSOR_CLOUD_ENV_KEYS = ("CURSOR_AGENT_SOCKET",)
 CURSOR_ENV_KEYS = (
     "CURSOR_VERSION",
@@ -147,6 +149,7 @@ CURSOR_ENV_KEYS = (
     "CURSOR_CODE_REMOTE",
     "CURSOR_CONVERSATION_ID",
     "CURSOR_AGENT",
+    "CURSOR_TRACE_ID",
 )
 _UNSET = object()
 
@@ -211,6 +214,14 @@ def getenv[T](key: str, default: str | T | None = None) -> str | T | None:
     return os.environ.get(key, default)
 
 
+def _default_cursor_socket_exists() -> bool:
+    if DEFAULT_AGENT_SOCKET == _LIVE_AGENT_SOCKET and (
+        os.environ.get("CAPT_HOOK_TEST_NO_LIVE") == "1" or "PYTEST_CURRENT_TEST" in os.environ
+    ):
+        return False
+    return os.path.exists(DEFAULT_AGENT_SOCKET)
+
+
 def provider() -> Provider:
     explicit = getenv("CAPT_HOOK_PROVIDER", _UNSET)
     if explicit is not _UNSET:
@@ -219,7 +230,7 @@ def provider() -> Provider:
                 return explicit
             case value:
                 raise ValueError(f"unsupported hook provider: {value!r}")
-    if any(getenv(key) for key in CURSOR_CLOUD_ENV_KEYS):
+    if any(getenv(key) for key in CURSOR_CLOUD_ENV_KEYS) or _default_cursor_socket_exists():
         return "cursor_cloud"
     if any(getenv(key) for key in CURSOR_ENV_KEYS):
         return "cursor"
