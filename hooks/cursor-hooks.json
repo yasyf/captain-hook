@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/captain_hook/bin/hook\" run preToolUse"
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/captain_hook/bin/hook\" run postToolUse"
+      }
+    ],
+    "postToolUseFailure": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/captain_hook/bin/hook\" run postToolUseFailure"
+      }
+    ],
+    "beforeSubmitPrompt": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/captain_hook/bin/hook\" run beforeSubmitPrompt"
+      }
+    ],
+    "stop": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/captain_hook/bin/hook\" run stop",
+        "loop_limit": null
+      }
+    ],
+    "subagentStart": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/captain_hook/bin/hook\" run subagentStart"
+      }
+    ],
+    "subagentStop": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/captain_hook/bin/hook\" run subagentStop",
+        "loop_limit": null
+      }
+    ],
+    "sessionStart": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/captain_hook/bin/hook\" run sessionStart"
+      }
+    ],
+    "sessionEnd": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/captain_hook/bin/hook\" run sessionEnd"
+      }
+    ],
+    "preCompact": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/captain_hook/bin/hook\" run preCompact"
+      }
+    ]
+  }
+}

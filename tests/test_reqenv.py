@@ -31,6 +31,8 @@ class TestWhitelist:
             "XDG_CACHE_HOME",
             "CEREBRAS_API_KEY",
             "ORCA_TERMINAL_HANDLE",
+            "CURSOR_VERSION",
+            "CURSOR_AGENT_SOCKET",
         ],
     )
     def test_prefixed_and_exact_keys_are_whitelisted(self, key: str) -> None:
@@ -70,7 +72,7 @@ class TestGetenv:
 
 
 class TestProvider:
-    @pytest.mark.parametrize("value", ["claude", "codex"])
+    @pytest.mark.parametrize("value", ["claude", "codex", "cursor", "cursor_cloud"])
     def test_reads_explicit_request_provider(self, value: str) -> None:
         with reqenv.use_request(overrides({"CAPT_HOOK_PROVIDER": value})):
             assert reqenv.provider() == value

@@ -85,7 +85,17 @@ class ProductRuntime:
 
     def guarded(self, request: EventRequest) -> bool:
         """Whether *request* takes the reserved lane: the client flagged it, or the loaded registry guards its event."""
-        return request.mandatory or request.event in self._guarded_events.get(request.root, frozenset())
+        if request.mandatory:
+            return True
+        guarded = self._guarded_events.get(request.root, frozenset())
+        if request.event in guarded:
+            return True
+        from captain_hook.harness.registry import resolve_event_name
+
+        try:
+            return resolve_event_name(request.event).name in guarded
+        except KeyError:
+            return False
 
     def dispatch(self, request: EventRequest) -> tuple[EventResponse, Background | None]:
         started = time.perf_counter()
@@ -112,8 +122,10 @@ class ProductRuntime:
     def _respond(
         self, request: EventRequest, abandoned: list[str], warmups: list[str]
     ) -> tuple[EventResponse, Background | None]:
+        from captain_hook.harness.registry import normalize_event, resolve_event_name, use_dispatch
+
         try:
-            event = Event[request.event]
+            event = resolve_event_name(request.event)
         except KeyError:
             return EventResponse(
                 stderr=f"Invalid event type: {request.event!r}. Valid event names are: {EVENT_NAMES}\n",
@@ -128,9 +140,10 @@ class ProductRuntime:
             raw = None
             parse_error = exc
         raw_dict = cast(dict[str, Any], raw) if isinstance(raw, dict) else None
-        session_id = raw_dict.get("session_id") if raw_dict is not None else None
-        session_id = session_id if isinstance(session_id, str) else None
-        note_session(session_id)
+        initial_session_id = (
+            (raw_dict.get("session_id") or raw_dict.get("conversation_id")) if raw_dict is not None else None
+        ) or request.env.get("CURSOR_CONVERSATION_ID")
+        initial_session_id = initial_session_id if isinstance(initial_session_id, str) and initial_session_id else None
         scoped = _ScopedRequest(
             env=request.env,
             cwd=request.cwd,
@@ -138,23 +151,47 @@ class ProductRuntime:
             deadline_unix_ms=request.deadline_unix_ms,
             abandon=request.abandon,
         )
-        with request_scope(scoped, session_id) as buffers:
+        with request_scope(scoped, initial_session_id) as buffers:
             if parse_error is not None:
+                note_session(initial_session_id)
                 buffers.stderr.write(f"Malformed stdin: {parse_error}\n")
                 return self._response(buffers), None
+            normalized = normalize_event(request.event, raw_dict) if raw_dict is not None else None
+            session_id = normalized.session_id if normalized is not None else initial_session_id
+            note_session(session_id)
+            dispatch_raw = normalized.raw if normalized is not None else raw
+            dispatch_event_kind = normalized.event if normalized is not None else event
             try:
-                background, guard = self._dispatch(request, event, raw, session_id, buffers)
+                if normalized is not None:
+                    with use_dispatch(normalized):
+                        if session_id != initial_session_id and (bound := reqenv.current()) is not None:
+                            with reqenv.use_request(replace(bound, session_id=session_id or "")):
+                                background, guard = self._dispatch(
+                                    request, dispatch_event_kind, dispatch_raw, session_id, buffers
+                                )
+                        else:
+                            background, guard = self._dispatch(
+                                request, dispatch_event_kind, dispatch_raw, session_id, buffers
+                            )
+                else:
+                    background, guard = self._dispatch(
+                        request, dispatch_event_kind, dispatch_raw, session_id, buffers
+                    )
             except SystemExit as exc:
                 return self._response(buffers, exit_code=_exit_code(exc.code)), None
             except EvidenceIncomplete as exc:
                 if fails_open(exc):
                     warning = (
-                        tally_fail_open(event, session_id, [f"{ALL_HOOKS}: {exc.status}: {exc.reason}"])
+                        tally_fail_open(
+                            dispatch_event_kind, session_id, [f"{ALL_HOOKS}: {exc.status}: {exc.reason}"]
+                        )
                         if session_id
                         else None
                     )
                     envelope = attributed(
-                        event, raw_dict or {}, fail_open_envelope(event, warning) if warning else None
+                        dispatch_event_kind,
+                        dispatch_raw if isinstance(dispatch_raw, dict) else {},
+                        fail_open_envelope(dispatch_event_kind, warning) if warning else None,
                     )
                     return EventResponse(stdout=envelope_text(envelope) + "\n" if envelope else ""), None
                 logger.opt(exception=True).error("dispatch failed")

@@ -48,6 +48,7 @@ from captain_hook.conditions import Commits as Commits
 from captain_hook.conditions import EditedSource as EditedSource
 from captain_hook.conditions import FreshSession as FreshSession
 from captain_hook.conditions import FromTeammate as FromTeammate
+from captain_hook.conditions import Harness as Harness
 from captain_hook.conditions import Headless as Headless
 from captain_hook.conditions import Redirects as Redirects
 from captain_hook.conditions import RewritingExistingPlan as RewritingExistingPlan

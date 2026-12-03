@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import Future, wait
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from loguru import logger
 
@@ -13,12 +13,13 @@ from captain_hook.envelopes import (
     Envelope as Envelope,
 )
 from captain_hook.envelopes import (
-    block_permission_envelope,
-    join_block_messages,
-)
-from captain_hook.envelopes import (
     envelope_text as envelope_text,
 )
+from captain_hook.envelopes import (
+    join_block_messages,
+)
+from captain_hook.harness.claude_code import format_permission_decision as format_permission_decision
+from captain_hook.harness.registry import NormalizedEvent, current_adapter, current_dispatch
 from captain_hook.types import Action, Event, HookResult, HookSpec, RegisteredHook
 from captain_hook.util import reqenv
 
@@ -62,78 +63,15 @@ def settled(future: Future[HookResult | None], margin: float) -> bool:
     return bool(done)
 
 
-def format_permission_decision(result: HookResult) -> dict[str, Any] | None:
-    match result.action:
-        case Action.allow:
-            decision: dict[str, Any] = {"behavior": "allow"}
-        case Action.rewrite:
-            decision = {"behavior": "allow", "updatedInput": result.updated_input}
-        case Action.block:
-            decision = {"behavior": "deny"} | ({"message": result.message} if result.message else {})
-        case Action.warn:
-            return None
-    return {"hookSpecificOutput": {"hookEventName": Event.PermissionRequest.name, "decision": decision}}
+def format_output(event: Event, result: HookResult, *, context: NormalizedEvent | None = None) -> Envelope | None:
+    """Render a ``HookResult`` as the stdout the active harness expects for *event*.
 
-
-def format_output(event: Event, result: HookResult) -> Envelope | None:
-    """Render a ``HookResult`` as the stdout Claude Code expects for *event*.
-
-    Every event takes a JSON envelope except ``PreCompact``, whose schema has no
-    ``hookSpecificOutput``: Claude Code appends each successful hook's raw trimmed stdout to the
-    compaction's custom instructions, so a non-block result renders as its plain message. The host-fired
-    ``ResourcePressure`` takes only the proceed acknowledgement capt-hookd parses: a warn or allow renders it,
-    anything else renders nothing.
-
-    Only an ``allow`` grants permission. A ``warn`` is pure ``additionalContext``, and a ``rewrite`` is
-    ``updatedInput`` alone, so Claude Code's permission rules and mode judge the rewritten call; a rewrite
-    another hook approved (``approve=True``) carries that approval.
-
-    Codex fails a hook whose envelope its schema does not name. It takes ``updatedInput`` only beside
-    ``permissionDecision: allow`` and reads a ``PostToolUse`` or ``UserPromptSubmit`` block from the
-    top-level ``decision``, so under ``CAPT_HOOK_PROVIDER=codex`` an allow carries no approval, a rewrite
-    always does, and those two events block the way ``Stop`` does.
+    Delegates to the active harness adapter (``claude``, ``codex``, ``cursor``, or
+    ``cursor_cloud``). Claude Code remains the default when no provider override or
+    Cursor environment markers are present.
     """
-    codex = reqenv.provider() == "codex"
-    if event is Event.ResourcePressure:
-        return {"decision": "proceed"} if result.action in (Action.warn, Action.allow) else None
-    if event in (Event.Stop | Event.SubagentStop):
-        return {"decision": "block", "reason": result.message} if result.action is not Action.allow else None
-    if event is Event.PreCompact:
-        return {"decision": "block", "reason": result.message} if result.action is Action.block else result.message
-    if event is Event.PermissionRequest:
-        return format_permission_decision(result)
-    if event is Event.MessageDisplay:
-        return (
-            {"hookSpecificOutput": {"hookEventName": event.name, "displayContent": result.message}}
-            if result.action is Action.rewrite
-            else None
-        )
-    if codex and event in (Event.PostToolUse | Event.UserPromptSubmit) and result.action is Action.block:
-        return {"decision": "block", "reason": result.message}
-
-    approval = {"permissionDecision": "allow"}
-    match result.action:
-        case Action.block:
-            return block_permission_envelope(event.name, result.message)
-        case Action.warn:
-            return {"hookSpecificOutput": {"hookEventName": event.name, "additionalContext": result.message}}
-        case Action.allow:
-            return {
-                "hookSpecificOutput": {
-                    "hookEventName": event.name,
-                    **({} if codex else approval),
-                    **({"additionalContext": result.message} if result.message else {}),
-                }
-            }
-        case Action.rewrite:
-            return {
-                "hookSpecificOutput": {
-                    "hookEventName": event.name,
-                    **(approval if codex or result.approve else {}),
-                    "updatedInput": result.updated_input,
-                    **({"additionalContext": result.note} if result.note else {}),
-                }
-            }
+    resolved_context = current_dispatch() if context is None else context
+    return current_adapter().format_output(event, result, context=resolved_context)
 
 
 def combine(
@@ -169,6 +107,7 @@ def combine(
     approval: HookResult | None = None
     rewrite: HookResult | None = None
     blocked = False
+    hard_blocked = False
     blocks: list[str] = []
     warns: list[str] = []
     deny_advisories: list[str] = []
@@ -191,8 +130,10 @@ def combine(
         if result is not None and result.system_message:
             notices.append(result.system_message)
         match result:
-            case HookResult(action=Action.block, message=msg):
+            case HookResult(action=Action.block, message=msg, confirm=confirm):
                 blocked = True
+                if not confirm:
+                    hard_blocked = True
                 if msg:
                     blocks.append(msg)
             case HookResult(action=Action.rewrite) as r if rewrite is None:
@@ -209,7 +150,12 @@ def combine(
     envelope: Envelope | None = None
     if blocked:
         envelope = format_output(
-            event, HookResult(action=Action.block, message=join_block_messages(blocks, deny_advisories))
+            event,
+            HookResult(
+                action=Action.block,
+                message=join_block_messages(blocks, deny_advisories),
+                confirm=not hard_blocked,
+            ),
         )
     elif (winner := rewrite or approval) is not None:
         if rewrite and approval:
@@ -223,6 +169,6 @@ def combine(
         envelope = format_output(event, winner)
     elif warns:
         envelope = format_output(event, HookResult(action=Action.warn, message="\n\n".join(warns)))
-    if not notices or event is Event.PreCompact:
-        return envelope
-    return (envelope or {}) | {"systemMessage": "\n\n".join(notices)}
+    adapter = current_adapter()
+    envelope = adapter.finalize_envelope(event, envelope, context=current_dispatch())
+    return adapter.attach_notices(event, envelope, notices)

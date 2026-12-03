@@ -52,6 +52,7 @@ EXPORTS: dict[str, str] = {
     "EditedSource": "captain_hook.conditions",
     "FreshSession": "captain_hook.conditions",
     "FromTeammate": "captain_hook.conditions",
+    "Harness": "captain_hook.conditions",
     "Headless": "captain_hook.conditions",
     "Redirects": "captain_hook.conditions",
     "RewritingExistingPlan": "captain_hook.conditions",

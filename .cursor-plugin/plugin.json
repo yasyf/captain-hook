@@ -1,0 +1,22 @@
+{
+  "name": "captain-hook",
+  "displayName": "Captain Hook",
+  "version": "12.121.92",
+  "description": "Declarative hook framework and skills for Cursor and Claude Code: bootstrap gates and nudges from a repo's conventions, and translate style guides into enforced StyleRules.",
+  "author": {
+    "name": "Yasyf Mohamedali",
+    "email": "yasyfm@gmail.com"
+  },
+  "homepage": "https://yasyf.github.io/captain-hook/",
+  "repository": "https://github.com/yasyf/captain-hook",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "keywords": [
+    "cursor",
+    "claude-code",
+    "hooks",
+    "guardrails",
+    "styleguide"
+  ],
+  "skills": "./captain_hook/skills/",
+  "hooks": "./hooks/cursor-hooks.json"
+}

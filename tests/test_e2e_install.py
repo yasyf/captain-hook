@@ -14,11 +14,13 @@ from captain_hook.testing.helpers import mock_stop_event, mock_tool_event, mock_
 from captain_hook.types import Event
 from tests.helpers import run_cli
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
 
 def purge_hooks_modules() -> None:
     for k in [k for k in sys.modules if k == "hooks" or k.startswith("hooks.")]:
         del sys.modules[k]
-    sys.path[:] = [p for p in sys.path if not (Path(p) / "hooks").is_dir()]
+    sys.path[:] = [p for p in sys.path if Path(p).resolve() == REPO_ROOT or not (Path(p) / "hooks").is_dir()]
 
 
 @pytest.fixture(autouse=True)

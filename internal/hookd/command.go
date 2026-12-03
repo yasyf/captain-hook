@@ -271,7 +271,7 @@ func skipMandatory(stdout, stderr io.Writer, event, kind string) int {
 }
 
 func requestTimeout(event string) time.Duration {
-	if event == "UserPromptSubmit" {
+	if event == "UserPromptSubmit" || event == "beforeSubmitPrompt" {
 		return promptRequestTimeout
 	}
 	return defaultRequestTimeout
@@ -322,12 +322,17 @@ func deniesCall(stdout string) bool {
 				Behavior string `json:"behavior"`
 			} `json:"decision"`
 		} `json:"hookSpecificOutput"`
+		Permission string `json:"permission"`
+		Continue   *bool  `json:"continue"`
 	}
 	if json.Unmarshal([]byte(stdout), &envelope) != nil {
 		return false
 	}
 	output := envelope.HookSpecificOutput
-	return output.PermissionDecision == "deny" || output.Decision.Behavior == "deny"
+	return output.PermissionDecision == "deny" ||
+		output.Decision.Behavior == "deny" ||
+		envelope.Permission == "deny" ||
+		(envelope.Continue != nil && !*envelope.Continue)
 }
 
 func eventRequest(event string, stdin io.Reader) (wireproto.EventRequest, error) {
@@ -339,15 +344,20 @@ func eventRequest(event string, stdin io.Reader) (wireproto.EventRequest, error)
 		return wireproto.EventRequest{}, fmt.Errorf("capt-hookd: event input exceeds %d bytes", wireproto.MaxEventInput)
 	}
 	var fields struct {
-		CWD string `json:"cwd"`
+		CWD            string   `json:"cwd"`
+		WorkspaceRoots []string `json:"workspace_roots"`
 	}
 	if err := json.Unmarshal(payload, &fields); err != nil {
 		return wireproto.EventRequest{}, fmt.Errorf("capt-hookd: decode event: %w", err)
 	}
+	cwd := fields.CWD
+	if cwd == "" && len(fields.WorkspaceRoots) > 0 {
+		cwd = fields.WorkspaceRoots[0]
+	}
 	request := wireproto.EventRequest{
 		Schema: wireproto.Schema, Event: event,
-		Root: cmp.Or(os.Getenv("CLAUDE_PROJECT_DIR"), os.Getenv("FACTORY_PROJECT_DIR"), fields.CWD),
-		CWD:  fields.CWD, Env: requestEnvironment(os.Environ()), PayloadRaw: string(payload),
+		Root: cmp.Or(os.Getenv("CLAUDE_PROJECT_DIR"), os.Getenv("FACTORY_PROJECT_DIR"), os.Getenv("CURSOR_PROJECT_DIR"), cwd),
+		CWD:  cwd, Env: requestEnvironment(os.Environ()), PayloadRaw: string(payload),
 		ClientPID: os.Getpid(), ClientPPID: os.Getppid(),
 	}
 	return request, request.Validate()
@@ -460,7 +470,8 @@ func requestEnvironment(environ []string) map[string]string {
 func requestScoped(name string) bool {
 	return name == "XDG_CACHE_HOME" || name == "XDG_STATE_HOME" || name == "CEREBRAS_API_KEY" || strings.HasPrefix(name, "CAPT_HOOK_") ||
 		strings.HasPrefix(name, "CAPTAIN_HOOK_") || strings.HasPrefix(name, "HOOKS_") ||
-		strings.HasPrefix(name, "CLAUDE_") || strings.HasPrefix(name, "FACTORY_") || strings.HasPrefix(name, "ORCA_")
+		strings.HasPrefix(name, "CLAUDE_") || strings.HasPrefix(name, "FACTORY_") || strings.HasPrefix(name, "ORCA_") ||
+		strings.HasPrefix(name, "CURSOR_")
 }
 
 func durationFromEnvironment(name string, fallback time.Duration) time.Duration {

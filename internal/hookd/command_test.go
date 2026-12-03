@@ -542,3 +542,65 @@ func TestDurationEnvironmentUsesSeconds(t *testing.T) {
 		t.Fatalf("duration = %s", got)
 	}
 }
+
+func TestRequestEnvironmentCarriesCursorVariables(t *testing.T) {
+	t.Parallel()
+	got := requestEnvironment([]string{
+		"CURSOR_VERSION=1.0", "CURSOR_AGENT_SOCKET=/run/cursor/api.sock", "CURSOR_PROJECT_DIR=/repo", "OTHER=ignore",
+	})
+	if len(got) != 3 || got["CURSOR_VERSION"] != "1.0" ||
+		got["CURSOR_AGENT_SOCKET"] != "/run/cursor/api.sock" || got["CURSOR_PROJECT_DIR"] != "/repo" {
+		t.Fatalf("request environment = %v", got)
+	}
+}
+
+func TestCursorEventRequestUsesWorkspaceRootsAndCursorProjectDir(t *testing.T) {
+	t.Setenv("CLAUDE_PROJECT_DIR", "")
+	t.Setenv("FACTORY_PROJECT_DIR", "")
+	t.Setenv("CURSOR_PROJECT_DIR", "/cursor-root")
+
+	req, err := eventRequest("preToolUse", strings.NewReader(`{"conversation_id":"c1","workspace_roots":["/ws"]}`))
+	if err != nil {
+		t.Fatalf("eventRequest failed: %v", err)
+	}
+	if req.CWD != "/ws" || req.Root != "/cursor-root" {
+		t.Fatalf("req.CWD=%q req.Root=%q, want /ws and /cursor-root", req.CWD, req.Root)
+	}
+
+	t.Setenv("CURSOR_PROJECT_DIR", "")
+	req, err = eventRequest("preToolUse", strings.NewReader(`{"conversation_id":"c1","workspace_roots":["/ws"]}`))
+	if err != nil {
+		t.Fatalf("eventRequest failed: %v", err)
+	}
+	if req.CWD != "/ws" || req.Root != "/ws" {
+		t.Fatalf("req.CWD=%q req.Root=%q, want /ws and /ws", req.CWD, req.Root)
+	}
+}
+
+func TestDeniesCallRecognizesCursorEnvelopes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		stdout string
+		want   bool
+	}{
+		{"cursor deny", `{"permission":"deny","user_message":"no"}`, true},
+		{"cursor allow", `{"permission":"allow"}`, false},
+		{"cursor ask", `{"permission":"ask"}`, false},
+		{"cursor prompt block", `{"continue":false,"user_message":"blocked"}`, true},
+		{"cursor prompt allow", `{"continue":true}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := deniesCall(tc.stdout); got != tc.want {
+				t.Fatalf("deniesCall(%q) = %t, want %t", tc.stdout, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRequestTimeoutMatchesBeforeSubmitPrompt(t *testing.T) {
+	t.Parallel()
+	if got := requestTimeout("beforeSubmitPrompt"); got != promptRequestTimeout {
+		t.Fatalf("requestTimeout(beforeSubmitPrompt) = %s, want %s", got, promptRequestTimeout)
+	}
+}

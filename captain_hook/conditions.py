@@ -290,6 +290,33 @@ class Headless(CustomCondition):
         return reqenv.is_headless()
 
 
+class Harness(CustomCondition):
+    """Matches when the active hook provider belongs to one of *names*.
+
+    Supported provider names are ``"claude"``, ``"codex"``, ``"cursor"``, and ``"cursor_cloud"``.
+    Passing ``"cursor"`` matches every Cursor surface (both ``"cursor"`` and ``"cursor_cloud"``);
+    passing ``"cursor_cloud"`` matches Cloud Agents specifically.
+
+    Example:
+        >>> nudge("Use AskQuestion", only_if=[Harness("cursor")], events=Event.SessionStart)
+        >>> nudge("Preload tools", skip_if=[Harness("codex", "cursor")], events=Event.SessionStart)
+    """
+
+    def __init__(self, *names: str) -> None:
+        if not names:
+            raise ValueError("Harness requires at least one provider name")
+        invalid = [name for name in names if name not in reqenv.PROVIDERS]
+        if invalid:
+            raise ValueError(f"unsupported harness name(s): {', '.join(repr(name) for name in invalid)}")
+        self.names = tuple(names)
+
+    def check(self, evt: BaseHookEvent) -> bool:
+        from captain_hook.harness.registry import current_adapter
+
+        active = current_adapter().provider
+        return any(name == active or (name == "cursor" and active.startswith("cursor_")) for name in self.names)
+
+
 class RewritingExistingPlan(CustomCondition):
     """Matches a ``Write`` to a plan file (``.md`` under ``plans/`` or ``specs/``) already written this
     session, with no new plan cycle (``EnterPlanMode``) since the last ``Write`` to it, and no archived

@@ -366,7 +366,13 @@ class BaseHookEvent:
 
     @property
     def file(self) -> File | None:
-        return File(path=Path(p)) if (p := file_path_of(self.input)) else None
+        if p := file_path_of(self.input):
+            return File(path=Path(p))
+        if self.tool_name == "Delete":
+            raw_path = self._tool_input.get("file_path") or self._tool_input.get("path")
+            if isinstance(raw_path, str) and raw_path:
+                return File(path=Path(raw_path))
+        return None
 
     @property
     def content(self) -> str | None:
@@ -890,6 +896,11 @@ class PostToolUseEvent(ToolHookEvent):
     @property
     def tool_response(self) -> str | None:
         return self._raw.get("tool_response")
+
+    @property
+    def tool_response_redacted(self) -> bool:
+        """Whether the harness redacted the tool output (for example HTTP MCP calls on Cursor Cloud)."""
+        return bool(self._raw.get("tool_response_redacted"))
 
 
 @dataclass

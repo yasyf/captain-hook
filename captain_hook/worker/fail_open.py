@@ -16,9 +16,9 @@ from filelock import Timeout
 from loguru import logger
 from pydantic import BaseModel
 
-from captain_hook.dispatch import Envelope, format_output
+from captain_hook.dispatch import Envelope
 from captain_hook.session import SessionSlot, ensure_session
-from captain_hook.types import Action, Event, HookResult
+from captain_hook.types import Event
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -77,14 +77,12 @@ def tally_fail_open(event: Event | None, session_id: str, gaps: Sequence[str]) -
 
 
 def fail_open_envelope(event: Event, message: str) -> dict[str, Any]:
-    context = format_output(event, HookResult(action=Action.warn, message=message))
-    if event in (Event.Stop | Event.SubagentStop) or not isinstance(context, dict):
-        context = {}
-    return context | {"systemMessage": message}
+    from captain_hook.harness.registry import current_adapter
+
+    return current_adapter().fail_open_envelope(event, message)
 
 
 def with_warning(event: Event, output: Envelope | None, message: str) -> Envelope:
-    if not isinstance(output, dict):
-        return fail_open_envelope(event, message)
-    notice = "\n\n".join(part for part in (output.get("systemMessage"), message) if part)
-    return output | {"systemMessage": notice}
+    from captain_hook.harness.registry import current_adapter
+
+    return current_adapter().with_warning(event, output, message)
