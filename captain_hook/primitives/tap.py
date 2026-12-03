@@ -37,6 +37,7 @@ PROMPTED_WRAPPERS = frozenset({"sudo"})
 PROBE_SECONDS = 10
 IDLE_LIMIT_NS = 300 * 1_000_000_000
 UNLOCKED = re.compile(r'"IOConsoleLocked" = No\b')
+LOCKED = re.compile(r'"IOConsoleLocked" = Yes\b')
 HID_IDLE = re.compile(r'"HIDIdleTime" = (\d+)')
 INEXACT = "A Touch ID tap covers one literal command with no shell, wrapper or substitution around it. Run this form:"
 TAP_INCOMPLETE = "Retry the call; a command needing a Touch ID tap runs only once this check completes."
@@ -63,6 +64,11 @@ def probe(*argv: str) -> str:
 
 def cc_sudo_installed() -> bool:
     return bool(probe(CC_SUDO, "--version"))
+
+
+def console_locked() -> bool:
+    """Whether the console reads as locked, where ``cc-sudo`` skips this Mac's prompt and synckitd routes it to a live peer."""
+    return bool(LOCKED.search(probe("ioreg", "-n", "Root", "-d1")))
 
 
 def at_the_mac() -> bool:
