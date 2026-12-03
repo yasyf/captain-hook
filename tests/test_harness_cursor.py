@@ -95,6 +95,7 @@ class TestProviderDetection:
             ("CURSOR_CODE_REMOTE", "1"),
             ("CURSOR_CONVERSATION_ID", "conv-1"),
             ("CURSOR_AGENT", "1"),
+            ("CURSOR_TRACE_ID", "trace-123"),
         ],
     )
     def test_auto_detects_cursor_ide_from_env(self, key: str, value: str) -> None:
@@ -107,6 +108,35 @@ class TestProviderDetection:
         with reqenv.use_request(overrides(env)):
             assert reqenv.provider() == "cursor_cloud"
             assert isinstance(current_adapter(), CursorCloudAdapter)
+
+    def test_auto_detects_cursor_cloud_from_default_socket_on_disk(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sock = tmp_path / "api.sock"
+        monkeypatch.setattr(reqenv, "DEFAULT_AGENT_SOCKET", str(sock))
+        with reqenv.use_request(overrides({})):
+            assert reqenv.provider() == "claude"
+
+        sock.touch()
+        with reqenv.use_request(overrides({})):
+            assert reqenv.provider() == "cursor_cloud"
+            assert isinstance(current_adapter(), CursorCloudAdapter)
+
+        with reqenv.use_request(overrides({"CURSOR_TRACE_ID": "trace-123"})):
+            assert reqenv.provider() == "cursor_cloud"
+
+        with reqenv.use_request(overrides({"CAPT_HOOK_PROVIDER": "claude"})):
+            assert reqenv.provider() == "claude"
+
+    def test_no_live_guard_isolates_cloud_vm_socket_during_tests(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("CAPT_HOOK_TEST_NO_LIVE", "1")
+        monkeypatch.setattr(reqenv, "DEFAULT_AGENT_SOCKET", reqenv._LIVE_AGENT_SOCKET)
+        with reqenv.use_request(overrides({})):
+            assert reqenv.provider() == "claude"
+
+        monkeypatch.setattr(reqenv, "_default_cursor_socket_exists", lambda: True)
+        with reqenv.use_request(overrides({})):
+            assert reqenv.provider() == "cursor_cloud"
 
     @pytest.mark.parametrize("explicit", ["claude", "codex", "cursor", "cursor_cloud"])
     def test_explicit_provider_overrides_cursor_markers(self, explicit: str) -> None:
@@ -718,12 +748,17 @@ class TestCursorPluginPackaging:
     def test_cursor_hooks_json_is_valid(self) -> None:
         hooks_path = REPO_ROOT / "hooks" / "cursor-hooks.json"
         assert hooks_path.is_file()
-        config = json.loads(hooks_path.read_text())
+        raw_text = hooks_path.read_text()
+        assert "CAPT_HOOK_PROVIDER" not in raw_text
+        assert "CAPT_HOOK_PROVIDER" not in (REPO_ROOT / ".cursor-plugin" / "plugin.json").read_text()
+        config = json.loads(raw_text)
         assert config["version"] == 1
         hooks_map = config["hooks"]
         assert isinstance(hooks_map, dict)
+        assert {"preToolUse", "beforeShellExecution", "beforeMCPExecution"} <= set(hooks_map)
         for event_name, entries in hooks_map.items():
             assert event_name in CURSOR_EVENT_MAP
+            assert event_name[0].islower()
             assert isinstance(entries, list) and len(entries) == 1
             entry = entries[0]
             assert entry["command"] == f'"${{CURSOR_PLUGIN_ROOT}}/captain_hook/bin/hook" run {event_name}'

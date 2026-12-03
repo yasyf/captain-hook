@@ -14,7 +14,7 @@ from captain_hook.util import reqenv
 if TYPE_CHECKING:
     from captain_hook.util.reqenv import Provider
 
-DEFAULT_AGENT_SOCKET = "/run/cursor/api.sock"
+DEFAULT_AGENT_SOCKET = reqenv.DEFAULT_AGENT_SOCKET
 AGENT_ID_PATH = "/v1/meta-data/agent/id"
 SOCKET_TIMEOUT_SECONDS = 0.5
 LAZY_INIT_MARKER = ".cursor-cloud-initialized"
@@ -39,7 +39,7 @@ def clear_socket_cache() -> None:
 
 
 def fetch_agent_id(socket_path: str | None = None) -> str | None:
-    path = socket_path or reqenv.getenv("CURSOR_AGENT_SOCKET") or DEFAULT_AGENT_SOCKET
+    path = socket_path or reqenv.getenv("CURSOR_AGENT_SOCKET") or reqenv.DEFAULT_AGENT_SOCKET
     if not path:
         return None
     if (cached := _BC_ID_CACHE.get(path)) is not None:

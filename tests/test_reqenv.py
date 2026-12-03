@@ -33,6 +33,7 @@ class TestWhitelist:
             "ORCA_TERMINAL_HANDLE",
             "CURSOR_VERSION",
             "CURSOR_AGENT_SOCKET",
+            "CURSOR_TRACE_ID",
         ],
     )
     def test_prefixed_and_exact_keys_are_whitelisted(self, key: str) -> None:
@@ -80,6 +81,25 @@ class TestProvider:
     def test_omitted_provider_remains_claude(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("CAPT_HOOK_PROVIDER", "codex")
         with reqenv.use_request(overrides({})):
+            assert reqenv.provider() == "claude"
+
+    def test_cursor_trace_id_autodetects_cursor(self) -> None:
+        with reqenv.use_request(overrides({"CURSOR_TRACE_ID": "trace-abc"})):
+            assert reqenv.provider() == "cursor"
+
+    def test_default_agent_socket_on_disk_autodetects_cursor_cloud(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sock = tmp_path / "api.sock"
+        monkeypatch.setattr(reqenv, "DEFAULT_AGENT_SOCKET", str(sock))
+        with reqenv.use_request(overrides({})):
+            assert reqenv.provider() == "claude"
+
+        sock.touch()
+        with reqenv.use_request(overrides({})):
+            assert reqenv.provider() == "cursor_cloud"
+
+        with reqenv.use_request(overrides({"CAPT_HOOK_PROVIDER": "claude"})):
             assert reqenv.provider() == "claude"
 
     @pytest.mark.parametrize("value", ["", "unknown", "Codex"])
