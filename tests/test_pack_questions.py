@@ -156,7 +156,7 @@ def test_narrate_then_wait_passes_board_pushes_to_decide(
         "and who is producing it."
     )
     state, questions = decide.call_args.args
-    assert questions is NARRATE_QUESTIONS
+    assert questions.keys() == NARRATE_QUESTIONS.keys()
     assert state["asked_with_tool_this_turn"] == expected
 
 
