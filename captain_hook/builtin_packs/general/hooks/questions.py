@@ -4,11 +4,13 @@ import re
 from typing import TYPE_CHECKING
 
 from cc_transcript.models import AssistantEvent, UserEvent, tool_uses
+from cc_transcript.tools import BashCall, parse_tool_call, tool_name_matches
 from spawnllm import Binary, BinaryAnswer, Refused
 
 from captain_hook import (
     Allow,
     BaseHookEvent,
+    Cmd,
     CustomCondition,
     Event,
     FromSubagent,
@@ -31,6 +33,10 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 ASK_TOOLS = "AskUserQuestion|ExitPlanMode"
+BOARD_ASK_VERBS: dict[str, str] = {
+    "push": "a cc-present board push",
+    "update-block": "a cc-present board block update",
+}
 SENTENCE_REST = r"(?:(?!\n\n)[^.])*?"
 NO_COMMAND_FOR_YOU = (
     rf"(?!(?={SENTENCE_REST}[`\n]!\s)"
@@ -275,7 +281,7 @@ LEAVES_ON_USER = 0.65
 EXEMPT = 0.45
 NARRATE_MESSAGE = (
     "Your closing message leaves something waiting on the user in prose. "
-    "Ask it now with `AskUserQuestion` (2-4 options, recommended first), or state what it waits on "
+    "Put it on the board (cc-present) or ask it with `AskUserQuestion`, or state what it waits on "
     "and who is producing it."
 )
 YES = BinaryAnswer(p_yes=0.97, confidence=0.94)
@@ -284,13 +290,28 @@ BLOCKING = {"leaves_on_user": YES, "still_produced": NO, "asked_covered": NO}
 CLEAR = {"leaves_on_user": NO, "still_produced": NO, "asked_covered": NO}
 
 
+def board_asks(command: str) -> list[str]:
+    if (cmd := Cmd.parse(command)) is None:
+        return []
+    return [
+        BOARD_ASK_VERBS[call.verb_argv[1]]
+        for call in cmd.calls("cc-present")
+        if len(call.verb_argv) >= 2 and call.verb_argv[1] in BOARD_ASK_VERBS
+    ]
+
+
 def asked_this_turn(events: Sequence[object]) -> list[str]:
     asked: list[str] = []
     for use in (use for event in events if isinstance(event, AssistantEvent) for use in tool_uses(event)):
-        if use.name == "AskUserQuestion":
-            asked.extend(question.get("question", "") for question in use.input.get("questions") or ())
-        elif use.name == "ExitPlanMode":
-            asked.append("a plan submitted for approval with ExitPlanMode")
+        match use.name:
+            case "AskUserQuestion":
+                asked.extend(question.get("question", "") for question in use.input.get("questions") or ())
+            case "ExitPlanMode":
+                asked.append("a plan submitted for approval with ExitPlanMode")
+            case _ if tool_name_matches(use.name, "Bash") and isinstance(
+                call := parse_tool_call(use.name, use.input, on_error="other"), BashCall
+            ):
+                asked.extend(board_asks(call.command))
     return asked
 
 
@@ -523,6 +544,10 @@ def narration(evt: BaseHookEvent) -> dict[str, object]:
             transcript=[T.assistant("Why did the build fail? Let me know which key went stale: the lockfile.")],
             decide=CLEAR,
         ): Allow(),
+        Input(
+            decide=BLOCKING,
+            transcript=[T.assistant("Holding for your pick: merge now or wait for the follow-up?")],
+        ): Warn(pattern=r"board \(cc-present\)"),
     },
 )
 def narrate_then_wait(evt: BaseHookEvent) -> HookResult | None:
