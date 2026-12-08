@@ -74,14 +74,31 @@ Editing the plan first robs the user of the choice and forces them to diff the p
 
 ## Parallelize Independent Work
 
-Sequential is the exception, not the default. Two steps that don't consume each other's output run at the same time; when unsure whether they're independent, assume they are and fan out. The orchestrator routes and synthesizes — it never executes work a subagent could. Pick the surface by scale:
+Batch and fan out cheap independent reads, greps, outlines, and network calls, plus source edits in separate worktrees or lanes; a single message carrying several independent tool calls is the first choice. Local builds, test suites, repo-wide scans or indexing, benchmarks, and similar compiler- or IO-heavy jobs share a host budget: one such job at a time across a root coordinator and every descendant lane, including workers and nested coordinators, with the root coordinator recording who holds the slot, and at most two compiler or test workers on the host at once. Right before starting one, check load average against core count, idle CPU, and free memory; when the host is saturated, defer every optional job and let CI grade the work; a necessary local reproduction waits for real headroom. CI grades tests; run a suite locally only to reproduce a red CI run or for a check no pipeline grades. Use no timed retry loops around git or stack writes and no separate fetch, rebase, or restack before a ship or submit that already does it; read a refusal and retry only when its cause changes. When budget is unavailable, queue the resource-intensive lane and continue cheap work; waiting on host budget is correct scheduling. Never stop, restart, suspend, signal, or reprioritize existing sessions, their processes, or anyone else's jobs to free capacity; use lower priority (`nice`, background QoS) only for disposable local jobs you create yourself in this task. Pick the surface by scale:
 
 - **Batch tool calls in one message** — the cheapest parallelism and the most missed. Independent reads, greps, globs, and read-only Bash go in a *single* message, never one per turn.
 - **Parallel subagent calls in one message** — ad-hoc independent investigations: "explore X while I check Y", multi-file reviews, independent edits. One message, N `Agent` tool uses, results gathered in parallel.
-- **Dynamic workflow** — substantive multi-step work; the script holds the loop, branching, and intermediate results.
-- **Named team** — long-running peers needing agent-to-agent handoffs mid-run, via `TeamCreate`.
+- **Dynamic workflow** — default for substantive multi-step work, with or without ultracode: this guide is standing opt-in to the `Workflow` tool, and ultracode only raises the scale ceiling. The script holds the loop, branching, and intermediate results. Cleanups, sweeps, and refactors never run inline in the main agent — each one fans out as a dynamic workflow. See CLAUDE.md `## Plan Execution & Orchestration`. Workflows are also the cheapest surface, and stage granularity is why: a `pipeline()` stage returns a *value* and the next stage is a fresh agent whose context is only that value, so the condense-and-respawn discipline below is enforced by the script instead of left to a delegate's judgment. `schema` makes the handoff structured by construction. A workflow whose stages each run hundreds of turns forfeits all of this — split the stage, don't grow it.
+- **Named team** — long-running peers needing agent-to-agent handoffs mid-run, via `TeamCreate`. Sized for a handful of peers; a teammate's own subagents are foreground-only, so an N-unit sweep inside a team delegates to a workflow instead of nesting `Agent` calls.
 
-Single-step exception: one task, no parallel sibling, no follow-on → act directly.
+Single-step exception: one task, no parallel sibling, no follow-on → one subagent call is fine.
+
+**Bound a delegate's life, not just its scope.** A delegate's cost grows with the *square* of its turn count: its context grows by roughly a thousand tokens per tool call and every call re-reads the whole thing, so a turn at 200 costs several times the same turn at 20. Past ~50 tool calls a delegate spends more re-reading its own history than doing the work.
+
+At ~50 tool calls, a delegate stops and hands off rather than pressing on: it returns findings, open questions, and the next concrete step — never its transcript, never a narrated log of what it tried. The caller respawns a fresh delegate with that summary as its entire context. Splitting one 200-turn agent into four 50-turn ones costs roughly half as much and loses nothing a real handoff carries; the fresh prefix each respawn pays for is noise against the saving. This is a budget, not a deadline — a delegate that finishes in ten turns finishes, and one mid-edit at turn 50 completes the edit first, because an interrupted mutation costs more to reconstruct than the turns it saves. A delegate that keeps going past the budget records why in its handoff.
+
+## Worker model defaults
+
+Roots run Opus 5.5. Fable is for exceptional cases only: the most sensitive
+local implementation, using the Mac's existing interactive authentication. Ordinary
+Claude workers and subdesks use Opus or Sonnet per the routing table; Opus is the
+default for Claude implementation workers. Auth, migrations, concurrency, or error-prone code
+alone does not qualify for Fable. Preserve explicitly requested models and
+effort within these roles. Never use Fable as a general fallback or set
+`fallbackModel`.
+
+Set the model explicitly on worker definitions or dispatches so ordinary
+workers never inherit Fable.
 
 ## Writing Plans
 
@@ -90,7 +107,7 @@ When you write a plan — in plan mode, or any "here's what I'll do" before you 
 - **Context** — why this change: the problem or need, what prompted it, the intended outcome.
 - **Approach** — the recommended approach only (not every alternative you weighed), as ordered steps. Name the critical files to touch; for a pattern repeated across many files, describe it once with a few representative paths instead of listing them all. Cite existing utilities/patterns you'll reuse, with their paths.
 - **Potential Pitfalls** — the sharp edges specific to this work: ordering constraints, code that looks safe to change but isn't, prior art that must not be "fixed", state that diverges from how it's described. One bullet each — front-load the gotchas you'd otherwise hit mid-implementation.
-- **Workflow Plan** — required in every plan; a plan without it is incomplete. One line on what the main agent alone does (track state, dispatch, decide, report), then a `Phase | Shape | Agents | Verification` table covering every fan-out the plan anticipates: Shape is `pipeline` / `parallel` / `loop`; Agents names each phase's model and effort per the Models table (e.g. `opus xhigh ×4`, `sonnet low → codex`); Verification names the check that gates each phase's output. When nothing fans out, one line saying everything stays at the main-agent level replaces the table.
+- **Workflow Plan** — required in every plan; a plan without it is incomplete. One line on what the main agent alone does (track state, dispatch, decide, report), then a `Phase | Shape | Agents | Blocks on | Verification` table covering every fan-out the plan anticipates: Shape is `pipeline` / `parallel` / `loop`; Agents names each phase's model and effort per the Models table (e.g. `opus xhigh ×4`, `gpt-6.1-sol via codex-wrapper ×2`, `sonnet low → codex`); Blocks on names the upstream phase(s) whose output this phase consumes, `—` when it consumes none; Verification names the check that gates each phase's output. The table is the schedule's dependency graph, and ready rows dispatch together within the host budget, phases without an edge between them may run concurrently, and an edge exists only where a named artifact or verdict is consumed — a plan that sequences phases on anything vaguer is incomplete. Speculative lanes are rows of their own — marked `(speculative)`, `Blocks on —`, worktree-isolated, the verdict that lands or discards them named in their Verification cell (CLAUDE.md § Plan Execution & Orchestration). When nothing fans out, one line saying everything stays at the main-agent level replaces the table.
 - **Verification** — how to prove it works end to end: the exact commands to run, tests to add, and behavior to observe.
 
 ## Compact Context (ccx)
@@ -141,37 +158,13 @@ Target Python 3.13+. Run `uv sync --extra dev`, `uv run pytest`, and `uv build`.
 
 ## General Rules
 
-**Minimal changes.** Stay within scope; fix the issue, then stop.
+**Mechanical linting.** `ruff check --fix` and `ruff format` handle formatting and lint churn; the `prek` commit hook re-runs them plus a warnings-only `ty` pass (`uvx prek install`).
 
-**Match surrounding code.** Follow the conventions of the file you're in, then the module.
+**Testing.** Run `uv run pytest`. Use strict assertions and mock external boundaries while leaving the code under test real. NLP-dependent tests need the `en_core_web_sm` spaCy model and the `oewn:2025` wn lexicon provisioned, as in `.github/workflows/ci.yml`.
 
-**No defensive coding.** No fallbacks, shims, or backwards-compat layers; no guards against impossible states. If unused, delete it. Crash on the unexpected.
+**Writing docs.** Use the `writing-docs` skill and run `slop-cop check <file> --lang=markdown` (Go binary; use `/slop-cop-check` if missing on PATH — never `uvx slop-cop`).
 
-**Search before writing.** Before creating a helper, query the codebase via `ccx code search` (intent) or `ccx code symbol` (a named symbol). Sibling modules and base classes win over re-implementation.
-
-**Code stewardship.** When you touch a file, fix nearby bugs, style violations, and broken tests; don't wave them off as pre-existing or out of scope. Trivial type-checker noise is the exception (see § Python Style).
-
-**Observe, don't infer.** Inspect actual data — read fixtures, dump objects, run the code — before reasoning from assumption.
-
-**Don't use external failures as an excuse to stop.** API quota, rate-limit, and outage errors rarely block the whole task; trace the catch sites and confirm a failure actually stops you before claiming it does.
-
-**Verify before asserting.** Don't report something as working, fixed, blocked, or impossible until you've checked — run it, read the output, reproduce the failure. "It should work" is not "it works."
-
-**Reproduce before fixing.** When something breaks, isolate the smallest failing case before editing or re-running. Re-running the whole command while changing code between runs hides the root cause; narrow to the one failing call, payload, or test first.
-
-**Research after repeated failure.** After ~2 failed approaches, stop guessing and gather evidence — search the web, read the docs and source — before a third attempt.
-
-**Get a second opinion on a plateau.** On a debugging plateau (2 failed attempts before a 3rd), a non-trivial architectural decision, or algorithmic/security-sensitive code, get an outside check (e.g. `/codex`) before committing to the approach.
-
-**Don't contort code to satisfy a checker.** The type checker and linter serve the code, not the other way around. Don't reshape a data model, widen a type, or bolt on a `cast(...)` / narrowing-only `assert isinstance(...)` / blanket ignore just to silence a diagnostic. If a clean fix isn't obvious, leave the diagnostic — a visible diagnostic is preferable to scar tissue. (Most checker noise isn't worth acting on at all; act only when it flags a real bug.)
-
-**Mechanical linting.** Running `ruff` is fine, and encouraged — `ruff check --fix` and `ruff format` are fast, and the prek commit hook re-runs them on every commit (run `uvx prek install` once to activate it; prek runs ruff plus a warnings-only ty pass). Fix what needs human judgment and let the tooling own the mechanical churn. When reviewing code, don't flag mechanical lint violations (line length, whitespace, import order, trailing commas).
-
-**Testing.** The suite lives in `tests/`; run it with `uv run pytest`. Use strict assertions and mock external dependencies while leaving the code under test real. NLP-dependent tests need the `en_core_web_sm` spaCy model and the `oewn:2025` wn lexicon provisioned, as in `.github/workflows/ci.yml`.
-
-**Writing docs.** When writing or revising docs, the README, a tutorial, a how-to, or reference, use the `writing-docs` skill (Diataxis modes, voice rules, and runnable code-sample rules) and run `slop-cop check <file> --lang=markdown` before you finish (slop-cop is a Go binary; if it's not on PATH, run the `/slop-cop-check` skill — never `uvx slop-cop`). The `general` pack's docs nudge reminds you on the first doc edit.
-
-**Docs.** Any public API change must keep the docs build green: `uv sync --group docs`, then `uv run --with "git+https://github.com/yasyf/cc-skills@main#subdirectory=tools/gd-build" gd-build build` — the exact command docs CI runs. Never bare `great-docs build`: it misses the pre_render titles script gd-build materializes into the gitignored `docs/scripts/.gd-build/`, and a large API reference can hang the render for an hour without it (pandoc #11687). Build with `GITHUB_TOKEN=$(gh auth token)` locally or the GitHub-Releases changelog page silently skips on rate limits. New example hooks need both the `.py` in `docs/examples/` and a sibling `.qmd` page embedding it via a `<!-- gd-embed: name.py -->` marker; the Examples section picks pages up automatically.
+**Docs.** Any public API change must keep the docs build green: `uv sync --group docs`, then `uv run --with "git+https://github.com/yasyf/cc-skills@main#subdirectory=tools/gd-build" gd-build build` (the exact CI command — never bare `great-docs build`, which misses `docs/scripts/.gd-build/` and can hang pandoc #11687). Pass `GITHUB_TOKEN=$(gh auth token)` locally to avoid GitHub-Releases rate limits. New example hooks need both `docs/examples/<name>.py` and a sibling `.qmd` embedding it via `<!-- gd-embed: name.py -->`.
 
 **Git.** Commits should be atomic and scoped. One logical change per commit.
 
