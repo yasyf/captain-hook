@@ -1,5 +1,9 @@
 fragments = [
   "captain-hook-development-guide",
+  "cc-skills:ask-before-assuming",
+  "cc-skills:code-review-response",
+  "cc-skills:parallelize",
+  "cc-skills:writing-plans",
   "cc-skills:ccx",
   "python-style",
 ]

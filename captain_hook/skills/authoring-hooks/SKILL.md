@@ -40,41 +40,22 @@ fired in) into **one new hook file** `.claude/hooks/<slug>.py`. Full API:
 
 ## The Bar
 
-Copy both checklists into your response and tick each item for every message and
-registration you write or touch.
+`capt-hook lint` (run automatically by `capt-hook test` and `pack test`) enforces this bar mechanically.
 
-```
-Copy bar (every message, reason, hint, and rewrite note):
-- [ ] At most two sentences: the rule, then the remediation
-- [ ] At most 300 characters
-- [ ] Verbatim data the hook must deliver goes in a fenced block exempt from the bar; everything outside the fence still meets it
-- [ ] A block names the exact command or action to run instead; a nudge names the one verb to run
-- [ ] Commands, paths, and flags sit in `backticks`
-- [ ] No quoted user or owner messages, and no "User feedback <date>: '...'" citations
-- [ ] No ruling, inbox, record, PR, issue, session, or commit ids (R624, ruling 8B, #24918, 37768ef4)
-- [ ] No dates, times, token counts, or narrative (first seen, has not replied, what went wrong last time)
-- [ ] No interpolated prompt text or LLM-judge `{reasoning}`
-- [ ] A time that cannot be avoided is Pacific
+**Copy bar** (every message, reason, hint, and rewrite note):
+- At most two sentences (the rule, then the remediation) and at most 300 characters. Verbatim data the hook must deliver goes in a fenced block exempt from the bar; text outside the fence still meets it.
+- A block names the exact command or action to run instead; a nudge names the one verb to run. Put commands, paths, and flags in `backticks`.
+- No quoted user/owner messages, provenance citations (`User feedback <date>: '...'`), record/PR/issue/session/commit ids (`R624`, `ruling 8B`, `#24918`, `37768ef4`), dates, times, token counts, narrative (`first seen`, `has not replied`, `what went wrong last time`), or interpolated prompt text / LLM-judge `{reasoning}`. Any unavoidable time is Pacific.
 
-Code bar (every registration):
-- [ ] One hook enforces one rule
-- [ ] A declarative primitive (rewrite_command, block_command, warn_command, nudge, gate,
-      llm_gate, llm_nudge, lint, approve, deny) where one fits; `@on` only for runtime logic
-- [ ] Commands matched structurally (Runs(...), evt.command.q, an ast-grep rewrite_command
-      pattern); never a regex or shlex.split over the raw command line
-- [ ] Session history read through evt.ctx.t, RanCommand, UsedTool, UsedSkill, ReadFile,
-      or TouchedFile; never by opening the transcript file
-- [ ] No try/except fallbacks or broad `except`; the dispatcher records a raising hook's fault
-- [ ] Zero comments; `TODO`, `WORKAROUND:`, and a `# capt-hook: no-escape <reason>` marker are the only
-      exceptions
-- [ ] Inline tests: one input that fires, one benign neighbor that stays silent
-- [ ] Escapes and intent read through `Annotated(...)` or `evt.annotations`; never by parsing
-      `# ccx:raw`, `tooling-lane:`, or `CAPT_HOOK_CCX_RAW` by hand
-- [ ] Messages offer only the live escapes: `# ccx:raw`, `CAPT_HOOK_CCX_RAW=1`, or a `ccx:` line
-- [ ] A blocking hook names its escape: `skip_if=[Annotated(<key>)]`, `confirm=Confirm(rule=...)`,
-      or both; only security, merge, and session guards block with neither, and a deliberate refusal
-      on a dispatch or read carries `# capt-hook: no-escape <reason>`
-```
+**Code bar** (every registration):
+- One hook enforces one rule. Prefer declarative primitives (`rewrite_command`, `block_command`, `warn_command`, `nudge`, `gate`, `llm_gate`, `llm_nudge`, `lint`, `approve`, `deny`) over `@on`, reserving `@on` for runtime logic.
+- Match commands structurally (`Runs(...)`, `evt.command.q`, an ast-grep `rewrite_command` pattern), not via regex or `shlex.split` over the raw command line.
+- Read session history through `evt.ctx.t`, `RanCommand`, `UsedTool`, `UsedSkill`, `ReadFile`, or `TouchedFile`, never by opening transcript files.
+- No try/except fallbacks or broad `except`; the dispatcher records a raising hook's fault.
+- Zero comments except `TODO`, `WORKAROUND:`, and `# capt-hook: no-escape <reason>`.
+- Inline `tests = {...}`: at least one firing `Input` and one benign neighbor expecting `Allow()`.
+- Read escapes and intent through `Annotated(...)` or `evt.annotations` (never hand-parsing `# ccx:raw`, `tooling-lane:`, or `CAPT_HOOK_CCX_RAW`), and offer only the live escapes (`# ccx:raw`, `CAPT_HOOK_CCX_RAW=1`, or a `ccx:` line).
+- Blocking hooks name an escape (`skip_if=[Annotated(<key>)]`, `confirm=Confirm(rule=...)`, or both); only security, merge, and session guards block with neither, and a deliberate refusal on a dispatch or read carries `# capt-hook: no-escape <reason>`.
 
 ### Escape and intent annotations
 
@@ -108,16 +89,6 @@ PR body and the commit message. The agent reading a hook message needs the rule 
 next action, nothing else.
 
 ## Workflow
-
-Copy this checklist into your response and check off steps as you complete them:
-
-```
-Authoring Progress:
-- [ ] Step 1: Restate the correction as a rule
-- [ ] Step 2: Pick the primitive (per references/pitfalls.md)
-- [ ] Step 3: Write the hook — condition, message, inline tests
-- [ ] Step 4: Verify (uvx --isolated capt-hook lint, then test, fix until clean and green)
-```
 
 ### 1. Restate the correction as a rule
 
@@ -267,7 +238,7 @@ In order of preference:
 
 An amendment that changes a shared helper's result reaches every hook importing it. Run `ccx code symbol --callers` on the helper first. If another hook relies on the old result, leave the helper alone and add one that only the amended hook calls.
 
-### 3. Write the regression test — MANDATORY
+### 3. Write the regression test
 
 Every fix ships a regression test reproducing the misfire inside the hook's
 `tests = {...}`:

@@ -11,7 +11,7 @@ still imports the file, which verifies every registration loads.
 - Template 1 — session-scope llm_nudge at Stop
 - Template 2 — llm_gate with Signals pre-filter
 - Template 3 — prompt_check on a diff
-- Cost-control checklist
+- Cost controls
 
 ## Template 1 — session-scope llm_nudge at Stop
 
@@ -118,17 +118,17 @@ def review_test_assertions(evt: BaseHookEvent) -> HookResult | None:
 - `prefix` labels the verdict reason; `suffix` carries the standing instruction. Bias
   toward allowing — an over-eager style judge erodes trust fast.
 
-## Cost-control checklist
+## Cost controls
 
 Apply to every Tier 3 hook:
 
-- [ ] `signals=` pre-filter, or a static `only_if` narrow enough that most events never
-      reach the LLM
-- [ ] `max_fires` set deliberately (gates default to 1, nudges to 3)
-- [ ] `max_context` left at the 2000-char default unless the judgment needs more
-- [ ] `model="small"` (the default) unless accuracy demands bigger
-- [ ] `skip_if=[TestFile()]` or equivalent exclusions for files the rule exempts
-- [ ] For stateless yes/no checks, pass `agent=False, transcript=False`
+- `signals=` pre-filter, or a static `only_if` narrow enough that most events never
+  reach the LLM
+- `max_fires` set deliberately (gates default to 1, nudges to 3)
+- `max_context` left at the 2000-char default unless the judgment needs more
+- `model="small"` (the default) unless accuracy demands bigger
+- `skip_if=[TestFile()]` or equivalent exclusions for files the rule exempts
+- For stateless yes/no checks, pass `agent=False, transcript=False`
 
 The framework enforces **one LLM fire per turn** across all LLM primitives, so stacked
 Tier 3 hooks cannot multiply cost within a single dispatch cycle. Latency still
