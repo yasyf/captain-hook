@@ -18,26 +18,12 @@ skill, which owns hook drafting (Step 6 delegates to it).
 
 ## Hard Rules
 
-- **Never write a hook the user has not approved in Step 4.** Survey and propose first; write only what was selected.
-- **Every deterministic hook ships inline tests** — at least one firing `Input` and one `Allow()` — and `uvx --isolated capt-hook test` must be green before the final report (Step 8). LLM hooks (`llm_gate`, `llm_nudge`, `prompt_check`) and signal-scored `nudge`s ship without `tests=` — their inline tests would only exercise a stubbed model — with one exception: an LLM hook gated by a **required `contexts=` provider** should ship `tests=`, because the context extraction runs for real under the stub. The default stub always confirms, so every firing case exercises the real gate and every `Allow()` case must yield no evidence (fail the gate) — or override the verdict per test with `Input(llm={"fire": False})` / `{"block": False}` to wire-test the judge-declines path. Never treat a stubbed verdict as proof the model judges correctly.
-- **Propose `block` only for irreversible or destructive actions** (history rewrites, data deletion, deploys, secret leaks). Default everything else to warn. The user picks final severity in Step 4.
-- **Never write style rules here.** A style guide found during the survey is delegated whole to the `translating-styleguides` skill (category E below).
+- **Survey and get approval before writing any hook.** Present candidates via `AskUserQuestion` (Step 4) and write only what the user selects.
+- **Verify every deterministic hook with inline tests.** Each deterministic hook carries at least one firing `Input` and one `Allow()`, and `uvx --isolated capt-hook test` must pass before the final report. LLM hooks (`llm_gate`, `llm_nudge`, `prompt_check`) and signal-scored `nudge`s omit `tests=` unless gated by a required `contexts=` provider (in which case test the gate and use `Input(llm={"fire": False})` / `{"block": False}` to wire-test declines; never treat a stubbed verdict as proof of model judgment).
+- **Propose `block` only for irreversible or destructive actions** (history rewrites, data deletion, deploys, secret leaks); default everything else to warn.
+- **Delegate style guides whole to `translating-styleguides`.** Never write `StyleRule`s in this skill.
 
 ## Workflow
-
-Copy this checklist into your response and check off steps as you complete them:
-
-```
-Bootstrap Progress:
-- [ ] Step 1: Locate + scaffold (init) + pre-flight
-- [ ] Step 2: Survey the repo (docs, CI, lint configs, git log)
-- [ ] Step 3: Mine candidates onto the taxonomy
-- [ ] Step 4: Propose via AskUserQuestion — nothing written before approval
-- [ ] Step 5: Clear the demo example.py (scaffolding ran in Step 1)
-- [ ] Step 6: Draft approved hooks via authoring-hooks, one file per category
-- [ ] Step 7: Verify (uvx --isolated capt-hook test, fix until green)
-- [ ] Step 8: Final report (table + declined list)
-```
 
 ### 1. Locate + scaffold + pre-flight
 

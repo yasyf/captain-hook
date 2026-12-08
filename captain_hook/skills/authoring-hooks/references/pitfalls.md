@@ -1,7 +1,6 @@
 # Hook Authoring Pitfalls
 
-Each rule below is a shipped failure mode. Check the draft against these rules before
-running `capt-hook test`, and against #3-#4 again before calling the hook done.
+Each rule below is a shipped failure mode.
 
 ## 1. `gate()` and `nudge()` are one-shot nudges, never enforcement
 
@@ -45,7 +44,7 @@ hook.
 `uvx --isolated capt-hook test` catches a broken module before it reaches a live session: an
 import error fails the run and the traceback names the line.
 
-## 4. `uvx --isolated capt-hook test` green BEFORE the hook goes live — always
+## 4. Keep `uvx --isolated capt-hook test` green before going live
 
 There is no wiring step to hide behind: every event is already registered, so a new
 file is dispatched as soon as a session loads it. The inline tests are what proves

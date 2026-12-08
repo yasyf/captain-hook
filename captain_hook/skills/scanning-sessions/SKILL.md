@@ -30,94 +30,17 @@ user feedback next pass.
 
 ## Hard Rules
 
-- **The CLI is the source of truth.** `uvx --isolated capt-hook review threshold-check` / `show`
-  decide eligibility — judge acceptance, session/day thresholds, the open-PR cap, the
-  watching flag. Never re-derive thresholds yourself; never PR a candidate the CLI
-  calls ineligible. Full command surface: [review CLI](references/review-cli.md).
-- **One PR per candidate.** Never batch candidates into one PR; the open-PR cap is
-  already enforced by the CLI's eligibility call.
-- **Re-verify every quote before acting.** Each candidate's verbatim correction must
-  appear in a real session transcript; an unverifiable candidate is skipped, never
-  PR'd. Only observations from the last 30 days can support a PR: `review evidence`
-  returns nothing older, and no quote from any other source may stand in for it.
-- **All writes happen in a worktree or temp-dir clone off the target repo's
-  `origin/<default>`** — never commit on the user's checkout. Procedure:
-  [PR workflow](references/pr-workflow.md). The run starts in the repo's main checkout,
-  because the session's own worktree may already be gone: run read-only
-  `capt-hook review` commands from it and nothing else.
-- **Record every skip.** A skip is
-  `uvx --isolated capt-hook review skip <id> --reason "<why>"`, wherever this skill says
-  a candidate is skipped or a skip is logged. The candidate stays `watching` and comes
-  back only with new evidence or after `review reconsider`. A candidate you neither PR
-  nor skip is recorded as a failed run, which an operator has to read. A full target
-  pool is the exception: it is not a skip, so record nothing for the candidates left and
-  finish; they come back when a slot frees.
-- **The PR lands where the edited or created file lives.** A **new** hook file always
-  lands in the watched repo's `.claude/hooks/` — packs ship to every capt-hook user,
-  so a repo-specific or preference-shaped rule never targets a pack repo. An **edit**
-  lands in the hook's home: a hook in the watched repo's `.claude/hooks/` is amended
-  there, in a worktree; a **builtin-pack** hook is amended in a captain-hook clone
-  (`gh repo clone`, temp dir) under `captain_hook/packs/<pack>/`, verified with
-  `uv run --project . capt-hook test`, and PR'd against captain-hook; an
-  **external-pack** hook is amended in a clone of the pack's own repo, verified with
-  `uvx --isolated capt-hook --hooks <dir> test`, and PR'd there. A **fix** candidate's
-  target comes from `show`'s `routing:` line; a **create** candidate never carries
-  one — Step 3's overlap check decides edit-vs-new and the target, and only a passing
-  universality bar lets a create target a pack repo (uncertain → new repo-local hook).
-  A denied push to the target repo is a **logged skip** — never fall back to
-  committing the change in the watched repo; a pack hook patched locally diverges
-  from the pack and re-breaks on its next update.
-- **Every create candidate takes the overlap check before drafting** (Step 3): never
-  add a hook that duplicates an active one, repo-local or pack. A rule an active hook
-  already covers is a logged skip; a rule that broadens an existing hook becomes an
-  edit of that hook, drafted in EXTEND mode where the hook lives.
-- **Any edit: re-verify the target hook still exists at `origin/<default>` HEAD
-  before drafting.** `git cat-file -e "origin/$default:<target_source_file>"` must
-  succeed AND the file must still register the hook (`rg` for its condition or
-  message). For a pack hook, run both checks in the target repo's clone — the file
-  lives there, not in the watched repo. A vanished, moved, or otherwise
-  unattributable target: a **fix is skipped** — the candidate stays `watching`, and
-  you never open a PR against a hook that is no longer there; a **create-as-edit
-  falls back to a new repo-local hook** — the overlap was judged against the
-  installed pack version, and HEAD may have moved past it.
-- **You do not draft hooks yourself** — this skill carries no Write/Edit. Drafting
-  happens inside the `captain-hook:authoring-hooks` skill, invoked via the Skill tool.
-- **`uvx --isolated capt-hook test` must be green** in the worktree before `gh pr create`.
-- **Run to completion — never stop early.** You run headless; a text-only reply ends
-  the session immediately. After the authoring-hooks skill returns, keep going in the
-  same run: the job is done only when every eligible candidate either has
-  `uvx --isolated capt-hook review update <id> pr_open --pr-url <url>` recorded for a created PR
-  or has `uvx --isolated capt-hook review skip <id> --reason "<why>"` recorded. Summaries come last, after
-  Step 7 — never between steps.
-- **Stay inside the workflow.** Never edit the user's checkout or any
-  `.claude/settings*.json` (settings edits stall headless runs on a permission
-  prompt you cannot answer), never touch hook wiring, and never chase problems you
-  notice along the way — a failed check means *log the skip and move on to the
-  final report*, not improvise a fix.
+- **The CLI is the source of truth.** `uvx --isolated capt-hook review threshold-check` and `show` decide eligibility (judge acceptance, session/day thresholds, open-PR cap, watching flag). Never re-derive thresholds or PR an ineligible candidate. Full command surface: [review CLI](references/review-cli.md).
+- **One PR per candidate.** Never batch candidates into one PR.
+- **Use only verified 30-day evidence.** Every cited quote must come back `verified=true` from `review evidence <ID>` (30-day window); skip unverifiable candidates instead of reading raw transcript files.
+- **Isolate all writes.** Run read-only `capt-hook review` commands from the main checkout; do all edits in a worktree or temp-dir clone off the target repo's `origin/<default>` ([PR workflow](references/pr-workflow.md)). Never edit the user's checkout or `.claude/settings*.json` (settings edits stall headless runs on an unanswerable permission prompt), touch hook wiring, or chase side issues.
+- **Record every skip** with `uvx --isolated capt-hook review skip <id> --reason "<why>"` (leaving the candidate `watching` until evidence changes or `review reconsider`). Leaving an eligible candidate neither PR'd nor skipped records a failed run — except when the target repo's PR slot pool is full (`review slots`), in which case record nothing and finish so remaining candidates return when a slot frees.
+- **Land PRs in the hook's home repo.** New hooks always land in the watched repo's `.claude/hooks/`. Edits land where the hook lives: watched-repo worktree for repo-local hooks, temp-dir clone for builtin packs (`captain_hook/builtin_packs/<pack>/hooks/`, verified with `uv run --project . capt-hook --hooks captain_hook/builtin_packs/<pack>/hooks test`) or external packs (verified with `uvx --isolated capt-hook pack test <plugin-root>`). Fix candidates carry their target in `show`'s `routing:` line; create candidates decide edit-vs-new via Step 3's overlap check and universality bar (uncertain → new repo-local hook). A denied push to a pack repo is a logged skip — never patch a pack hook locally.
+- **Re-verify edit targets at `origin/<default>` HEAD.** Before drafting any edit, confirm `git cat-file -e "origin/$default:<target_source_file>"` succeeds and the file still registers the hook (`rg` for its condition or message) in the target repo. If missing or moved, skip a fix; fall back to a new repo-local hook for a create-as-edit.
+- **Delegate drafting to `captain-hook:authoring-hooks`** via the Skill tool (this skill has no Write/Edit), and require `uvx --isolated capt-hook test` (or the pack verify command) to pass before `gh pr create`.
+- **Run to completion.** You run headless; a text-only reply ends the session immediately. Keep going after `authoring-hooks` returns until every eligible candidate is updated (`review update <id> pr_open --pr-url <url>`), skipped (`review skip`), or left untouched on a full slot pool; emit the final report last.
 
 ## Workflow
-
-Copy this checklist into your response and check off steps as you complete them:
-
-```
-Review Progress:
-- [ ] Step 1: Enumerate eligible candidates (threshold-check / list / show)
-- [ ] Step 2: Re-verify each candidate's quotes against transcripts
-       (fix candidates: also re-verify the target hook at origin/<default> HEAD)
-- [ ] Per eligible, verified candidate:
-  - [ ] Step 3: Overlap check (creates: capt-hook hooks + repo-local sources) →
-         change shape (new / edit / duplicate-skip) → target repo (fix: the routing
-         line), then worktree off origin/<default> — or a temp-dir clone for any
-         pack-targeted PR
-  - [ ] Step 4: Draft via the authoring-hooks skill (fix: FIX mode — amend + re-
-         gression test; create-as-edit: EXTEND mode — broaden + new test pair)
-  - [ ] Step 5: Verify (uvx --isolated capt-hook test green in the worktree)
-  - [ ] Step 6: Slot check (review slots --repo <the Step-3 target> --kind <kind>), then commit,
-         push, gh pr create (Issue/Fix/Example body per pr-workflow.md)
-  - [ ] Step 7: review update <ID> pr_open --pr-url <url>
-- [ ] Per candidate skipped at any step: review skip <ID> --reason "<why>"
-- [ ] Step 8: Final report
-```
 
 ### 1. Enumerate eligible candidates
 

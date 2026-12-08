@@ -31,20 +31,6 @@ This skill turns a prose guide into `.claude/hooks/style.py` (deterministic rule
 
 ## Workflow
 
-Copy this checklist into your response and check off steps as you complete them:
-
-```
-Translation Progress:
-- [ ] Step 1: Locate the guide (argument path or auto-detect)
-- [ ] Step 2: Atomize the prose into candidate rules
-- [ ] Step 3: Classify each rule by tier (1-4)
-- [ ] Step 4: Confirm classification with the user — nothing written before approval
-- [ ] Step 5: Write style.py (Tiers 1-2, with tests)
-- [ ] Step 6: Write style_llm.py (Tier 3, cost-controlled)
-- [ ] Step 7: Verify (uvx --isolated capt-hook test, fix until green)
-- [ ] Step 8: Enforcement report (every rule, Tier 4 included)
-```
-
 ### 1. Locate the guide
 
 Use the argument path when given. Otherwise glob, in order: `STYLEGUIDE.md`,
@@ -150,12 +136,11 @@ Inline-test vocabulary (`from captain_hook import Allow, Block, Input, Warn`):
 
 ### 6. Write `.claude/hooks/style_llm.py` (Tier 3)
 
-`llm_nudge` / `llm_gate` / `prompt_check` registrations — full templates and the
-cost-control checklist: [references/llm-rule-patterns.md](references/llm-rule-patterns.md).
-Always include cost controls: static `only_if` narrowing, `max_fires`, and the
-`model="small"` default. `Signal` fields are keyword-only: `Signal(pattern=r"...", weight=2)`.
-LLM hooks ship **without** inline `tests` — they would invoke a live model; loading the
-file under `capt-hook test` still verifies the registrations import cleanly.
+Write `llm_nudge` / `llm_gate` / `prompt_check` registrations using the templates and
+cost controls in [references/llm-rule-patterns.md](references/llm-rule-patterns.md)
+(static `only_if` narrowing, `max_fires`, `model="small"` default; `Signal` fields are
+keyword-only). Omit inline `tests` on LLM hooks — `capt-hook test` still verifies the
+registrations import cleanly.
 
 ### 7. Verify
 
@@ -362,4 +347,4 @@ Report:
 
 - [references/matcher-reference.md](references/matcher-reference.md) — full `M.` surface, operators, terminals, validated recipes
 - [references/tier-rubric.md](references/tier-rubric.md) — full tier criteria + 12-row classification table
-- [references/llm-rule-patterns.md](references/llm-rule-patterns.md) — Tier 3 templates + cost-control checklist
+- [references/llm-rule-patterns.md](references/llm-rule-patterns.md) — Tier 3 templates + cost controls
