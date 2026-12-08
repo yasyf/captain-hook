@@ -435,8 +435,12 @@ def is_claude_cli_js(token: str) -> bool:
 
 def is_claude(tokens: list[str]) -> bool:
     match tokens:
-        case [exe, *_] if PurePath(exe).name == "claude":
+        case [_, *args] if "--bg-pty-host" in args:
+            return False
+        case [exe, *_] if PurePath(exe).parent.parts[-2:] == ("claude", "versions"):
             return True
+        case [exe, *args] if PurePath(exe).name == "claude":
+            return args[:1] != ["bg-pty-host"]
         case [exe, *args] if PurePath(exe).name in {"node", "bun", "deno"}:
             return any(is_claude_cli_js(arg) for arg in args)
         case _:

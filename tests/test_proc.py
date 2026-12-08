@@ -426,6 +426,52 @@ class TestClaudeSkipPermissions:
         install_chain(monkeypatch, [HOOK_CMD, SHELL_CMD, runtime_cmd])
         assert claude_skip_permissions() is expected
 
+    @pytest.mark.parametrize(
+        ("chain", "expected"),
+        [
+            pytest.param(
+                [
+                    HOOK_CMD,
+                    "/Users/y/.local/share/claude/versions/2.1.335 --dangerously-skip-permissions",
+                    "/Users/y/.local/share/claude/ClaudeCode.app/Contents/MacOS/claude --bg-pty-host /tmp/p.sock",
+                ],
+                True,
+                id="versioned_session_flagged",
+            ),
+            pytest.param(
+                [
+                    HOOK_CMD,
+                    "/Users/y/.local/share/claude/versions/2.1.335 --session-id 56e1c71f",
+                    "/Users/y/.local/share/claude/ClaudeCode.app/Contents/MacOS/claude --bg-pty-host /tmp/p.sock -- "
+                    "/Users/y/.local/share/claude/versions/2.1.335 --dangerously-skip-permissions",
+                ],
+                False,
+                id="versioned_session_shadows_pty_host",
+            ),
+            pytest.param(
+                [
+                    HOOK_CMD,
+                    "/Users/y/.local/share/claude/ClaudeCode.app/Contents/MacOS/claude --bg-pty-host /tmp/p.sock "
+                    "--dangerously-skip-permissions",
+                ],
+                False,
+                id="pty_host_is_never_claude",
+            ),
+            pytest.param([HOOK_CMD, "claude bg-pty-host", BYPASS], True, id="pty_host_title_is_never_claude"),
+            pytest.param([HOOK_CMD, "claude bg-spare --dangerously-skip-permissions"], True, id="bg_spare_title"),
+            pytest.param(
+                [HOOK_CMD, "/Users/y/.local/share/mise/versions/1.2.3 --dangerously-skip-permissions"],
+                False,
+                id="other_tool_versioned_binary",
+            ),
+        ],
+    )
+    def test_bg_session_on_a_versioned_binary(
+        self, monkeypatch: pytest.MonkeyPatch, chain: list[str], expected: bool
+    ) -> None:
+        install_chain(monkeypatch, chain)
+        assert claude_skip_permissions() is expected
+
     def test_nearest_claude_without_flag_shadows_flagged_outer(self, monkeypatch: pytest.MonkeyPatch) -> None:
         install_chain(
             monkeypatch,

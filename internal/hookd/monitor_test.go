@@ -665,6 +665,12 @@ func TestIsClaudeArgvMirrorsThePythonClassifier(t *testing.T) {
 		"python":             {[]string{"python3", "-m", "pytest"}, false, false},
 		"claude as argument": {[]string{"grep", "claude"}, false, false},
 		"empty":              {nil, false, false},
+		"versioned binary":   {[]string{"/Users/me/.local/share/claude/versions/2.1.335", "--session-id", "56e1c71f"}, true, true},
+		"pty host":           {[]string{"/Users/me/.local/share/claude/ClaudeCode.app/Contents/MacOS/claude", "--bg-pty-host", "/tmp/p.sock", "--", "/Users/me/.local/share/claude/versions/2.1.335"}, false, true},
+		"pty host title":     {[]string{"claude bg-pty-host"}, false, true},
+		"pty host argv":      {[]string{"claude", "bg-pty-host"}, false, true},
+		"bg-spare title":     {[]string{"claude bg-spare"}, true, true},
+		"other versioned":    {[]string{"/Users/me/.local/share/mise/versions/1.2.3"}, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
