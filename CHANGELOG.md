@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A hook in a `--bg` session on a versioned Claude Code binary reads that session's flags, never its pty host's. Claude Code 2.1.335 runs such a session as `~/.local/share/claude/versions/2.1.335` under a `ClaudeCode.app/.../claude --bg-pty-host` process, and `proc.is_claude` matched only a `claude` base name, so the ancestor walk skipped the session and stopped at the pty host, and the skip-permissions and `--disallowedTools` reads came from the pty host's argv. `proc.is_claude` and hookd's `isClaudeArgv` now match an executable under a `claude/versions` directory and never a pty host, by its `--bg-pty-host` argument or its `claude bg-pty-host` title; a pty host still counts as an agent, so the resource monitor never tracks it.
 - **The Monitor buffering hook counts an inverted `grep` as holding lines, `--line-buffered` or not.** In
   Claude Code's shell, `grep` runs Claude's embedded ugrep, which holds each line `-v` keeps until the next
   line arrives. A board note piped through `grep --line-buffered -v 'dropped pack'` reached its session five

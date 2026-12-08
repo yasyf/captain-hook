@@ -2,6 +2,7 @@ package hookd
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -48,12 +49,17 @@ func isClaudeCLIJS(token string) bool {
 }
 
 func isClaudeArgv(argv []string) bool {
-	if len(argv) == 0 {
+	if len(argv) == 0 || slices.Contains(argv[1:], "--bg-pty-host") {
 		return false
 	}
-	switch base := filepath.Base(argv[0]); {
-	case base == "claude":
+	if strings.HasSuffix(filepath.Dir(argv[0]), "/claude/versions") {
 		return true
+	}
+	base := filepath.Base(argv[0])
+	name, title, _ := strings.Cut(base, " ")
+	switch {
+	case name == "claude":
+		return title != "bg-pty-host" && (len(argv) < 2 || argv[1] != "bg-pty-host")
 	case scriptRuntimes[base]:
 		for _, arg := range argv[1:] {
 			if isClaudeCLIJS(arg) {
@@ -65,7 +71,14 @@ func isClaudeArgv(argv []string) bool {
 }
 
 func isAgentArgv(argv []string) bool {
-	return isClaudeArgv(argv) || len(argv) != 0 && filepath.Base(argv[0]) == "codex"
+	if isClaudeArgv(argv) {
+		return true
+	}
+	if len(argv) == 0 {
+		return false
+	}
+	name, _, _ := strings.Cut(filepath.Base(argv[0]), " ")
+	return name == "claude" || name == "codex"
 }
 
 func childIndex(table map[int]procRow) map[int][]int {
