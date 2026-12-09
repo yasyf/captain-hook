@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`Runs` matches a program called by its path.** `Runs("git", "stash")` now fires on `/usr/bin/git stash` and `Runs("ccu", "steer")` on `~/bin/ccu steer`, as the wrapper-stripped call form already did.
+
 ### Added
 
 - **A session can name the only packs it loads.** `CAPT_HOOK_PACKS`, `os.pathsep`-separated enabled plugin ids or absolute plugin directories (such as one loaded with `--plugin-dir`), limits a session to those packs plus the mandatory session guards of the `general` builtin: no other builtin, no other plugin's pack and no repo `.claude/hooks`. cc-unichat sets it so its agent runs get only their own hooks and the cc-notes answers.

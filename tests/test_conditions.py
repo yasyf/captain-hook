@@ -714,6 +714,8 @@ class TestRunsCondition:
             pytest.param(Runs("git", "stash"), "a && git stash", True, id="buried_in_operator"),
             pytest.param(Runs("git", "stash"), "echo git stash", False, id="not_first_token"),
             pytest.param(Runs("git", "stash"), "git status", False, id="wrong_subcommand"),
+            pytest.param(Runs("git", "stash"), "/usr/bin/git stash", True, id="program_by_path"),
+            pytest.param(Runs("ccu", "steer"), "~/bin/ccu steer lane-a hi", True, id="program_by_home_path"),
             pytest.param(Runs("uv", "run", "pytest"), "uv run pytest -x", True, id="three_token_prefix"),
             pytest.param(Runs("git", "push"), "git -C /tmp push", True, id="git_C_value_flag"),
             pytest.param(Runs("git", "push"), "git -C/tmp push", True, id="git_C_attached"),
