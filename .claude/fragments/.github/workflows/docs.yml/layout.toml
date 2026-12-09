@@ -5,7 +5,6 @@ fragments = [
   "cc-skills:docs-build-sync",
   "docs-build-middle-2",
   "cc-skills:docs-build-fast-tail",
-  "cc-skills:docs-quality-jobs",
   "cc-skills:docs-publish",
 ]
 

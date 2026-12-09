@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-import importlib.util
 import json
-import os
 import shutil
-import sys
-from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 
@@ -16,22 +12,10 @@ from tests.test_plugin_packs import install, install_record, write_plugin_pack
 
 
 @pytest.fixture
-def resolver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[ModuleType]:
+def resolver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
-    if before := os.environ.get("CAPT_PLUGIN_RESOLUTION_BASELINE"):
-        spec = importlib.util.spec_from_file_location("plugin_resolution_before", before)
-        assert spec is not None and spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module
-        spec.loader.exec_module(module)
-    else:
-        module = plugins
-    monkeypatch.setattr(module, "MANAGED_SETTINGS_DIRS", ())
-    try:
-        yield module
-    finally:
-        if before:
-            sys.modules.pop(module.__name__)
+    monkeypatch.setattr(plugins, "MANAGED_SETTINGS_DIRS", ())
+    return plugins
 
 
 @pytest.mark.parametrize("size", [32, 4096])

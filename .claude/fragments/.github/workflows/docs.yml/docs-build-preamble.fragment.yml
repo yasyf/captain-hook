@@ -16,5 +16,5 @@ on:
       - ".github/workflows/docs.yml"
 
 concurrency:
-  group: docs-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
