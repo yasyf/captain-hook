@@ -13,9 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the evidence items together, the action goes ahead citing the likeliest. Two owner answers that each
   grant a `launchctl kickstart -k` had split Jev's 0.93 between them, so neither item reached 0.8 and
   the guard refused. With 0.8 or more on `none`, the rule finds nothing. An unsure or declined answer,
-  a Jev failure or timeout, or evidence too long to send lets the action go ahead on every item read,
-  logged as `the judge failed open`. The LLM-only fields (`llm`, `second_opinion`, `frame`, `model`,
-  `specialty`) and context-overflow retry are removed.
+  a Jev failure or timeout, or evidence too long to send raises `FailedOpen`. The declaration then
+  tries its later rules and otherwise lets this one action go ahead on an unchecked once ticket that
+  lasts 10 minutes and records the cause. 12.122.8 minted the declaration's own ticket instead, so a
+  `Reach.PLACE` declaration with no `ttl` could have kept one unjudged allow forever. The LLM-only
+  fields (`llm`, `second_opinion`, `frame`, `model`, `specialty`) and context-overflow retry are removed.
 - **Jev reads its API key from the Keychain once per worker.** spawnllm 0.18.1 caches the key, so
   each Jev call no longer spends about 17 ms on a Keychain read.
 

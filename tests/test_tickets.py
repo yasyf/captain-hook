@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -17,9 +19,11 @@ from captain_hook.tickets import (
     Allow,
     Answer,
     Context,
+    CustomTicketCondition,
     Decide,
     Deny,
     Evidence,
+    FailedOpen,
     Holds,
     Names,
     Proposal,
@@ -81,6 +85,12 @@ def context(text: str = "hi", *, place: dict[str, str] | None = None, call: str 
     return Context.fake(
         "test.write", place or PLACE, payload={"text": text}, summary=f"reply {text}", tree=TREE, call=call, **sources
     )
+
+
+@dataclass(frozen=True, slots=True)
+class Unsure(CustomTicketCondition):
+    def evidence(self, ctx: Context) -> list[Evidence] | None:
+        raise FailedOpen("Jev was not sure")
 
 
 def declared(*rules: Rule, reach: Reach = Reach.PLACE, **fields: Any) -> Tickets:
@@ -158,6 +168,26 @@ class TestReach:
         again = tickets.decide(context("hi", call="toolu_2"))
         assert isinstance(again, Allow) and not again.minted and again.ticket.id == ticket.id
         assert isinstance(tickets.decide(context("other words", call="toolu_3")), Deny)
+
+    def test_a_judge_that_fails_open_lets_this_one_action_go_ahead_unchecked(self) -> None:
+        tickets = declared(Rule("ruling", Unsure()), ttl=None)
+        allow = tickets.decide(context("hi"))
+        assert isinstance(allow, Allow) and allow.minted
+        ticket = store.load(allow.ticket.id)
+        assert (ticket.reach, ticket.rule, ticket.fingerprint) == (
+            Reach.ONCE,
+            "unchecked",
+            context("hi").action.fingerprint,
+        )
+        assert [(item.source, item.quote) for item in ticket.evidence] == [("hook", "ruling: Jev was not sure")]
+        assert ticket.expires is not None and ticket.expires - ticket.created == timedelta(minutes=10)
+        again = tickets.decide(context("other words", call="toolu_2"))
+        assert isinstance(again, Allow) and again.minted and again.ticket.id != ticket.id
+
+    def test_a_later_rule_that_holds_wins_over_a_judge_that_failed_open(self) -> None:
+        tickets = declared(Rule("ruling", Unsure()), Rule("said", UserSaid("post it")))
+        allow = tickets.decide(context(said=["please post it now"]))
+        assert isinstance(allow, Allow) and allow.ticket.rule == "said"
 
     def test_a_ticket_never_crosses_session_trees(self) -> None:
         minted()
@@ -715,7 +745,7 @@ class TestDecide:
             pytest.param(Refused(), "jev-1.13.0 was not sure", id="refused"),
         ],
     )
-    def test_an_unsure_jev_answer_fails_open_on_every_item(
+    def test_an_unsure_jev_answer_fails_open(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: Any, why: str
     ) -> None:
         said = Evidence(id="words:1a2b3c4d5e6f", source="prompt", quote="post it")
@@ -728,12 +758,11 @@ class TestDecide:
             MagicMock(return_value=Decision({"permits": answer}, "jev-1.13.0", 120, 95.0)),
         )
         judge = Decide("permit")
-        assert judge.verdict(ctx, [said]) == Verdict(
-            reason=f"{why}, so the action goes ahead on the 1 item(s) it read",
-            allow=True,
-            relied_on=["words:1a2b3c4d5e6f"],
-        )
-        assert found(judge, ctx) == [said]
+        with pytest.raises(FailedOpen) as failed:
+            judge.verdict(ctx, [said])
+        assert failed.value.cause == f"{why} whether the 1 item(s) it read permit this action"
+        with pytest.raises(FailedOpen):
+            found(judge, ctx)
         assert not cast(MagicMock, evt.ctx.call_llm).called
 
     def test_a_judge_with_nothing_to_read_asks_nothing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -768,11 +797,8 @@ class TestDecide:
         evt = event(tmp_path)
         ctx = Context.fake("test.write", PLACE, said=["post it"], tree=TREE)
         object.__setattr__(ctx, "evt", evt)
-        verdict = Decide("permit").verdict(ctx, ctx.said)
-        assert verdict.allow
-        assert f"Jev gave no verdict ({match}" in verdict.reason
-        assert verdict.relied_on == [ctx.said[0].id]
-        assert found(Decide("permit"), ctx) == list(ctx.said)
+        with pytest.raises(FailedOpen, match=re.escape(f"Jev gave no verdict ({match}")):
+            found(Decide("permit"), ctx)
         assert bool(faults.drain(None)) is recorded
         assert not cast(MagicMock, evt.ctx.call_llm).called
 

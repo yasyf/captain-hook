@@ -218,10 +218,14 @@ puts 0.8 or more on the items together, the action goes ahead citing the likelie
 one, so two answers that each grant the action do not split its confidence below
 the bar. When it puts 0.8 or more on `none`, the rule finds nothing.
 
-Any other outcome fails open: the action goes ahead on every item the judge read,
-and the worker log records `the judge failed open` with the reason. That covers an
-unsure answer, a declined answer, a Jev failure, no verdict within `deadline` (20
-seconds capped by the time left in the request), and evidence too long to send.
+Any other outcome fails open. That covers an unsure answer, a declined answer, a Jev
+failure, no verdict within `deadline` (20 seconds capped by the time left in the
+request), and evidence too long to send. The judge raises `FailedOpen` and the worker
+log records `the judge failed open` with the cause. The declaration tries its later
+rules first. When none holds, it mints the same once ticket `Tickets.unchecked` mints
+for a check that could not finish, recording the cause. That ticket covers this one
+action for 10 minutes, whatever the declaration's own reach and `ttl`, so an unsure
+judge never leaves a standing ticket.
 
 Narrow `over` to read less. The general pack's owner-named lifts pass
 `over=(UserSaid(Names(key)), UserAnswered(Names(key), approved=False))`, so the
@@ -270,6 +274,8 @@ system.
 2. Otherwise, try each rule in order. The first whose condition finds evidence mints
    a ticket with the declaration's reach and `ttl` and allows.
 3. A rule whose condition raises `Undecided` finds nothing, and the next rule runs.
+   One whose judge raises `FailedOpen` also lets the next rule run; when no rule holds,
+   an unchecked once ticket allows the action and records why.
 4. When no rule holds, deny with `deny` as the message and a detail such as
    `verbatim: nothing found; answered: nothing found`.
 
