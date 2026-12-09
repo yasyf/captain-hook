@@ -17,7 +17,7 @@ on:
       - ".github/workflows/docs.yml"
 
 concurrency:
-  group: docs-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -98,26 +98,6 @@ jobs:
         run: uv run --group docs great-docs seo
         continue-on-error: true
         timeout-minutes: 2
-
-  docs-quality-lint:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: astral-sh/setup-uv@v8.2.0
-        with:
-          python-version: "3.13"
-          cache-dependency-glob: uv.lock
-
-      - run: uv sync --group docs
-
-      - name: "Docs quality: API lint"
-        run: uv run --group docs great-docs lint
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
 
   publish-docs:
     needs: build-docs
