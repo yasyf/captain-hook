@@ -1,17 +1,43 @@
 name: Guides
 # Stub — all logic lives in yasyf/cc-guides. Edit fragments; CI renders.
+# Both path lists name the guide inputs and every artifact in
+# .claude/fragments/cc-guides.lock; add a new artifact to both. A source repo's
+# pack change still lands through the daily cron (or a manual dispatch).
 on:
-  push: {branches: [main]}
+  push:
+    branches: [main]
+    paths: &guides-paths
+      - ".claude/cc-guides.toml"
+      - ".claude/fragments/**"
+      - ".claude/settings.json"
+      - ".gitignore"
+      - ".mcp.json"
+      - ".pre-commit-config.yaml"
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - ".github/workflows/docs.yml"
+      - "captain_hook/scripts/install-binary.sh"
+      - "captain_hook/scripts/install-mcp.sh"
+      - "great-docs.yml"
+      - ".github/workflows/guides.yml"
   pull_request:
     branches: [main]
+    paths: *guides-paths
   repository_dispatch: {types: [cc-guides-render]}
   schedule: [{cron: "17 9 * * *"}]
   workflow_dispatch:
+    inputs:
+      commit:
+        description: Exact commit to render and verify
+        required: true
+        type: string
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
 permissions: {contents: write}
 jobs:
   guides:
     uses: yasyf/cc-guides/.github/workflows/guides.yml@main
+    with:
+      commit: ${{ inputs.commit || github.sha }}
     secrets: inherit
