@@ -18,6 +18,7 @@ from captain_hook.util.proc import (
     PS_ROW_COLUMNS,
     PS_TABLE_ARGV,
     PS_TABLE_ENV,
+    PS_VIS,
     ProcessRow,
     ProcessTable,
     _cold_claude_argv,
@@ -310,6 +311,20 @@ class TestProcessRows:
         assert ps_process_rows((777,)) is None
 
 
+@pytest.mark.parametrize(
+    ("arg", "shown"),
+    [
+        pytest.param(b"line1\n--flag\tx", "line1\\012--flag\\011x", id="newline-and-tab"),
+        pytest.param(b"a\x01b\x1bc\x7fd\\e f", "a^Ab^[c^?d\\e f", id="other-controls"),
+        pytest.param("caf\u00e9".encode(), "cafM-CM-)", id="utf-8"),
+        pytest.param(b"\x89\xa0\xff", "M^I\\240M^?", id="high-controls"),
+    ],
+)
+def test_ps_vis_renders_argv_as_macos_ps(arg: bytes, shown: str) -> None:
+    """PIN: macOS 15 and 26 ps print argv through strvis(VIS_TAB | VIS_NL | VIS_NOSLASH) under LC_ALL=C."""
+    assert arg.decode("latin-1").translate(PS_VIS) == shown
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="libproc and KERN_PROCARGS2")
 class TestKernelRows:
     def test_reads_this_process_without_spawning(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -326,11 +341,27 @@ class TestKernelRows:
     def test_agrees_with_ps(self) -> None:
         assert kernel_rows((os.getpid(),)) == ps_process_rows((os.getpid(),))
 
-    def test_escapes_control_characters_as_ps_does(self) -> None:
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "line1\n--flag\tx"])
+    @pytest.mark.parametrize(
+        ("arg", "shown"),
+        [
+            pytest.param(b"line1\n--flag\tx", "line1\\012--flag\\011x", id="newline-and-tab"),
+            pytest.param(b"a\x01b\x1bc\x7fd\\e", "a^Ab^[c^?d\\e", id="other-controls"),
+            pytest.param("caf\u00e9".encode(), "cafM-CM-)", id="utf-8"),
+            pytest.param(bytes(range(1, 256)), None, id="every-byte"),
+        ],
+    )
+    def test_escapes_argv_bytes_as_ps_does(self, arg: bytes, shown: str | None) -> None:
+        # A framework Python re-execs into Python.app, so wait for the child to run before reading its argv.
+        child = subprocess.Popen(
+            [os.fsencode(sys.executable), b"-c", b"print(flush=True); import time; time.sleep(30)", arg],
+            stdout=subprocess.PIPE,
+        )
         try:
+            assert child.stdout is not None
+            child.stdout.readline()
             row = kernel_rows((child.pid,))[child.pid]
-            assert row.command.endswith("line1\\^J--flag\\^Ix")
+            if shown is not None:
+                assert row.command.endswith(f" {shown}")
             assert {child.pid: row} == ps_process_rows((child.pid,))
         finally:
             child.kill()

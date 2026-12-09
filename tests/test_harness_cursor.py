@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import http.server
 import json
+import shutil
 import socketserver
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any
@@ -460,8 +462,10 @@ class _UnixHTTPServer(socketserver.UnixStreamServer):
 
 
 class TestCursorCloudAdapter:
-    def test_fetches_bc_id_from_cursor_agent_socket(self, tmp_path: Path) -> None:
-        sock_path = tmp_path / "api.sock"
+    def test_fetches_bc_id_from_cursor_agent_socket(self) -> None:
+        # macOS caps a unix socket path at 104 bytes and tmp_path under /var/folders runs past it.
+        short = Path(tempfile.mkdtemp(prefix="cch", dir="/tmp"))
+        sock_path = short / "api.sock"
         server = _UnixHTTPServer(str(sock_path), _MetadataHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -477,6 +481,7 @@ class TestCursorCloudAdapter:
         finally:
             server.shutdown()
             server.server_close()
+            shutil.rmtree(short, ignore_errors=True)
 
     def test_missing_socket_falls_back_gracefully(self, tmp_path: Path) -> None:
         missing = str(tmp_path / "nonexistent.sock")
@@ -723,15 +728,15 @@ class TestCursorEndToEndAndTesting:
         hooks_dir.mkdir(parents=True)
         (hooks_dir / "sample.py").write_text(
             "from captain_hook import Allow, Block, Event, Input, Runs, hook\n"
-            'hook(\n'
-            '    Event.PreToolUse,\n'
+            "hook(\n"
+            "    Event.PreToolUse,\n"
             '    "Block force push. Push normally.",\n'
-            '    block=True,\n'
+            "    block=True,\n"
             '    only_if=[Runs("git", "push", "--force")],\n'
-            '    tests={\n'
+            "    tests={\n"
             '        Input(command="git push --force"): Block(pattern="Block force push"),\n'
             '        Input(command="git status"): Allow(),\n'
-            '    },\n'
+            "    },\n"
             ")\n"
         )
         runner = CliRunner()
