@@ -74,6 +74,7 @@ from captain_hook.builtin_packs.general.hooks._sessions import (
     own_lane,
     owner_lift,
     pid_verdict,
+    prints_uid,
     probe,
     process_class,
     programs,
@@ -84,6 +85,7 @@ from captain_hook.builtin_packs.general.hooks._sessions import (
     shell_scripts,
     spell,
     still_settled,
+    substituted_into,
     tool_outputs,
     unresolvable,
     worktree_terminals,
@@ -275,6 +277,7 @@ LAUNCHD_ALONE = "Run it alone on its line, piped at most, for an owner lift to a
 LAUNCHD_ORDER = "Inspect it with `launchctl print`, or name it in a cc-notes answer quoting the owner verbatim."
 GUI_DOMAIN = f"gui/{os.getuid()}"
 LAUNCHD_LITERAL_LABEL = re.compile(r"[\w.-]+")
+LAUNCHD_UID_DOMAINS = frozenset({"gui/$(id -u)", "gui/$UID", "gui/${UID}"})
 LAUNCHD_BOOTOUT_FORM = (
     f"Only `launchctl bootout {GUI_DOMAIN}/<label>`, alone on its line, of a job that hosts no session can be lifted."
 )
@@ -1820,6 +1823,29 @@ def launchd_label(target: str) -> str | None:
             return None
 
 
+def uid_target(call: Call, arguments: Arguments, scan: Scan) -> str | None:
+    """The target `gui/$(id -u)/<label>`, `gui/$UID/<label>` or `gui/${UID}/<label>` names, in this user's domain.
+
+    ``None`` unless that is the call's one target and its only run-time part: every other word is literal and every
+    command substituted into the call is ``id -u``.
+    """
+    match arguments.words.get("targets", ()):
+        case (word,):
+            domain, _, label = word.raw.rpartition("/")
+        case _:
+            return None
+    if domain not in LAUNCHD_UID_DOMAINS or LAUNCHD_LITERAL_LABEL.fullmatch(label) is None:
+        return None
+    if (
+        call.wrappers
+        or any(other is call for other in scan.respelled)
+        or any(each.value is None or each.expandable for each in call.command.words if each.raw != word.raw)
+        or any(substituted_into(other, call) and not prints_uid(other, call) for other in scan.calls)
+    ):
+        return None
+    return f"{GUI_DOMAIN}/{label}"
+
+
 def literal_service(call: Call, arguments: Arguments, scan: Scan) -> tuple[str, str] | None:
     words = arguments.words.get("targets", ())
     targets = arguments.values.get("targets", ())
@@ -1828,6 +1854,8 @@ def literal_service(call: Call, arguments: Arguments, scan: Scan) -> tuple[str, 
             pass
         case _:
             return None
+    if verb != "kill" and (resolved := uid_target(call, arguments, scan)) is not None:
+        return verb, resolved
     if (
         call.substituted
         or call.wrappers
@@ -1973,6 +2001,11 @@ def launchctl_verdict(call: Call, scan: Scan, evt: ToolRewriteEvent) -> str | Un
             decide=RULING_ALLOWS,
         ): Allow(),
         guarded(
+            command="launchctl kickstart -k gui/$UID/com.example.orca-serve",
+            commands={**INLINE_COMMANDS, "ccn answer search com.example.orca-serve": SERVE_RULING},
+            decide=RULING_ALLOWS,
+        ): Allow(),
+        guarded(
             command="launchctl kickstart -k system/com.example.orca-serve",
             commands={**INLINE_COMMANDS, "ccn answer search com.example.orca-serve": SERVE_RULING},
             decide=JEV_REFUSES,
@@ -1996,12 +2029,15 @@ def launchctl_verdict(call: Call, scan: Scan, evt: ToolRewriteEvent) -> str | Un
         guarded(
             command=f"launchctl kickstart -k {GUI_DOMAIN}/{ORCA_SERVE}", commands=LAUNCHD_JOBS, decide=RULING_ALLOWS
         ): Allow(),
-        guarded(command=f"launchctl bootout gui/$(id -u)/{PORT_MOVING}", commands=LAUNCHD_JOBS): Block(
+        guarded(
+            command=f"launchctl bootout gui/$(id -u)/{PORT_MOVING}", commands=LAUNCHD_JOBS, decide=RULING_ALLOWS
+        ): Allow(),
+        guarded(command=f"launchctl bootout gui/$(whoami)/{PORT_MOVING}", commands=LAUNCHD_JOBS): Block(
             pattern=re.escape(f"Spell it `launchctl bootout {GUI_DOMAIN}/{PORT_MOVING}`, alone on its line")
         ),
-        guarded(command=f"launchctl bootout user/501/{PORT_MOVING}", commands=LAUNCHD_JOBS, decide=RULING_ALLOWS): Block(
-            pattern=re.escape(f"Only `launchctl bootout {GUI_DOMAIN}/<label>`")
-        ),
+        guarded(
+            command=f"launchctl bootout user/501/{PORT_MOVING}", commands=LAUNCHD_JOBS, decide=RULING_ALLOWS
+        ): Block(pattern=re.escape(f"Only `launchctl bootout {GUI_DOMAIN}/<label>`")),
         guarded(
             command=f"launchctl bootout {GUI_DOMAIN}/{PORT_MOVING}; echo done",
             commands=LAUNCHD_JOBS,

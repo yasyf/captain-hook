@@ -1429,13 +1429,22 @@ def created_by(use: Any, handle: str, cwd: Path | None) -> BashCall | None:
     return bash if launched else None
 
 
+def substituted_into(other: Call, call: Call) -> bool:
+    return (host := other.occurrence.host) is not None and host.index == call.occurrence.index
+
+
+def prints_uid(other: Call, call: Call) -> bool:
+    """Whether *other* is an ``id -u`` substituted into *call*, which only prints this user's uid."""
+    return substituted_into(other, call) and (other.name, other.args) == ("id", ("-u",))
+
+
 def runs_once(call: Call, scan: Scan) -> bool:
     occurrence = call.occurrence
     return (
         occurrence.nesting == 0
         and occurrence.index == 0
         and occurrence.line.raw.strip().startswith(call.source.raw)
-        and all(other is call or other.occurrence.prev_op == "|" for other in scan.calls)
+        and all(other is call or other.occurrence.prev_op == "|" or prints_uid(other, call) for other in scan.calls)
     )
 
 
