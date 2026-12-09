@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
-      actions: read
+      actions: write
       contents: read
       pull-requests: read
     outputs:
@@ -54,6 +54,12 @@ jobs:
             fi
           done
           full
+      # A push to main that owes a release enables release-hourly.yml, whose next hourly run
+      # releases it; it disables itself once it has, so an hour with nothing owed runs no job.
+      - if: ${{ !cancelled() }}
+        uses: yasyf/cc-skills/.github/actions/release-owed@14bae48af8f2c6c1cf2ebdb6ff039915eb5b2fe4
+        with:
+          enable: release-hourly.yml
 
   # Five small checks share one runner: apart, each billed a whole minute or more for well
   # under that of work. Each section starts on its own `!cancelled()` and chains on its own
