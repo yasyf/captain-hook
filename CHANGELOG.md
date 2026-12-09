@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The launchd guard judges `gui/$(id -u)/<label>` as `gui/<uid>/<label>`.** A `launchctl` service
+  target spelled `gui/$(id -u)/`, `gui/$UID/` or `gui/${UID}/` names this user's domain, so the guard resolves it
+  and asks the owner-ruling judge, as for the literal uid, instead of refusing before the judge runs. `runs_once`
+  lets that `id -u` substitution through. Any other run-time spelling is still refused.
 - **`Runs` matches a program called by its path.** `Runs("git", "stash")` now fires on `/usr/bin/git stash` and `Runs("ccu", "steer")` on `~/bin/ccu steer`, as the wrapper-stripped call form already did.
 
 ### Added
