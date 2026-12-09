@@ -3,6 +3,12 @@ name: CI
 on:
   push:
     branches: [main]
+    # The guides bot's re-render commits touch only these; no test reads them.
+    paths-ignore:
+      - AGENTS.md
+      - CLAUDE.md
+      - .claude/fragments/cc-guides.lock
+      - great-docs.yml
   pull_request:
     branches: [main]
   workflow_dispatch:

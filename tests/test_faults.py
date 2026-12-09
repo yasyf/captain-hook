@@ -2,12 +2,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from captain_hook import faults
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
+# discover() imports each tmp hooks dir as the `hooks` package; left behind, a later test's hooks never load.
+pytestmark = pytest.mark.usefixtures("isolate_modules")
 
 
 def test_record_drains_as_one_announcement_line() -> None:

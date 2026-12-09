@@ -593,8 +593,11 @@ class TestHarnessCondition:
             assert out == {"permission": "allow", "agent_message": "cursor only\n\ncloud only"}
 
 
+@pytest.mark.usefixtures("isolate_modules")
 class TestCursorEndToEndAndTesting:
-    def test_cli_run_and_worker_dispatch_with_cursor_event(self, tmp_path: Path) -> None:
+    # A process imports a hooks dir once: a worker dispatched after the CLI imported `hooks.guard`
+    # in the same test re-imports nothing and registers no hook, so each half gets its own test.
+    def test_cli_run_with_cursor_event(self, tmp_path: Path) -> None:
         hooks_dir = tmp_path / ".claude" / "hooks"
         hooks_dir.mkdir(parents=True)
         (hooks_dir / "guard.py").write_text(
@@ -628,7 +631,31 @@ class TestCursorEndToEndAndTesting:
                 "user_message": "Block force push",
                 "agent_message": "Block force push",
             }
+        finally:
+            CURRENT_CLIENT.reset(token)
+            fixture.close()
 
+    def test_worker_dispatch_with_cursor_event(self, tmp_path: Path) -> None:
+        hooks_dir = tmp_path / ".claude" / "hooks"
+        hooks_dir.mkdir(parents=True)
+        (hooks_dir / "guard.py").write_text(
+            "from captain_hook import Event, Runs, hook\n"
+            'hook(Event.PreToolUse, "Block force push", block=True, only_if=[Runs("git", "push", "--force")])\n'
+        )
+        payload = json.dumps(
+            {
+                "conversation_id": "conv-cli-1",
+                "workspace_roots": [str(tmp_path)],
+                "tool_name": "Shell",
+                "tool_input": {"command": "git push --force"},
+            }
+        )
+        from captain_hook.snapshots.client import CURRENT_CLIENT
+        from captain_hook.testing.snapshots import FixtureOwner
+
+        fixture = FixtureOwner()
+        token = CURRENT_CLIENT.set(fixture.client)
+        try:
             runtime = ProductRuntime(install_writer=False)
             req = EventRequest(
                 id=1,
