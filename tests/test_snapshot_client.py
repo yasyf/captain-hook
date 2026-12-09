@@ -356,18 +356,26 @@ def test_foreground_graph_latency_stays_bounded_while_registry_warms(tmp_path, m
             future = pool.submit(warm)
             start_together.wait()
             for _ in range(30):
+                # One sample is one hook dispatch. The worker gives each dispatch a fresh foreground client
+                # whose budget starts at its first call (captain_hook/worker/service.py), so loading the
+                # transcript spends the same budget as the graph query.
+                foreground = SnapshotClient(fixture.exchange, foreground_seconds=GRAPH_WORK_SECONDS)
+                foreground.bind_tool_registry({})
                 started = time.perf_counter()
-                session = fixture.load(source).with_registered_sources(sources)
+                session = None
                 try:
                     try:
+                        session = fixture.load(source, foreground).with_registered_sources(sources)
                         assert session.has_edit_to("src/**") is False
                     except EvidenceIncomplete as exc:
                         assert exc.status in {"incomplete", "deadline"} or (
                             isinstance(exc, GraphEvidenceExpired) and exc.status in {"stale_cursor", "stale_handle"}
                         )
                 finally:
-                    session.release()
+                    if session is not None:
+                        session.release()
                 samples.append(time.perf_counter() - started)
+                foreground.close()
             future.result(timeout=30)
         p95 = sorted(samples)[28]
         print(f"prepared graph foreground p95_ms={p95 * 1000:.1f}")

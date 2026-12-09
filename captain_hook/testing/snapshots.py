@@ -138,10 +138,10 @@ class FixtureOwner:
     def client_for_context(self, **overrides: str) -> SnapshotClient:
         return SnapshotClient(lambda wrapper: self.call(wrapper, self.context | overrides))
 
-    def load(self, path: str | Path) -> RemoteSession:
+    def load(self, path: str | Path, client: SnapshotClient | None = None) -> RemoteSession:
         from captain_hook.transcripts import load_transcript
 
-        token = CURRENT_CLIENT.set(self.client)
+        token = CURRENT_CLIENT.set(client or self.client)
         try:
             return load_transcript(path)
         finally:
