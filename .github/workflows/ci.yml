@@ -242,6 +242,7 @@ jobs:
         with:
           name: owner-replay
           path: ${{ runner.temp }}/owner-replay/
+          retention-days: 3
 
   helper-test:
     if: github.event_name == 'schedule'
