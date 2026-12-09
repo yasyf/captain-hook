@@ -732,6 +732,26 @@ class TestCallLlm:
         outside = HookContext(session=SessionStore(None), transcript=ctx.transcript, settings=None)
         assert outside.root_excerpt(["x"]) is None
 
+    def test_root_excerpt_scans_an_unchanged_transcript_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import captain_hook.transcripts as transcripts
+        from captain_hook.testing.helpers import fixture_file, fixture_line
+
+        root = fixture_file([T.user("ship it"), T.user("status 1")])
+        scans: list[Path] = []
+        scan = transcripts.scan_excerpt
+        monkeypatch.setattr(transcripts, "ROOT_EXCERPTS", transcripts.StampedCache(8))
+        monkeypatch.setattr(transcripts, "scan_excerpt", lambda source, *a, **k: scans.append(source) or scan(source, *a, **k))
+        first = transcripts.root_excerpt(root, ["ship it"])
+        assert len(first.events) == 2
+        assert transcripts.root_excerpt(root, ["ship it"]) is first
+        assert len(scans) == 1
+        transcripts.root_excerpt(root, ["status"])
+        assert len(scans) == 2
+        with Path(root).open("a") as transcript:
+            transcript.write("\n" + json.dumps(fixture_line(2, T.user("ship it again"))))
+        assert len(transcripts.root_excerpt(root, ["ship it"]).events) == 3
+        assert len(scans) == 3
+
     def test_root_excerpt_reads_only_the_roots_trailing_window(self) -> None:
         from captain_hook.context import render_window
         from captain_hook.testing.helpers import fixture_file

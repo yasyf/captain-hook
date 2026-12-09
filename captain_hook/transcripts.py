@@ -40,6 +40,7 @@ ROOT_EXCERPT_BYTES = 16 * 1024 * 1024
 REGISTERED_SOURCES: StampedCache[
     tuple[Path, Path, int | None, str | None], tuple[int, int, int, int, int], GraphSources | None
 ] = StampedCache(1)
+ROOT_EXCERPTS: StampedCache[tuple[Path, frozenset[bytes], int, int, int], tuple[int, int], Session] = StampedCache(8)
 
 
 def user_classifier(events: Sequence[TranscriptEvent], *, path: Path | None = None) -> UserClassifier:
@@ -376,11 +377,10 @@ def root_excerpt(
     transcript whose line contains any of ``needles``, each with ``around`` events either side. Owner words
     older than that tail reach a grant judge through the store's recorded ``words`` and ``ask`` records.
     The earliest are kept because a quote is first said by whoever it came from and echoed by agents after.
-    A needle matches as typed or JSON-escaped, with or without its non-ASCII escaped.
+    A needle matches as typed or JSON-escaped, with or without its non-ASCII escaped. A transcript unchanged
+    since the last scan for the same needles and window is not scanned again.
     """
-    from cc_transcript.parser import parse_events_from_bytes
-
-    forms = {
+    forms = frozenset(
         form
         for needle in needles
         if needle
@@ -389,14 +389,26 @@ def root_excerpt(
             json.dumps(needle)[1:-1].encode(),
             json.dumps(needle, ensure_ascii=False)[1:-1].encode(),
         )
-    }
+    )
+    reqenv.checkpoint()
+    stat = (source := Path(path)).stat()
+    return ROOT_EXCERPTS.get(
+        (source, forms, around, limit, tail_bytes),
+        (stat.st_size, stat.st_mtime_ns),
+        math.inf,
+        partial(scan_excerpt, source, forms, around=around, limit=limit, tail_bytes=tail_bytes),
+    )
+
+
+def scan_excerpt(source: Path, forms: frozenset[bytes], *, around: int, limit: int, tail_bytes: int) -> Session:
+    from cc_transcript.parser import parse_events_from_bytes
+
     earliest: list[list[bytes]] = []
     newest: deque[list[bytes]] = deque(maxlen=limit)
     before: deque[bytes] = deque(maxlen=around)
     window: list[bytes] = []
     after = 0
-    reqenv.checkpoint()
-    with Path(path).open("rb") as transcript:
+    with source.open("rb") as transcript:
         if (start := transcript.seek(0, os.SEEK_END) - tail_bytes) > 0:
             transcript.seek(start - 1)
             transcript.readline()
@@ -416,7 +428,7 @@ def root_excerpt(
             else:
                 before.append(line)
     hits = {id(window): window for window in (*earliest, *newest)}.values()
-    return lift_session(parse_events_from_bytes(b"".join(line for hit in hits for line in hit)), path=Path(path))
+    return lift_session(parse_events_from_bytes(b"".join(line for hit in hits for line in hit)), path=source)
 
 
 def tree_calls_naming(evt: BaseHookEvent, needle: str, *, since: datetime) -> Iterator[tuple[Path, ToolUse]]:
