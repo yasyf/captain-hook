@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A session can name the only packs it loads.** `CAPT_HOOK_PACKS`, `os.pathsep`-separated enabled plugin ids or absolute plugin directories (such as one loaded with `--plugin-dir`), limits a session to those packs plus the mandatory session guards of the `general` builtin: no other builtin, no other plugin's pack and no repo `.claude/hooks`. cc-unichat sets it so its agent runs get only their own hooks and the cc-notes answers.
+
 ### Fixed
 
 - A hook in a `--bg` session on a versioned Claude Code binary reads that session's flags, never its pty host's. Claude Code 2.1.335 runs such a session as `~/.local/share/claude/versions/2.1.335` under a `ClaudeCode.app/.../claude --bg-pty-host` process, and `proc.is_claude` matched only a `claude` base name, so the ancestor walk skipped the session and stopped at the pty host, and the skip-permissions and `--disallowedTools` reads came from the pty host's argv. `proc.is_claude` and hookd's `isClaudeArgv` now match an executable under a `claude/versions` directory and never a pty host, by its `--bg-pty-host` argument or its `claude bg-pty-host` title; a pty host still counts as an agent, so the resource monitor never tracks it.

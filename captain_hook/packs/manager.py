@@ -41,6 +41,8 @@ PACK_DESCRIPTOR = "pack.toml"
 HOOKS_DIRNAME = "hooks"
 # The fixed subdir under an enabled plugin's root that carries its pack (pack.toml + hooks/).
 PLUGIN_PACK_DIRNAME = "capt-hook"
+# Builtins whose mandatory hooks guard the machine; they load even in a session that names its own packs.
+GUARD_PACKS = frozenset({"general"})
 
 # Language builtins activate when a recursive, non-ignored build manifest exists anywhere in the repo.
 LANGUAGE_MARKERS: dict[str, tuple[str, ...]] = {

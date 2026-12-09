@@ -459,3 +459,44 @@ def test_pack_list_renders_builtin_and_plugin_ids(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     assert "builtin:general" in result.stdout
     assert "plugin:show@mkt" in result.stdout
+
+
+def test_session_packs_resolve_an_enabled_id_and_a_plugin_directory(tmp_path: Path) -> None:
+    (root := tmp_path / "proj").mkdir()
+    chosen = write_plugin_pack(tmp_path, "chosen", slot="chosen")
+    skipped = write_plugin_pack(tmp_path, "skipped", slot="skipped")
+    loose = write_plugin_pack(tmp_path, "ccu", slot="loose")
+    install({"chosen@mkt": [install_record(chosen)], "skipped@mkt": [install_record(skipped)]})
+
+    resolved = plugins.resolve_session_packs(root, ("chosen@mkt", str(loose)))
+    assert [rp.pack_id for rp in resolved] == ["plugin:chosen@mkt", "plugin:ccu@1.0.0"]
+    assert resolved[1].path == loose / manager.PLUGIN_PACK_DIRNAME / manager.HOOKS_DIRNAME
+
+
+def test_session_pack_naming_no_plugin_raises(tmp_path: Path) -> None:
+    (root := tmp_path / "proj").mkdir()
+    install({})
+    with pytest.raises(manager.PackError, match="neither an enabled plugin id nor a plugin directory"):
+        plugins.resolve_session_packs(root, ("missing@mkt",))
+
+
+def test_a_session_naming_its_packs_loads_only_those_and_the_guards(tmp_path: Path, isolate_modules: None) -> None:
+    (root := tmp_path / "proj").mkdir()
+    (local_hooks := root / ".claude" / "hooks").mkdir(parents=True)
+    (local_hooks / "repo_rule.py").write_text(HOOK_SRC.format(message="repo"))
+    chosen = write_plugin_pack(tmp_path, "chosen", slot="chosen")
+    install(
+        {
+            "chosen@mkt": [install_record(chosen)],
+            "other@mkt": [install_record(write_plugin_pack(tmp_path, "other", slot="other"))],
+        }
+    )
+
+    from captain_hook.app import _state
+    from captain_hook.cli import CliState
+
+    packs = CliState(root=root, packs=("chosen@mkt",)).discover()
+    assert [p.pack_id for p in packs] == ["builtin:general", "plugin:chosen@mkt"]
+    assert {h.pack_name for h in _state.hooks if h.pack_name} == {"general", "chosen@mkt"}
+    assert all(h.spec.mandatory for h in _state.hooks if h.pack_name == "general")
+    assert not any(h.pack_name is None and "repo" in str(h.spec) for h in _state.hooks)

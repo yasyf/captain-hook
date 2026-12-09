@@ -16,6 +16,7 @@ paths at the same scope of one project is a corrupt roster that raises :class:`P
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -25,10 +26,12 @@ from pathlib import Path
 from loguru import logger
 
 from captain_hook.packs import manager
+from captain_hook.util import reqenv
 from captain_hook.util.fs import read_json
 from captain_hook.util.paths import resolve_claude_config_dir
 
 PLUGIN_ID = "captain-hook@captain-hook"
+PACKS_ENV = "CAPT_HOOK_PACKS"
 HOOK_COMMAND = re.compile(r'\b(?:capt-hookd?|hook)"? run\b')
 SCOPE_PRECEDENCE = ("local", "project", "user")
 MANAGED_SETTINGS_DIRS = (
@@ -237,3 +240,31 @@ def resolve_plugin_packs(root: Path) -> list[manager.ResolvedPack]:
     malformed one raises (all-or-nothing).
     """
     return [resolve_plugin_pack(plugin) for plugin in enabled_plugins(root) if has_plugin_pack(plugin)]
+
+
+def session_packs() -> tuple[str, ...] | None:
+    """The packs a session limits itself to with ``CAPT_HOOK_PACKS``, ``os.pathsep``-separated, or ``None``.
+
+    Each entry is an enabled plugin's id or the absolute path of a plugin directory, such as one a
+    session loads with ``--plugin-dir``. A session that names its packs loads only those, plus the
+    mandatory hooks of :data:`~captain_hook.packs.manager.GUARD_PACKS`: no other builtin, no other
+    plugin's pack and no repo ``.claude/hooks``.
+    """
+    value = reqenv.getenv(PACKS_ENV)
+    return tuple(entry for entry in value.split(os.pathsep) if entry) if value else None
+
+
+def resolve_session_packs(root: Path, selection: tuple[str, ...]) -> list[manager.ResolvedPack]:
+    """Resolve each entry of a :func:`session_packs` selection, raising on one that names no plugin."""
+    enabled = {plugin.id: plugin for plugin in enabled_plugins(root)}
+    resolved: list[manager.ResolvedPack] = []
+    for entry in selection:
+        if (plugin := enabled.get(entry)) is None:
+            directory = Path(entry)
+            if not directory.is_absolute() or not (manifest := directory / ".claude-plugin" / "plugin.json").is_file():
+                raise manager.PackError(
+                    f"{PACKS_ENV} entry {entry!r} is neither an enabled plugin id nor a plugin directory"
+                )
+            plugin = EnabledPlugin(id=f"{json.loads(manifest.read_text())['name']}@{directory.name}", root=entry)
+        resolved.append(resolve_plugin_pack(plugin))
+    return resolved

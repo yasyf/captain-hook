@@ -95,6 +95,7 @@ type DiscoveryScope = Literal["all", "hooks"]
 class CliState:
     root: Path
     hooks: str | None = None
+    packs: tuple[str, ...] | None = None
 
     @property
     def hooks_dir(self) -> str:
@@ -124,14 +125,20 @@ class CliState:
         load_gitignore(self.root)
         if (root := str(self.root)) not in sys.path:
             sys.path.append(root)
-        discover_hooks(self.hooks_dir)
+        if self.packs is None:
+            discover_hooks(self.hooks_dir)
         if scope == "hooks":
             return []
-        names = manager.active_builtins(self.root) if languages is None else manager.builtins_for(languages)
-        builtins = [manager.resolve_builtin(name) for name in names]
-        packs = [*builtins, *self.plugin_packs()]
+        if self.packs is None:
+            names = manager.active_builtins(self.root) if languages is None else manager.builtins_for(languages)
+            packs = [*(manager.resolve_builtin(name) for name in names), *self.plugin_packs()]
+        else:
+            guards = [manager.resolve_builtin(name) for name in sorted(manager.GUARD_PACKS)]
+            packs = [*guards, *plugins.resolve_session_packs(self.root, self.packs)]
         for pack_ in packs:
             discover_pack(pack_.name, pack_.path)
+        if self.packs is not None:
+            _state.hooks[:] = [h for h in _state.hooks if h.pack_name not in manager.GUARD_PACKS or h.spec.mandatory]
         register_pack_tools(packs)
         before = len(_state.hooks)
         # Resource provisioning is one shared SessionStart hook; register it once with the union.
