@@ -3,22 +3,35 @@
     "Agent",
     "Task"
   ],
+  "AskQuestion": [
+    "AskQuestion",
+    "AskUserQuestion"
+  ],
+  "AskUserQuestion": [
+    "AskQuestion",
+    "AskUserQuestion"
+  ],
   "Bash": [
     "Bash",
     "Execute",
+    "Shell",
     "exec_command"
   ],
   "Create": [
     "Create",
-    "Write"
+    "Delete",
+    "Write",
+    "WriteCanvas"
   ],
   "Edit": [
     "Edit",
+    "StrReplace",
     "apply_patch"
   ],
   "Execute": [
     "Bash",
     "Execute",
+    "Shell",
     "exec_command"
   ],
   "ExitPlanMode": [
@@ -33,6 +46,21 @@
     "FetchUrl",
     "WebFetch"
   ],
+  "Read": [
+    "Read",
+    "ReadCanvas"
+  ],
+  "Shell": [
+    "Bash",
+    "Execute",
+    "Shell",
+    "exec_command"
+  ],
+  "StrReplace": [
+    "Edit",
+    "StrReplace",
+    "apply_patch"
+  ],
   "Task": [
     "Agent",
     "Task"
@@ -43,11 +71,14 @@
   ],
   "Write": [
     "Create",
-    "Write"
+    "Delete",
+    "Write",
+    "WriteCanvas"
   ],
   "exec_command": [
     "Bash",
     "Execute",
+    "Shell",
     "exec_command"
   ]
 }

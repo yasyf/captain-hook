@@ -1,4 +1,4 @@
-// capt-hook-widget src-sha256: 506d4fd58e49187e5558dce56d95fae587eac9e732ff3714be47ca802ca494bb
+// capt-hook-widget src-sha256: e1c58bcc2561b802937fb57670c2f6a5dc072cc811394403720247d4074cdb66
 
 // autocomplete.ts
 var counter = 0;
