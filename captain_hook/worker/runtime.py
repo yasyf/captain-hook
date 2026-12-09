@@ -223,7 +223,8 @@ class ProductRuntime:
 
         def get_snapshot() -> Any:
             packs = plugins.session_packs()
-            plugin_dirs = () if packs is not None else proc.claude_plugin_dirs()
+            dirs = () if packs is not None else proc.claude_plugin_dirs()
+            plugin_dirs = tuple(path for path in dirs if (path / manager.PLUGIN_PACK_DIRNAME).is_dir())
             return self._registry(request.root, packs, plugin_dirs).get(stale_after=stale_after)
 
         snapshot = measured_call("registry", "", get_snapshot)
