@@ -84,7 +84,7 @@ jobs:
     concurrency:
       group: release-cut-${{ github.repository }}
       cancel-in-progress: false
-    uses: yasyf/cc-skills/.github/workflows/plugin-release-tag.yml@34d4d1a89893784d5560882a5b43c1fea9db80d0
+    uses: yasyf/cc-skills/.github/workflows/plugin-release-tag.yml@ac3b5247ebecdffb0fe38ecd999d65420055d580
     with:
       release-workflow: release-pypi.yml
       batched: true
