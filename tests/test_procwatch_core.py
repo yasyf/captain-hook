@@ -568,15 +568,15 @@ class TestProcessCwd:
 
     def test_linux_reads_the_proc_link(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(sys, "platform", "linux")
-        seen: list[str] = []
+        seen: list[Path] = []
 
-        def readlink(path: str) -> str:
+        def readlink(path: Path) -> str:
             seen.append(path)
             return "/srv/app"
 
         monkeypatch.setattr(os, "readlink", readlink)
         assert process_cwd(31337) == "/srv/app"
-        assert seen == ["/proc/31337/cwd"]
+        assert seen == [Path("/proc/31337/cwd")]
 
     def test_linux_unreadable_link_is_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(sys, "platform", "linux")

@@ -126,6 +126,8 @@ def snapshot(monkeypatch: pytest.MonkeyPatch) -> dict[str, ProcessTable | None]:
 
 @pytest.fixture
 def resources(isolate_modules: None) -> ModuleType:
+    if (module := sys.modules.get(RESOURCES)) is not None:
+        return importlib.reload(module)
     return importlib.import_module(RESOURCES)
 
 
@@ -866,6 +868,7 @@ class TestAbandonTransport:
         kills: list[tuple[int, int]] = []
         monkeypatch.setattr(sys, "platform", "darwin")
         monkeypatch.setattr(proc, "process_table", process_table)
+        monkeypatch.setattr(proc, "process_rows", lambda pids: {})
         monkeypatch.setattr(context.HookContext, "decide", decide)
         monkeypatch.setattr(resources, "announce", lambda title, body: None)
         monkeypatch.setattr(
