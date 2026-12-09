@@ -23,7 +23,7 @@ from captain_hook.session import SessionStore
 from captain_hook.util.gitprobe import PROBES
 from captain_hook.util.http import github_token
 from captain_hook.util.model_cache import model_sha256, model_version
-from captain_hook.util.proc import ANCHORS, _cold_claude_argv
+from captain_hook.util.proc import ANCHORS, SESSION_PLUGIN_DIRS, _cold_claude_ancestor, _cold_claude_plugin_dirs
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -116,13 +116,15 @@ def clear_global_caches():
         model_version,
         model_sha256,
         resolve_repo_key,
-        _cold_claude_argv,
+        _cold_claude_ancestor,
+        _cold_claude_plugin_dirs,
         PLUGIN_WALKS,
         PROBES,
     )
     for cached in caches:
         cached.cache_clear()
     ANCHORS.clear()
+    SESSION_PLUGIN_DIRS.clear()
     READINGS.clear()
     UNSUPPORTED_MODELS.clear()
     READY_BACKENDS.clear()
@@ -135,6 +137,7 @@ def clear_global_caches():
     for cached in caches:
         cached.cache_clear()
     ANCHORS.clear()
+    SESSION_PLUGIN_DIRS.clear()
     READINGS.clear()
     UNSUPPORTED_MODELS.clear()
     READY_BACKENDS.clear()
