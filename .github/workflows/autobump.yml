@@ -1,7 +1,7 @@
 name: Autobump
+# No push trigger: captain-hook is the only plugin and it is guarded (binary-pinned), so a push run
+# could only print a drift warning. The weekly run is strict and fails on that drift instead.
 on:
-  push:
-    branches: [main]
   schedule:
     - cron: "23 10 * * 1"
   workflow_dispatch:
