@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from captain_hook.tickets import store
 from captain_hook.tickets.conditions import found
 from captain_hook.tickets.context import Context
-from captain_hook.tickets.decide import Undecided, decision_log, decision_stage
+from captain_hook.tickets.decide import FailedOpen, Undecided, decision_log, decision_stage
 from captain_hook.tickets.orca import coordinator_tree
 from captain_hook.tickets.records import Allow, Deny, Evidence, Proposal, Reach, Ticket
 
@@ -146,7 +146,11 @@ class Tickets:
         return ticket
 
     def decide(self, ctx: Context) -> Allow | Deny:
-        """Find the live ticket covering *ctx*'s action, else mint one from the first rule that holds, else deny."""
+        """Find the live ticket covering *ctx*'s action, else mint one from the first rule that holds, else deny.
+
+        A rule whose judge fails open lets the action go ahead once on an :meth:`unchecked` ticket when no later
+        rule holds.
+        """
         action = ctx.action
         with decision_stage(self.kind, "covering") if self.kind == "slack.write" else nullcontext():
             ticket = store.covering(self.kind, ctx.trees, action.place, action.fingerprint)
@@ -154,12 +158,16 @@ class Tickets:
             decision_log().bind(hook=self.hook, kind=self.kind, ticket=ticket.id).info("ticket found")
             return Allow(ticket, minted=False)
         passed: list[str] = []
+        failed_open: list[str] = []
         for rule in self.rules:
             try:
                 with decision_stage(ctx.kind, f"rule:{rule.name}"):
                     evidence = found(rule.when, ctx)
             except Undecided as exc:
                 passed.append(f"{rule.name}: {exc}")
+                continue
+            except FailedOpen as exc:
+                failed_open.append(f"{rule.name}: {exc.cause}")
                 continue
             if evidence is None:
                 passed.append(f"{rule.name}: nothing found")
@@ -168,6 +176,8 @@ class Tickets:
                 ticket = self.mint(ctx, rule.name, evidence)
             decision_log().bind(hook=self.hook, kind=self.kind, rule=rule.name, ticket=ticket.id).info("ticket minted")
             return Allow(ticket, minted=True)
+        if failed_open:
+            return Allow(self.unchecked(ctx, "; ".join(failed_open)), minted=True)
         return Deny(self.deny, "; ".join(passed))
 
     def check(self, evt: BaseHookEvent, action: Proposal | None = None) -> Allow | Deny:

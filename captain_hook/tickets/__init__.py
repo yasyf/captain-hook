@@ -14,7 +14,7 @@ from captain_hook.tickets.conditions import (
     found,
 )
 from captain_hook.tickets.context import Context, Touch, holds, names, tree_of
-from captain_hook.tickets.decide import Decide, Undecided, Verdict
+from captain_hook.tickets.decide import Decide, FailedOpen, Undecided, Verdict
 from captain_hook.tickets.declare import Rule, Tickets, lifted
 from captain_hook.tickets.records import Allow, Answer, Deny, Evidence, Proposal, Reach, Ticket, Use
 
@@ -37,6 +37,7 @@ __all__ = [
     "Tickets",
     "Touch",
     "Touched",
+    "FailedOpen",
     "Undecided",
     "Use",
     "UserAnswered",

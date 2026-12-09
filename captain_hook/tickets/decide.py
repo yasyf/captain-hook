@@ -59,6 +59,14 @@ class Undecided(Exception):
         self.cause = cause
 
 
+class FailedOpen(Exception):
+    """The judge was not sure, so the action goes ahead once, unchecked, on :meth:`Tickets.unchecked`."""
+
+    def __init__(self, cause: str) -> None:
+        super().__init__(cause)
+        self.cause = cause
+
+
 def render_evidence(items: Sequence[Evidence]) -> str | None:
     blocks: list[str] = []
     for item in items:
@@ -99,11 +107,10 @@ def quick_verdict(decision: Decision) -> Verdict | None:
             return None
 
 
-def unsure(ctx: Context, items: Sequence[Evidence], why: str) -> Verdict:
-    """The allow a judge that is not sure gives: the action goes ahead on every item it read."""
-    reason = f"{why}, so the action goes ahead on the {len(items)} item(s) it read"
-    decision_log().bind(kind=ctx.kind, reason=reason).warning("the judge failed open")
-    return Verdict(reason=reason, allow=True, relied_on=[item.id for item in items])
+def unsure(ctx: Context, items: Sequence[Evidence], why: str) -> FailedOpen:
+    cause = f"{why} whether the {len(items)} item(s) it read permit this action"
+    decision_log().bind(kind=ctx.kind, reason=cause).warning("the judge failed open")
+    return FailedOpen(cause)
 
 
 def tail(ident: str) -> str:
@@ -161,8 +168,9 @@ class Decide(CustomTicketCondition):
 
     Jev alone judges, picking the one evidence item that permits exactly this action under ``rules``. Sure an item
     permits it, the action goes ahead citing that item; sure none does, the rule finds nothing. Otherwise the judge
-    fails open: when Jev is unsure, declines to answer, fails, times out, or the evidence is too long to send it,
-    the action goes ahead on every item it read and the log says why. With no evidence the rule finds nothing.
+    raises :class:`FailedOpen`: when Jev is unsure, declines to answer, fails, times out, or the evidence is too long
+    to send it. The declaration then lets this one action go ahead unchecked, unless a later rule holds. With no
+    evidence the rule finds nothing.
 
     Attributes:
         rules: The hook's rules for this kind of action, in prose.
@@ -210,12 +218,16 @@ class Decide(CustomTicketCondition):
             raise
         except Exception as exc:
             detail = str(exc).partition("\n")[0]
-            return unsure(ctx, items, f"Jev gave no verdict ({type(exc).__name__}{f': {detail}' if detail else ''})")
+            raise unsure(
+                ctx,
+                items,
+                f"Jev gave no verdict ({type(exc).__name__}{f': {detail}' if detail else ''}), so it never said",
+            ) from exc
         if decision is None:
-            return unsure(ctx, items, "the evidence is too long to send Jev")
+            raise unsure(ctx, items, "the evidence is too long to send Jev, so it never said")
         if (verdict := quick_verdict(decision)) is not None:
             return verdict
-        return unsure(ctx, items, f"{decision.model} was not sure")
+        raise unsure(ctx, items, f"{decision.model} was not sure")
 
     def quick(self, ctx: Context, items: Sequence[Evidence]) -> Decision | None:
         """Jev's decision over *items*, or ``None`` when the prompt is too long to send it."""
