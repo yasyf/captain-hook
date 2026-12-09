@@ -4,16 +4,26 @@ name: Documentation
 env:
   GD_BUILD_TIMEOUT: "360"
 
+# Push and PR take the same paths: a merge that touches none of what the site is built from
+# (Go, tests, CI) has nothing to rebuild or republish.
 on:
   workflow_dispatch:
   push:
     branches: [main]
+    paths:
+      - "docs/**"
+      - "captain_hook/**"
+      - "great-docs.yml"
+      - "pyproject.toml"
+      - "README.md"
+      - ".github/workflows/docs.yml"
   pull_request:
     paths:
       - "docs/**"
       - "captain_hook/**"
       - "great-docs.yml"
       - "pyproject.toml"
+      - "README.md"
       - ".github/workflows/docs.yml"
 
 concurrency:
@@ -76,6 +86,8 @@ jobs:
         run: |
           uv run python -c "from captain_hook.util.model_cache import ensure_nlp_resources; ensure_nlp_resources()"
 
+      # cc-skills:docs-build-fast-tail minus its warn-only link-check and SEO steps: both
+      # are continue-on-error, so they never gated a deploy, and they cost about a minute a run.
       - name: Build documentation
         run: uv run --with "git+https://github.com/yasyf/cc-skills@main#subdirectory=tools/gd-build" gd-build build
         env:
@@ -86,18 +98,6 @@ jobs:
         with:
           path: great-docs/_site
           include-hidden-files: true
-
-      - name: "Docs quality: link check"
-        run: uv run --group docs great-docs check-links
-        continue-on-error: true
-        timeout-minutes: 3
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-
-      - name: "Docs quality: SEO audit"
-        run: uv run --group docs great-docs seo
-        continue-on-error: true
-        timeout-minutes: 2
 
   publish-docs:
     needs: build-docs
