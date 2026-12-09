@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from captain_hook.types import TCondition
 
 UNPERMITTED = "none"
-PERMITTED = 0.8
+SURE = 0.8
 JEV_UNSETTLED = "Jev found no single user approval that permits exactly this action."
 DETAIL_SHOWN = 600
 QUOTED_RUN = 20
@@ -52,7 +52,7 @@ class Verdict(BaseModel):
 
 
 class Undecided(Exception):
-    """The judge gave no verdict in time; an action it cannot judge never goes ahead on its say."""
+    """The judge had nothing to judge, so its rule finds nothing."""
 
     def __init__(self, cause: str) -> None:
         super().__init__(f"the judge gave no verdict ({cause})")
@@ -82,18 +82,28 @@ def permits_question(items: Sequence[Evidence]) -> Label:
 
 
 def quick_verdict(decision: Decision) -> Verdict | None:
-    """An allow citing the item Jev picked when it is sure that item permits this action, else ``None``."""
+    """Jev's verdict when it is sure either way, else ``None``.
+
+    Sure means at least :data:`SURE` of its probability on one side: on ``none`` it refuses, and spread over the
+    items, as it is between two answers that each permit the action, it allows citing the likeliest.
+    """
     match decision.answers["permits"]:
-        case LabelAnswer(choice=choice, probabilities=probabilities) if (
-            choice != UNPERMITTED and probabilities[choice] >= PERMITTED
-        ):
+        case LabelAnswer(probabilities=probabilities) if probabilities.get(UNPERMITTED, 0.0) >= SURE:
+            return Verdict(reason=f"{decision.model} is sure no single item permits exactly this action", allow=False)
+        case LabelAnswer(probabilities=probabilities) if 1 - probabilities.get(UNPERMITTED, 0.0) >= SURE:
+            pick = max((ident for ident in probabilities if ident != UNPERMITTED), key=probabilities.__getitem__)
             return Verdict(
-                reason=f"{decision.model} read {choice} as permitting exactly this action",
-                allow=True,
-                relied_on=[choice],
+                reason=f"{decision.model} read {pick} as permitting exactly this action", allow=True, relied_on=[pick]
             )
         case _:
             return None
+
+
+def unsure(ctx: Context, items: Sequence[Evidence], why: str) -> Verdict:
+    """The allow a judge that is not sure gives: the action goes ahead on every item it read."""
+    reason = f"{why}, so the action goes ahead on the {len(items)} item(s) it read"
+    decision_log().bind(kind=ctx.kind, reason=reason).warning("the judge failed open")
+    return Verdict(reason=reason, allow=True, relied_on=[item.id for item in items])
 
 
 def tail(ident: str) -> str:
@@ -147,11 +157,12 @@ def decision_stage(kind: str, stage: str) -> Iterator[None]:
 
 @dataclass(frozen=True, slots=True)
 class Decide(CustomTicketCondition):
-    """TypeSafe Jev's reading of the user's words: the evidence item it cites as permitting the action, if any.
+    """TypeSafe Jev's reading of the user's words: the evidence the action goes ahead on, if any.
 
-    Jev alone judges, picking the one evidence item that permits exactly this action under ``rules``; sure of it,
-    the action goes ahead on that citation. Any other Jev answer refuses with :data:`JEV_UNSETTLED`. A Jev failure
-    or timeout raises :class:`Undecided`, which the declaration reports as a rule that found nothing.
+    Jev alone judges, picking the one evidence item that permits exactly this action under ``rules``. Sure an item
+    permits it, the action goes ahead citing that item; sure none does, the rule finds nothing. Otherwise the judge
+    fails open: when Jev is unsure, declines to answer, fails, times out, or the evidence is too long to send it,
+    the action goes ahead on every item it read and the log says why. With no evidence the rule finds nothing.
 
     Attributes:
         rules: The hook's rules for this kind of action, in prose.
@@ -194,17 +205,20 @@ class Decide(CustomTicketCondition):
         left = reqenv.seconds_left()
         try:
             with reqenv.deadline_in(self.deadline if left is None else min(self.deadline, left)):
-                if (quick := self.quick(ctx, items)) is not None:
-                    return quick
-                return Verdict(reason=JEV_UNSETTLED, allow=False)
+                decision = self.quick(ctx, items)
         except EvidenceIncomplete:
             raise
         except Exception as exc:
             detail = str(exc).partition("\n")[0]
-            raise Undecided(f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__) from exc
+            return unsure(ctx, items, f"Jev gave no verdict ({type(exc).__name__}{f': {detail}' if detail else ''})")
+        if decision is None:
+            return unsure(ctx, items, "the evidence is too long to send Jev")
+        if (verdict := quick_verdict(decision)) is not None:
+            return verdict
+        return unsure(ctx, items, f"{decision.model} was not sure")
 
-    def quick(self, ctx: Context, items: Sequence[Evidence]) -> Verdict | None:
-        """Jev's allow on one evidence item, else ``None``."""
+    def quick(self, ctx: Context, items: Sequence[Evidence]) -> Decision | None:
+        """Jev's decision over *items*, or ``None`` when the prompt is too long to send it."""
         from spawnllm import JEV, DecideError, DecideKeyMissing
 
         from captain_hook.context import VERDICT_TIMEOUT_SECONDS, record_decide_failure
@@ -237,4 +251,4 @@ class Decide(CustomTicketCondition):
         except (DecideError, DecideKeyMissing) as exc:
             record_decide_failure("jev", exc, str(ctx.evt.cwd) if ctx.evt.cwd else None)
             raise
-        return quick_verdict(decision)
+        return decision

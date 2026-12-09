@@ -29,14 +29,13 @@ from captain_hook.tickets import (
     Tickets,
     Touch,
     Touched,
-    Undecided,
     UserAnswered,
     UserRuled,
     found,
     store,
 )
 from captain_hook.tickets.cli import ticket as ticket_cli
-from captain_hook.tickets.decide import JEV_UNSETTLED, Verdict, cited
+from captain_hook.tickets.decide import Verdict, cited
 from captain_hook.types import Action, And, Event, HookResult, HookSpec, Not, Or, RegisteredHook
 from tests.helpers import make_ctx
 
@@ -672,18 +671,52 @@ class TestDecide:
         assert cited([said], ["quote: post it in the alerts thread"]) == [said]
         assert cited([said], ["x"]) == []
 
+    def test_jev_sure_no_item_permits_refuses(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        said = Evidence(id="words:1a2b3c4d5e6f", source="prompt", quote="post it")
+        ctx = Context.fake("test.write", PLACE, said=[said], tree=TREE)
+        object.__setattr__(ctx, "evt", event(tmp_path))
+        answer = LabelAnswer("none", {"none": 0.8, "words:1a2b3c4d5e6f": 0.2}, 0.9)
+        monkeypatch.setattr(
+            spawnllm, "decide_sync", MagicMock(return_value=Decision({"permits": answer}, "jev-1.13.0", 120, 95.0))
+        )
+        judge = Decide("permit")
+        assert judge.verdict(ctx, [said]) == Verdict(
+            reason="jev-1.13.0 is sure no single item permits exactly this action", allow=False
+        )
+        assert found(judge, ctx) is None
+
+    def test_jev_split_between_two_permitting_items_allows_on_the_likelier(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        first = Evidence(id="ccn:60cadd9", source="ccn", quote="Yes, restart it as needed")
+        second = Evidence(id="ccn:8dd7a39", source="ccn", quote="Yes, restart it as needed")
+        ctx = Context.fake("test.write", PLACE, said=[first, second], tree=TREE)
+        object.__setattr__(ctx, "evt", event(tmp_path))
+        answer = LabelAnswer("ccn:8dd7a39", {"ccn:8dd7a39": 0.74, "ccn:60cadd9": 0.19, "none": 0.07}, 0.6)
+        monkeypatch.setattr(
+            spawnllm, "decide_sync", MagicMock(return_value=Decision({"permits": answer}, "jev-1.13.0", 120, 95.0))
+        )
+        judge = Decide("permit")
+        assert judge.verdict(ctx, [first, second]) == Verdict(
+            reason="jev-1.13.0 read ccn:8dd7a39 as permitting exactly this action",
+            allow=True,
+            relied_on=["ccn:8dd7a39"],
+        )
+        assert found(judge, ctx) == [second]
+
     @pytest.mark.parametrize(
-        "answer",
+        ("answer", "why"),
         [
-            pytest.param(LabelAnswer("none", {"none": 0.95}, 0.9), id="none"),
             pytest.param(
-                LabelAnswer("words:1a2b3c4d5e6f", {"words:1a2b3c4d5e6f": 0.79, "none": 0.21}, 0.58), id="unsure"
+                LabelAnswer("words:1a2b3c4d5e6f", {"words:1a2b3c4d5e6f": 0.79, "none": 0.21}, 0.58),
+                "jev-1.13.0 was not sure",
+                id="unsure",
             ),
-            pytest.param(Refused(), id="refused"),
+            pytest.param(Refused(), "jev-1.13.0 was not sure", id="refused"),
         ],
     )
-    def test_an_unsettled_jev_answer_refuses_without_calling_the_llm(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: Any
+    def test_an_unsure_jev_answer_fails_open_on_every_item(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: Any, why: str
     ) -> None:
         said = Evidence(id="words:1a2b3c4d5e6f", source="prompt", quote="post it")
         ctx = Context.fake("test.write", PLACE, said=[said], tree=TREE)
@@ -695,8 +728,12 @@ class TestDecide:
             MagicMock(return_value=Decision({"permits": answer}, "jev-1.13.0", 120, 95.0)),
         )
         judge = Decide("permit")
-        assert judge.verdict(ctx, [said]) == Verdict(reason=JEV_UNSETTLED, allow=False)
-        assert found(judge, ctx) is None
+        assert judge.verdict(ctx, [said]) == Verdict(
+            reason=f"{why}, so the action goes ahead on the 1 item(s) it read",
+            allow=True,
+            relied_on=["words:1a2b3c4d5e6f"],
+        )
+        assert found(judge, ctx) == [said]
         assert not cast(MagicMock, evt.ctx.call_llm).called
 
     def test_a_judge_with_nothing_to_read_asks_nothing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -716,7 +753,7 @@ class TestDecide:
             pytest.param(DecideKeyMissing("no jev API key"), "DecideKeyMissing", True, id="missing-key"),
         ],
     )
-    def test_a_jev_failure_is_undecided(
+    def test_a_jev_failure_fails_open(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -731,8 +768,11 @@ class TestDecide:
         evt = event(tmp_path)
         ctx = Context.fake("test.write", PLACE, said=["post it"], tree=TREE)
         object.__setattr__(ctx, "evt", evt)
-        with pytest.raises(Undecided, match=match):
-            found(Decide("permit"), ctx)
+        verdict = Decide("permit").verdict(ctx, ctx.said)
+        assert verdict.allow
+        assert f"Jev gave no verdict ({match}" in verdict.reason
+        assert verdict.relied_on == [ctx.said[0].id]
+        assert found(Decide("permit"), ctx) == list(ctx.said)
         assert bool(faults.drain(None)) is recorded
         assert not cast(MagicMock, evt.ctx.call_llm).called
 

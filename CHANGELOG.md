@@ -8,11 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **The tickets judge `Decide` runs on TypeSafe Jev alone.** `Decide` no longer falls back to an LLM
-  or asks a refusing judge a second time: Jev's allow on one evidence item is the verdict, any other
-  Jev answer refuses with `JEV_UNSETTLED`, and a Jev failure or timeout raises `Undecided`. The
-  LLM-only fields (`llm`, `second_opinion`, `frame`, `model`, `specialty`) and context-overflow retry
-  are removed.
+- **The tickets judge `Decide` runs on TypeSafe Jev alone and fails open when Jev is not sure.**
+  `Decide` no longer falls back to an LLM or asks a refusing judge a second time. With 0.8 or more on
+  the evidence items together, the action goes ahead citing the likeliest. Two owner answers that each
+  grant a `launchctl kickstart -k` had split Jev's 0.93 between them, so neither item reached 0.8 and
+  the guard refused. With 0.8 or more on `none`, the rule finds nothing. An unsure or declined answer,
+  a Jev failure or timeout, or evidence too long to send lets the action go ahead on every item read,
+  logged as `the judge failed open`. The LLM-only fields (`llm`, `second_opinion`, `frame`, `model`,
+  `specialty`) and context-overflow retry are removed.
+- **Jev reads its API key from the Keychain once per worker.** spawnllm 0.18.1 caches the key, so
+  each Jev call no longer spends about 17 ms on a Keychain read.
 
 ### Fixed
 

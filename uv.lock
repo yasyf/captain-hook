@@ -298,7 +298,7 @@ requires-dist = [
     { name = "rich", specifier = ">=13" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8" },
     { name = "spacy", specifier = ">=3.7" },
-    { name = "spawnllm", extras = ["sdk"], specifier = ">=0.17.8,<0.18" },
+    { name = "spawnllm", extras = ["sdk"], specifier = ">=0.18.1,<0.19" },
     { name = "wn", specifier = ">=1.1.0" },
 ]
 provides-extras = ["dev"]
@@ -2513,7 +2513,7 @@ wheels = [
 
 [[package]]
 name = "spawnllm"
-version = "0.17.8"
+version = "0.18.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -2522,10 +2522,10 @@ dependencies = [
     { name = "pydantic" },
     { name = "wasmtime" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/22/dc/493749a7ac45dbb1599b40f9cbafb17c3ac381f7962920b48630f850d328/spawnllm-0.17.8.tar.gz", hash = "sha256:2b8e29ed7f3c2950e1acf52f6aa0ce786354f214d40e65b2709262fc8dae9010", size = 328234, upload-time = "2026-11-13T02:21:04.285Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2b/11/aca1275f2b9f10b79241b927dde7949a9ae8ac31797f498b73788b8bcbad/spawnllm-0.18.1.tar.gz", hash = "sha256:d33c86726a6b8a2748598d1773893357de47b1110dcbbded07374d7b32d3a025", size = 329607, upload-time = "2026-12-09T23:13:50.812Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/da/73/d63f54c32750ae638c6a32e20d046ea2df03d95b4e4fbe317ae08862ee3f/spawnllm-0.17.8-py3-none-any.whl", hash = "sha256:5aca84e0599d19f022998a515fd0f74a464d198910c4625942bbf2be7a9b8e6a", size = 337828, upload-time = "2026-11-13T02:21:01.076Z" },
-    { url = "https://files.pythonhosted.org/packages/6e/db/e56ef172c988db27c80ece3dee852390d2e883a7d2fc953a5babe19e41e3/spawnllm-0.17.8-py3-none-macosx_26_0_arm64.whl", hash = "sha256:6058511311c1a9f4728b238d2c880d07b773f3834a3101603274ab78e468be1f", size = 423937, upload-time = "2026-11-13T02:21:02.91Z" },
+    { url = "https://files.pythonhosted.org/packages/8f/0e/ba85465bd6dd3cccd6abbb154a5d0ff81768939b799bad76940ac6b48e34/spawnllm-0.18.1-py3-none-any.whl", hash = "sha256:b55aa67340003f1f8cb49b731cc11c56ea9496d9f46ddf7a290b6e5c81fb9668", size = 340170, upload-time = "2026-12-09T23:13:47.45Z" },
+    { url = "https://files.pythonhosted.org/packages/a5/7f/7fadcc4ff2db7220b1240d4f0318ecc6747f9683829ebe9af0d3f9f75c20/spawnllm-0.18.1-py3-none-macosx_26_0_arm64.whl", hash = "sha256:1035671f3d0f9df836c5776feedf02de9c1853ddcd12f96f4edba2112c613cc5", size = 426071, upload-time = "2026-12-09T23:13:49.276Z" },
 ]
 
 [package.optional-dependencies]
