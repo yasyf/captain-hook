@@ -450,6 +450,17 @@ class TestSessionStartedChildren:
         assert decide("kill 7777", tmp_path) is None
         assert decide("kill 7777", tmp_path, client_ppid=424242) is None
 
+    def test_a_reparented_watcher_is_killable_only_for_its_own_session(
+        self, general_pack: None, environs: dict[int, str], fake_table: dict[str, ProcessTable | None], tmp_path: Path
+    ) -> None:
+        own_watcher = row(51200, 1, "gh pr checks 745 --watch --interval 60", started="2026-09-30T06:31:00")
+        other_watcher = row(51201, 1, "gh pr checks 746 --watch --interval 60", started="2026-09-30T06:31:00")
+        environs[51200] = " CLAUDE_CODE_SESSION_ID=s1"
+        environs[51201] = " CLAUDE_CODE_SESSION_ID=s2"
+        fake_table["table"] = table(*MAC.rows.values(), own_watcher, other_watcher)
+        assert decide("kill 51200", tmp_path) is None
+        assert "no agent ancestor to vouch for it" in (decide("kill 51201", tmp_path) or "")
+
     @pytest.mark.parametrize(
         "shown",
         [

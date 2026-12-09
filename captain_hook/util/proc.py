@@ -26,6 +26,7 @@ PLUGIN_DIR_CACHE_SIZE = 256
 PROC_ROOT = Path("/proc")
 PS_ROW_COLUMNS = "pid=,ppid=,pgid=,uid=,lstart=,command="
 PS_TABLE_ARGV = ("ps", "-A", "-ww", "-o", PS_ROW_COLUMNS)
+PS_ENV_ARGV = ("ps", "e" if sys.platform == "linux" else "-E", "-ww", "-o", "lstart=,command=", "-p")
 PS_TABLE_ENV = {"LC_ALL": "C", "TZ": "UTC"}
 LSTART = r"(\w{3} \w{3}\s+\d{1,2} \d\d:\d\d:\d\d \d{4})"
 PS_TABLE_ROW = re.compile(rf"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(-?\d+)\s+{LSTART}\s+(.*)$")
@@ -349,14 +350,14 @@ def started_at(lstart: str) -> datetime:
 
 
 def environment(row: ProcessRow, *, timeout: float = 2.0) -> str | None:
-    """The environment ``ps -E`` prints after *row*'s command, or ``None`` once *row*'s pid runs another process.
+    """The environment ``ps`` prints after *row*'s command, or ``None`` once *row*'s pid runs another process.
 
     The start time and command must both match *row*, so a pid recycled since the table was read never lends
     *row* another process's environment.
     """
     try:
         done = subprocess.run(
-            ("ps", "-E", "-ww", "-o", "lstart=,command=", "-p", str(row.pid)),
+            (*PS_ENV_ARGV, str(row.pid)),
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,
