@@ -35,7 +35,6 @@ SZOMB = 5
 CTL_KERN = 1
 KERN_PROCARGS2 = 49
 PROCARGS_BUFFER = 1 << 20
-PS_CONTROL_VIS = {code: f"\\^{chr(code + 64)}" for code in range(32)} | {127: "\\^?"}
 PROCESS_CLASSES = {
     "claude": "an agent session",
     "codex": "an agent session",
@@ -275,6 +274,20 @@ def kernel_row(pid: int) -> ProcessRow | None:
     )
 
 
+def ps_vis(byte: int) -> str:
+    """*byte* as macOS ps prints it in a command: strvis(3) with VIS_TAB | VIS_NL | VIS_NOSLASH under LC_ALL=C.
+
+    Tab, newline and 0xa0 become backslash octal; any other control byte is ^X and a high byte is M-x or M^X.
+    """
+    if byte in (0x09, 0x0A, 0xA0):
+        return f"\\{byte:03o}"
+    low = byte & 0x7F
+    return ("M" if byte & 0x80 else "") + (f"^{chr(low ^ 0x40)}" if low < 0x20 or low == 0x7F else f"-{chr(low)}")
+
+
+PS_VIS = {byte: ps_vis(byte) for byte in (*range(0x20), *range(0x7F, 0x100))}
+
+
 def kernel_argv(pid: int) -> list[str] | None:
     mib = (ctypes.c_int * 3)(CTL_KERN, KERN_PROCARGS2, pid)
     size = ctypes.c_size_t(PROCARGS_BUFFER)
@@ -284,11 +297,7 @@ def kernel_argv(pid: int) -> list[str] | None:
     raw = buffer.raw[: size.value]
     argc = int.from_bytes(raw[:4], sys.byteorder)
     args = raw[4:].partition(b"\0")[2].lstrip(b"\0").split(b"\0")[:argc]
-    return (
-        [arg.decode(errors="surrogateescape").translate(PS_CONTROL_VIS) for arg in args]
-        if argc > 0 and len(args) == argc
-        else None
-    )
+    return [arg.decode("latin-1").translate(PS_VIS) for arg in args] if argc > 0 and len(args) == argc else None
 
 
 def started_at(lstart: str) -> datetime:

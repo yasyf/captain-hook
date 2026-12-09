@@ -684,7 +684,9 @@ def launch_record(tmp_path: Path, target: Path, *, stale: bool) -> None:
 @pytest.mark.parametrize("event", ["PostToolUse", "PreToolUse"])
 def test_hook_dispatch_execs_the_recorded_host_without_binrun(event: str, tmp_path: Path) -> None:
     """PIN: a launch record newer than the descriptor names the host binrun resolved, so the hook execs it directly."""
-    env = macos_arm(python3_path(tmp_path, REAL_PYTHON)) | fake_binrun(tmp_path, FAKE_BINRUN_REFUSING)
+    path = python3_path(tmp_path, REAL_PYTHON)
+    (path / "cat").symlink_to("/bin/cat")
+    env = macos_arm(path) | fake_binrun(tmp_path, FAKE_BINRUN_REFUSING)
     host = tmp_path / "capt-hookd"
     host.write_text(FAKE_HOST)
     host.chmod(0o755)
