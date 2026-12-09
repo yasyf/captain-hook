@@ -482,18 +482,17 @@ def inline_listing(selector: str, *handles: str, environment: str | None = None)
     return {f"orca terminal list {scope}--worktree {selector} --json": json.dumps({"result": {"terminals": terminals}})}
 
 
+PS_ENV_CMD = " ".join(proc.PS_ENV_ARGV)
 INLINE_IDLE = inline_screen("✻ Worked for 2m · done ", "", "─" * 20, CLAUDE_PROMPT, "─" * 20)
 INLINE_BUSY = inline_screen("✶ Thinking… (esc to interrupt)", "─" * 20, CLAUDE_PROMPT, "─" * 20)
 INLINE_COMMANDS = {
     "ps -A -ww -o": INLINE_TABLE,
-    "ps -E -ww -o lstart=,command= -p": "",
-    "ps -E -ww -o lstart=,command= -p 31337": (
-        f"Thu Jan  1 00:00:00 2026 sleep 60 CLAUDE_CODE_SESSION_ID={INLINE_SESSION}\n"
-    ),
-    "ps -E -ww -o lstart=,command= -p 18400": (
+    PS_ENV_CMD: "",
+    f"{PS_ENV_CMD} 31337": (f"Thu Jan  1 00:00:00 2026 sleep 60 CLAUDE_CODE_SESSION_ID={INLINE_SESSION}\n"),
+    f"{PS_ENV_CMD} 18400": (
         f"Thu Jan  1 00:00:00 2026 python3 server.py --config test.json CLAUDE_CODE_SESSION_ID={INLINE_SESSION}\n"
     ),
-    "ps -E -ww -o lstart=,command= -p 18100": (
+    f"{PS_ENV_CMD} 18100": (
         "Thu Jan  1 00:00:00 2026 python3 desk-runner.py run --config runner.json "
         f"CLAUDE_CODE_SESSION_ID={INLINE_SESSION}\n"
     ),

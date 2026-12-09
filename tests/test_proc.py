@@ -159,14 +159,14 @@ class TestProcessTable:
         self, monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: str, expected: str | None
     ) -> None:
         def fake_run(args: tuple[str, ...], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-            assert args == ("ps", "-E", "-ww", "-o", "lstart=,command=", "-p", "31337")
+            assert args == (*proc.PS_ENV_ARGV, "31337")
             assert kwargs["env"] == os.environ | PS_TABLE_ENV
             return subprocess.CompletedProcess(args, returncode, stdout=stdout, stderr="")
 
         monkeypatch.setattr(subprocess, "run", fake_run)
         assert environment(row(31337, 1, "sleep 60", started="2026-09-30T06:01:05")) == expected
 
-    @pytest.mark.skipif(sys.platform != "darwin", reason="BSD ps prints the environment with -E")
+    @pytest.mark.skipif(sys.platform not in {"darwin", "linux"}, reason="ps prints the environment on macOS and Linux")
     def test_environment_reads_a_live_detached_process(self) -> None:
         child = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(30)"],
