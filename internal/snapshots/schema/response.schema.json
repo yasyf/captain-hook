@@ -329,7 +329,9 @@
         "provider": {
           "enum": [
             "claude",
-            "codex"
+            "codex",
+            "cursor_ide",
+            "cursor_cloud"
           ],
           "title": "Provider",
           "type": "string"
