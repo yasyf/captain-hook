@@ -751,6 +751,104 @@ class TestSpawnRecords:
         session = launch("sleep 5 &", tmp_path, fake_table, ProcessRow(4300, 115, 4300, 501, now, "sleep 5"))
         assert "runs under claude 14462" in (killing(4300, tmp_path, session) or "")
 
+    def test_reparented_watcher_in_this_sessions_process_group_is_killable(
+        self, general_pack: None, environs: dict[int, str], fake_table: dict[str, ProcessTable | None], tmp_path: Path
+    ) -> None:
+        own_watcher = ProcessRow(51200, 1, 14575, 501, after_launch(), "gh pr checks 745 --watch --interval 60")
+        other_watcher = ProcessRow(51201, 1, 14462, 501, after_launch(), "gh pr checks 746 --watch --interval 60")
+        foreign_watcher = ProcessRow(51202, 1, 14575, 501, after_launch(), "gh pr checks 747 --watch --interval 60")
+        environs[51202] = " CLAUDE_CODE_SESSION_ID=s2"
+        fake_table["table"] = table(*MAC.rows.values(), own_watcher, other_watcher, foreign_watcher)
+        assert decide("kill 51200", tmp_path) is None
+        assert "no agent ancestor to vouch for it" in (decide("kill 51201", tmp_path) or "")
+        assert "no agent ancestor to vouch for it" in (decide("kill 51202", tmp_path) or "")
+        assert "no agent ancestor to vouch for it" in (decide("kill 7777", tmp_path) or "")
+        assert "is the Captain Hook host" in (decide("kill 900", tmp_path) or "")
+
+    @pytest.mark.parametrize(
+        ("command", "watcher_cmd", "pgid"),
+        [
+            pytest.param(
+                "gh pr checks 745 --watch --interval 60 &",
+                "/Users/dev/.local/bin/ccx vcs gh pr checks 745 --watch --interval 60",
+                51158,
+                id="ccx_wrapper_shim",
+            ),
+            pytest.param(
+                "gh pr checks 745 --watch --interval 60 &",
+                "/usr/local/bin/gh.real pr checks 745 --watch --interval 60",
+                51158,
+                id="real_binary_shim",
+            ),
+            pytest.param(
+                "setsid gh pr checks 745 --watch --interval 60 >/dev/null 2>&1 &",
+                "gh pr checks 745 --watch --interval 60",
+                51159,
+                id="own_pgid_setsid_orphan",
+            ),
+        ],
+    )
+    def test_reparented_gh_pr_checks_watcher_is_killable(
+        self,
+        general_pack: None,
+        fake_table: dict[str, ProcessTable | None],
+        tmp_path: Path,
+        command: str,
+        watcher_cmd: str,
+        pgid: int,
+    ) -> None:
+        session = launch(command, tmp_path, fake_table, orphan(51159, watcher_cmd, pgid=pgid))
+        assert killing(51159, tmp_path, session) is None
+        assert "no agent ancestor to vouch for it" in (killing(7777, tmp_path, session) or "")
+
+    def test_reparented_watcher_loop_and_its_child_are_killable(
+        self, general_pack: None, fake_table: dict[str, ProcessTable | None], tmp_path: Path
+    ) -> None:
+        cmd = "(while true; do gh pr checks 745; sleep 60; done) >/dev/null 2>&1 &"
+        loop = orphan(51159, f"/bin/bash -c {cmd}", pgid=51158)
+        session = launch(cmd, tmp_path, fake_table, loop)
+        poller = ProcessRow(51190, 51159, 51158, 501, after_launch() + timedelta(minutes=2), "sleep 60")
+        fake_table["table"] = table(*MAC.rows.values(), loop, poller)
+        assert killing(51159, tmp_path, session) is None
+        assert killing(51190, tmp_path, session) is None
+        assert "no agent ancestor to vouch for it" in (killing(7777, tmp_path, session) or "")
+
+    def test_sequential_and_parallel_watchers_are_both_killable(
+        self, general_pack: None, fake_table: dict[str, ProcessTable | None], tmp_path: Path
+    ) -> None:
+        session = tmp_path / "session"
+        session.mkdir()
+        cmd1 = "gh pr checks 745 --watch --interval 60 &"
+        cmd2 = "gh pr checks 746 --watch --interval 60 &"
+        w1 = orphan(51159, "gh pr checks 745 --watch --interval 60", pgid=51158)
+        w2 = orphan(51170, "gh pr checks 746 --watch --interval 60", pgid=51169)
+
+        def step(command: str, event: Event, tool_use_id: str | None) -> None:
+            evt = input_to_event(event, bash(command))
+            evt.ctx.session = SessionStore(session)
+            if tool_use_id is not None:
+                evt._raw["tool_use_id"] = tool_use_id
+            with reqenv.use_request(overrides()):
+                assert dispatch(event, evt, session_dir=tmp_path) is None
+
+        step(cmd1, Event.PreToolUse, None)
+        fake_table["table"] = table(*MAC.rows.values(), w1)
+        step(cmd1, Event.PostToolUse, None)
+        step(cmd2, Event.PreToolUse, "toolu_second")
+        fake_table["table"] = table(*MAC.rows.values(), w1, w2)
+        step(cmd2, Event.PostToolUse, "toolu_second")
+        assert killing(51159, tmp_path, session) is None
+        assert killing(51170, tmp_path, session) is None
+        assert "no agent ancestor to vouch for it" in (killing(7777, tmp_path, session) or "")
+
+    def test_capt_hook_session_env_marker_allows_reparented_own_child(
+        self, general_pack: None, environs: dict[int, str], tmp_path: Path
+    ) -> None:
+        environs[7777] = " CAPT_HOOK_SESSION_ID=s1"
+        assert decide("kill 7777", tmp_path) is None
+        environs[7777] = " CAPT_HOOK_SESSION_ID=s2"
+        assert "no agent ancestor to vouch for it" in (decide("kill 7777", tmp_path) or "")
+
 
 class TestScratchOrphans:
     def scratch(self, started: datetime, ppid: int = 1) -> ProcessRow:

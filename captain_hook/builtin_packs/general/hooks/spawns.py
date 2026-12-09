@@ -3,6 +3,8 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING
 
+from cc_transcript.tools import BashCall
+
 from captain_hook import Allow, Event, Input, LambdaCondition, Tool, on
 from captain_hook.builtin_packs.general.hooks._sessions import (
     INLINE_SESSION,
@@ -10,6 +12,7 @@ from captain_hook.builtin_packs.general.hooks._sessions import (
     Spawns,
     Unreadable,
     backgrounds,
+    call_names,
     read_ownership,
     spawned_rows,
     utc_now,
@@ -21,6 +24,11 @@ if TYPE_CHECKING:
 spawn_recorder = partial(on, only_if=[Tool("Bash"), LambdaCondition(backgrounds)])
 
 
+def pending_key(evt: BaseHookEvent) -> str:
+    command = evt.input.command if isinstance(evt.input, BashCall) else ""
+    return evt.tool_use_id or f"{evt.agent_id or 'main'}:{command}"
+
+
 @spawn_recorder(
     Event.PreToolUse,
     tests={
@@ -29,9 +37,8 @@ spawn_recorder = partial(on, only_if=[Tool("Bash"), LambdaCondition(backgrounds)
     },
 )
 def note_background_launch(evt: BaseHookEvent) -> HookResult | None:
-    if evt.tool_use_id is not None:
-        with Spawns.mutate(evt) as spawns:
-            spawns.pending[evt.tool_use_id] = utc_now()
+    with Spawns.mutate(evt) as spawns:
+        spawns.pending[pending_key(evt)] = utc_now()
     return None
 
 
@@ -43,21 +50,32 @@ def note_background_launch(evt: BaseHookEvent) -> HookResult | None:
     },
 )
 def record_background_spawns(evt: BaseHookEvent) -> HookResult | None:
-    if evt.tool_use_id is None or (since := Spawns.load(evt).pending.get(evt.tool_use_id)) is None:
+    key = pending_key(evt)
+    if (since := Spawns.load(evt).pending.get(key)) is None:
         return None
     ownership = read_ownership()
-    names = frozenset(call.name for call in evt.cmd.calls())
+    names = call_names(evt)
     with Spawns.mutate(evt) as spawns:
-        del spawns.pending[evt.tool_use_id]
+        pending_count = len(spawns.pending)
+        spawns.pending.pop(key, None)
         if isinstance(ownership, Unreadable):
             return None
         rows = ownership.table.rows
-        spawns.records = {
-            key: record
-            for key, record in spawns.records.items()
+        kept = {
+            record_key: record
+            for record_key, record in spawns.records.items()
             if (row := rows.get(record.pid)) is not None and record.matches(row)
-        } | {
+        }
+        known_pgids = frozenset(record.pgid for record in kept.values())
+        spawns.records = kept | {
             (record := SpawnRecord.of(row, evt.agent_id or "main")).key: record
-            for row in spawned_rows(ownership, since, names, evt.session_id)
+            for row in spawned_rows(
+                ownership,
+                since,
+                names,
+                evt.session_id,
+                known_pgids=known_pgids,
+                max_orphans=max(1, pending_count),
+            )
         }
     return None

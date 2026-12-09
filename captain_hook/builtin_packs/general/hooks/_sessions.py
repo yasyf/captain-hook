@@ -188,6 +188,7 @@ KILL_FIX = f"{VERIFY} and run `kill <pid>` alone."
 RENICE_FIX = f"{VERIFY} and run `renice -n <priority> -p <pid>` alone."
 SPELLING_LIMIT = 60
 SESSION_ENV = re.compile(r"(?<!\S)CLAUDE_CODE_SESSION_ID=(\S*)")
+CAPT_HOOK_SESSION_ENV = re.compile(r"(?<!\S)CAPT_HOOK_SESSION_ID=(\S*)")
 DRIVE_VAR = "CLAUDE_LONG_RUNNING_DRIVE"
 DRIVE_ENV = re.compile(rf"(?<!\S){DRIVE_VAR}=(\S*)")
 DRIVE_BINDINGS = (
@@ -482,18 +483,17 @@ def inline_listing(selector: str, *handles: str, environment: str | None = None)
     return {f"orca terminal list {scope}--worktree {selector} --json": json.dumps({"result": {"terminals": terminals}})}
 
 
+PS_ENV_CMD = " ".join(proc.PS_ENV_ARGV)
 INLINE_IDLE = inline_screen("✻ Worked for 2m · done ", "", "─" * 20, CLAUDE_PROMPT, "─" * 20)
 INLINE_BUSY = inline_screen("✶ Thinking… (esc to interrupt)", "─" * 20, CLAUDE_PROMPT, "─" * 20)
 INLINE_COMMANDS = {
     "ps -A -ww -o": INLINE_TABLE,
-    "ps -E -ww -o lstart=,command= -p": "",
-    "ps -E -ww -o lstart=,command= -p 31337": (
-        f"Thu Jan  1 00:00:00 2026 sleep 60 CLAUDE_CODE_SESSION_ID={INLINE_SESSION}\n"
-    ),
-    "ps -E -ww -o lstart=,command= -p 18400": (
+    PS_ENV_CMD: "",
+    f"{PS_ENV_CMD} 31337": (f"Thu Jan  1 00:00:00 2026 sleep 60 CLAUDE_CODE_SESSION_ID={INLINE_SESSION}\n"),
+    f"{PS_ENV_CMD} 18400": (
         f"Thu Jan  1 00:00:00 2026 python3 server.py --config test.json CLAUDE_CODE_SESSION_ID={INLINE_SESSION}\n"
     ),
-    "ps -E -ww -o lstart=,command= -p 18100": (
+    f"{PS_ENV_CMD} 18100": (
         "Thu Jan  1 00:00:00 2026 python3 desk-runner.py run --config runner.json "
         f"CLAUDE_CODE_SESSION_ID={INLINE_SESSION}\n"
     ),
@@ -798,25 +798,72 @@ def backgrounds(evt: BaseHookEvent) -> bool:
     )
 
 
+def session_ids(shown: str) -> set[str]:
+    return set(SESSION_ENV.findall(shown)) or set(CAPT_HOOK_SESSION_ENV.findall(shown))
+
+
+def call_names(evt: BaseHookEvent) -> frozenset[str]:
+    names: set[str] = set()
+    for call in evt.cmd.calls():
+        names.add(call.name)
+        if call.name in LAUNCHERS:
+            if (target := next((arg for arg in call.args if not arg.startswith("-")), None)) is not None:
+                names.add(PurePath(target).name)
+    return frozenset(names)
+
+
 def launched(row: ProcessRow, names: frozenset[str]) -> bool:
-    return any(PurePath(word).name in names for word in row.command.split()[:2])
+    words = row.command.split()
+    if any(
+        (path := PurePath(word)).name in names or (path.suffix == ".real" and path.stem in names) for word in words[:4]
+    ):
+        return True
+    if row.argv0 in SCRIPT_SHELLS and len(words) >= 3 and words[1].startswith("-"):
+        return any(re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w.-])", row.command) is not None for name in names)
+    return False
 
 
 def foreign(row: ProcessRow, session: str) -> bool:
     if isinstance(timeout := probe_timeout("read a process environment"), Unreadable):
         return False
-    ids = set(SESSION_ENV.findall(proc.environment(row, timeout=timeout) or ""))
+    ids = session_ids(proc.environment(row, timeout=timeout) or "")
     return bool(ids) and ids != {session}
 
 
-def spawned_rows(ownership: Ownership, since: datetime, names: frozenset[str], session: str) -> list[ProcessRow]:
+def same_process_group(row: ProcessRow, ownership: Ownership) -> bool:
+    if (owner := ownership.owner) is None or row.pgid != owner.pgid or row.pgid <= LAUNCHD_PID or hosts_agent(row):
+        return False
+    leader = ownership.table.rows.get(owner.pgid)
+    if (
+        leader is not None
+        and leader != owner
+        and (process_class(leader) is not None or leader not in ownership.table.ancestors(owner.pid))
+    ):
+        return False
+    return not any(
+        other != owner and is_agent(other) for other in ownership.table.rows.values() if other.pgid == owner.pgid
+    )
+
+
+def spawned_rows(
+    ownership: Ownership,
+    since: datetime,
+    names: frozenset[str],
+    session: str,
+    *,
+    known_pgids: frozenset[int] = frozenset(),
+    max_orphans: int = 1,
+) -> list[ProcessRow]:
     table = ownership.table
     floor = since - RECEIPT_SLACK
     groups: dict[int, list[ProcessRow]] = {}
     for row in table.rows.values():
         groups.setdefault(row.pgid, []).append(row)
     fresh = {
-        pgid for pgid, members in groups.items() if pgid not in table.rows and all(m.started >= floor for m in members)
+        pgid
+        for pgid, members in groups.items()
+        if ((leader := table.rows.get(pgid)) is None or leader.ppid == LAUNCHD_PID)
+        and all(m.started >= floor for m in members)
     }
     agents = {row.pid: table.nearest(row.ppid, is_agent) for row in table.rows.values() if row.started >= floor}
     rows = [
@@ -826,14 +873,24 @@ def spawned_rows(ownership: Ownership, since: datetime, names: frozenset[str], s
         and row.pid not in ownership.protected
         and not hosts_agent(row)
         and (
-            (agents[row.pid] is None and row.pgid in fresh)
+            (agents[row.pid] is None and (row.pgid in fresh or same_process_group(row, ownership)))
             or (ownership.owner is not None and agents[row.pid] == ownership.owner)
         )
         and launched(row, names)
         and not foreign(row, session)
     ]
-    orphans = {row.pgid for row in rows if agents[row.pid] is None}
-    return rows if len(orphans) <= 1 else [row for row in rows if agents[row.pid] is not None]
+    orphans = {
+        row.pgid
+        for row in rows
+        if agents[row.pid] is None and not same_process_group(row, ownership) and row.pgid not in known_pgids
+    }
+    if len(orphans) <= max_orphans:
+        return rows
+    return [
+        row
+        for row in rows
+        if agents[row.pid] is not None or same_process_group(row, ownership) or row.pgid in known_pgids
+    ]
 
 
 def scratch_orphan(row: ProcessRow) -> bool:
@@ -854,7 +911,10 @@ def drive_command(row: ProcessRow) -> bool:
 
 
 def lineage(row: ProcessRow, table: ProcessTable) -> tuple[ProcessRow, ...]:
-    return (row, *takewhile(lambda above: not hosts_agent(above), table.ancestors(row.pid)))
+    return (
+        row,
+        *takewhile(lambda above: above.pid != LAUNCHD_PID and not hosts_agent(above), table.ancestors(row.pid)),
+    )
 
 
 class DriveSeat(BaseModel):
@@ -917,7 +977,7 @@ class Drive:
     def started(self, environment: str) -> bool:
         if drives := set(DRIVE_ENV.findall(environment)):
             return drives == {self.name}
-        return bool(sessions := set(SESSION_ENV.findall(environment))) and sessions <= self.sessions
+        return bool(sessions := session_ids(environment)) and sessions <= self.sessions
 
     def holds(self, row: ProcessRow) -> bool:
         places = (resolve_long_running_state() / self.name, PurePath(self.checkout))
@@ -994,7 +1054,13 @@ class Facts:
         if self.session is None:
             return False
         shown = self.starter(row, table)
-        return shown is not None and set(SESSION_ENV.findall(shown)) == {self.session}
+        return shown is not None and session_ids(shown) == {self.session}
+
+    def foreign(self, row: ProcessRow, table: ProcessTable) -> bool:
+        if self.session is None:
+            return False
+        ids = session_ids(self.starter(row, table) or "")
+        return bool(ids) and ids != {self.session}
 
     @cached_property
     def drive(self) -> Drive | None:
@@ -1019,8 +1085,8 @@ class Facts:
         )
         return None
 
-    def spawned_here(self, row: ProcessRow) -> bool:
-        return any(record.matches(row) for record in self.spawns)
+    def spawned_here(self, row: ProcessRow, table: ProcessTable) -> bool:
+        return any(record.matches(candidate) for candidate in lineage(row, table) for record in self.spawns)
 
     @property
     def ownership(self) -> Ownership | Unreadable:
@@ -1122,7 +1188,9 @@ def pid_verdict(
     if facts.started_here(row, ownership.table):
         return None
     agent = ownership.table.nearest(row.ppid, is_agent)
-    if facts.spawned_here(row) and agent in (None, ownership.owner):
+    if facts.spawned_here(row, ownership.table) and agent in (None, ownership.owner):
+        return None
+    if agent is None and same_process_group(row, ownership) and not facts.foreign(row, ownership.table):
         return None
     if agent is not None and agent == ownership.owner and single_codex_session(agent):
         return None
