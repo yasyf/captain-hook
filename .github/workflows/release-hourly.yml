@@ -1,0 +1,33 @@
+name: Release hourly
+
+# The hourly tick of release-tag.yml, kept in its own workflow so it can be switched off while
+# nothing is owed: CI's push job enables it on a push to main that owes a release, and each run
+# disables it again before it dispatches release-tag.yml, whose gate decides and tags. So a release
+# comes within the hour of the merge that owes it, and an hour with nothing owed runs no job.
+# Disabling first means a merge that lands while this runs enables it again for the next hour,
+# rather than having its enable undone.
+on:
+  schedule:
+    - cron: "7 * * * *"
+
+permissions:
+  actions: write
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        # A schedule run is always on the default branch.
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions/workflows"
+          gh api --silent -X PUT "$api/release-hourly.yml/disable"
+          if ! gh api --silent -X POST "$api/release-tag.yml/dispatches" -f ref="$GITHUB_REF_NAME"; then
+            gh api --silent -X PUT "$api/release-hourly.yml/enable"
+            echo "::error::could not dispatch release-tag.yml; left this enabled to try again next hour"
+            exit 1
+          fi
+          echo "dispatched release-tag.yml on $GITHUB_REF_NAME and disabled this until a push owes the next release" | tee -a "$GITHUB_STEP_SUMMARY"
