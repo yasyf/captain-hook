@@ -34,13 +34,14 @@ def workflow_step_script(job: str, name: str) -> str:
 
 def test_helper_release_uses_exact_hard_cut_contract() -> None:
     workflow = WORKFLOW.read_text()
-    helper = workflow[workflow.index("\n  helper:") : workflow.index("\n  helper-formula:")]
+    helper = workflow_job(workflow, "helper")
 
     assert f"release-app.yml@{RELEASE_APP_REF}" in helper
     assert "asset_name: captain-hook" in helper
     assert "go_version: 1.26.5" in helper
     assert "prebuild_script: helper/scripts/build-capt-hookd.sh" in helper
-    assert "needs: [build, python-assets, helper-version]" in helper
+    assert "needs: [build, assets]" in helper
+    assert "marketing_version: ${{ needs.assets.outputs.marketing }}" in helper
     assert "contents: read" in helper
     assert "changed_paths:" not in helper
     assert "cask_token:" not in helper
@@ -50,15 +51,17 @@ def test_helper_release_uses_exact_hard_cut_contract() -> None:
 
 def test_release_stages_and_smokes_every_app_asset_before_github_publication() -> None:
     workflow = WORKFLOW.read_text()
-    build = workflow[workflow.index("\n  build:") : workflow.index("\n  python-assets:")]
-    python_assets = workflow[workflow.index("\n  python-assets:") : workflow.index("\n  helper-version:")]
-    linux_host = workflow[workflow.index("\n  linux-host:") : workflow.index("\n  stage-release:")]
-    stage = workflow[workflow.index("\n  stage-release:") : workflow.index("\n  smoke-draft:")]
-    smoke = workflow[workflow.index("\n  smoke-draft:") : workflow.index("\n  publish-pypi:")]
-    publish_pypi = workflow[workflow.index("\n  publish-pypi:") : workflow.index("\n  publish-github:")]
-    publish_github = workflow[workflow.index("\n  publish-github:") : workflow.index("\n  # Consumer plugin caches")]
-    sync = workflow[workflow.index("\n  sync-plugin-version:") : workflow.index("\n  helper-formula:")]
-    formula = workflow[workflow.index("\n  helper-formula:") :]
+    build = workflow_job(workflow, "build")
+    assets = workflow_job(workflow, "assets")
+    python_assets = assets[assets.index("      - uses: actions/download-artifact@v8") : assets.index("Build the Linux host")]
+    linux_host = assets[assets.index("Build the Linux host") :]
+    stage = workflow_job(workflow, "stage-release")
+    smoke = workflow_job(workflow, "smoke-draft")
+    publish_pypi = workflow_job(workflow, "publish-pypi")
+    publish = workflow_job(workflow, "publish")
+    publish_github = publish[: publish.index("Consumer plugin caches")]
+    sync = publish[publish.index("Consumer plugin caches") : publish.index("Drop the main checkout")]
+    formula = publish[publish.index("Drop the main checkout") :]
 
     assert "needs:" not in build
     assert "check-version: false" in build
@@ -72,13 +75,14 @@ def test_release_stages_and_smokes_every_app_asset_before_github_publication() -
         "Record the verified Python asset manifest"
     )
 
-    assert "needs: build" in linux_host
+    assert "needs: build" in assets
+    assert assets.index("Check the vendored snapshot schemas") < assets.index("name: verified-python-assets")
     assert "CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build" in linux_host
     assert "internal/hookd.Build=$version" in linux_host
     assert 'tar -C linux-host -czf "captain-hook-$TAG-linux-amd64.tar.gz" capt-hookd' in linux_host
 
     for required in (
-        "needs: [build, python-assets, helper, linux-host, vendored-schemas]",
+        "needs: [build, assets, helper]",
         "name: verified-python-assets",
         'cmp python-artifacts/captain-pypi-assets.tsv "$manifest"',
         "name: ${{ needs.helper.outputs.artifact_name }}",
@@ -110,7 +114,7 @@ def test_release_stages_and_smokes_every_app_asset_before_github_publication() -
     assert "contents: write" not in smoke
 
     for required in (
-        "needs: [build, python-assets, stage-release, smoke-draft]",
+        "needs: [build, assets, stage-release, smoke-draft]",
         "name: verified-python-assets",
         "Resolve the exact PyPI publication state",
         "existing PyPI assets differ",
@@ -134,16 +138,17 @@ def test_release_stages_and_smokes_every_app_asset_before_github_publication() -
         "Verify exact PyPI publication"
     )
 
-    assert "needs: [build, stage-release, smoke-draft, publish-pypi]" in publish_github
+    assert "needs: [build, assets, helper, stage-release, smoke-draft, publish-pypi]" in publish_github
     assert "contents: write" in publish_github
-    assert "id-token: write" not in publish_github
+    assert "id-token: write" not in publish
     assert "Publish the exact already-complete GitHub draft" in publish_github
     assert f"publish-draft-release@{PUBLISH_DRAFT_RELEASE_REF}" in publish_github
     assert "release-id: ${{ needs.stage-release.outputs.release_id }}" in publish_github
     assert "make-latest: ${{ !contains(needs.build.outputs.tag, '-') }}" in publish_github
 
-    assert "needs: publish-github" in sync
-    assert "needs: [helper-version, helper, publish-github, sync-plugin-version]" in formula
+    assert "path: plugin-sync" in sync
+    assert "working-directory: plugin-sync" in sync
+    assert formula.count("if: ${{ needs.assets.outputs.stable == 'true'") == formula.count("      - name: ") == 6
     draft_flow = stage + smoke + publish_github
     assert "gh release view" not in draft_flow
     assert "gh release upload" not in draft_flow
@@ -163,9 +168,9 @@ def test_python_publication_waits_for_the_matching_app_smoke(blocked: str) -> No
         needs = re.search(r"(?m)^    needs: ([^\n]+)$", workflow_job(workflow, name))
         dependencies[name] = set(needs[1].strip("[]").split(", ")) if needs else set()
     assert set.union(*dependencies.values()) <= set(jobs)
-    assert dependencies["python-assets"] == {"build"}
+    assert dependencies["assets"] == {"build"}
     assert dependencies["build"] == set()
-    assert "smoke-draft" in dependencies["publish-github"]
+    assert "smoke-draft" in dependencies["publish"]
 
     graph = TopologicalSorter(dependencies)
     graph.prepare()
@@ -175,9 +180,9 @@ def test_python_publication_waits_for_the_matching_app_smoke(blocked: str) -> No
         graph.done(*finished)
         completed |= finished
 
-    assert {"build", "python-assets"} <= completed
-    assert not {"publish-pypi", "publish-github", "sync-plugin-version", "helper-formula"} & completed
-    assert dependencies["publish-pypi"] == {"build", "python-assets", "stage-release", "smoke-draft"}
+    assert {"build", "assets"} <= completed
+    assert not {"publish-pypi", "publish"} & completed
+    assert dependencies["publish-pypi"] == {"build", "assets", "stage-release", "smoke-draft"}
     assert ("stage-release" in completed) == (blocked == "smoke-draft")
 
 
@@ -196,7 +201,7 @@ def test_python_manifest_joins_the_actual_publication_scripts(tmp_path: Path, co
     runner = tmp_path / "runner"
     runner.mkdir()
     env = os.environ | {"RUNNER_TEMP": str(runner)}
-    record = workflow_step_script(workflow_job(workflow, "python-assets"), "Record the verified Python asset manifest")
+    record = workflow_step_script(workflow_job(workflow, "assets"), "Record the verified Python asset manifest")
     subprocess.run(["bash", "-c", record], cwd=producer, env=env, check=True, capture_output=True, text=True)
     artifact = producer / "verified-python"
     manifest_name = "captain-pypi-assets.tsv"
@@ -241,7 +246,7 @@ def test_python_manifest_joins_the_actual_publication_scripts(tmp_path: Path, co
 
 def test_pypi_publisher_sidecars_cannot_mutate_expected_assets(tmp_path: Path) -> None:
     workflow = WORKFLOW.read_text()
-    publish = workflow[workflow.index("\n  publish-pypi:") : workflow.index("\n  publish-github:")]
+    publish = workflow_job(workflow, "publish-pypi")
     wheel = "capt_hook-12.15.3-py3-none-any.whl"
     source = "capt_hook-12.15.3.tar.gz"
     manifest = tmp_path / "captain-pypi-assets.tsv"
@@ -261,8 +266,8 @@ def test_pypi_publisher_sidecars_cannot_mutate_expected_assets(tmp_path: Path) -
 
 def test_release_rerun_converges_the_unique_draft_by_release_id() -> None:
     workflow = WORKFLOW.read_text()
-    stage = workflow[workflow.index("\n  stage-release:") : workflow.index("\n  smoke-draft:")]
-    publish_github = workflow[workflow.index("\n  publish-github:") : workflow.index("\n  # Consumer plugin caches")]
+    stage = workflow_job(workflow, "stage-release")
+    publish_github = workflow_job(workflow, "publish")
 
     assert f"stage-draft-release@{STAGE_DRAFT_RELEASE_REF}" in stage
     assert f"publish-draft-release@{PUBLISH_DRAFT_RELEASE_REF}" in publish_github
@@ -275,7 +280,8 @@ def test_release_rerun_converges_the_unique_draft_by_release_id() -> None:
 
 def test_formula_publication_uses_verified_release_outputs() -> None:
     workflow = WORKFLOW.read_text()
-    formula_job = workflow[workflow.index("\n  helper-formula:") :]
+    publish = workflow_job(workflow, "publish")
+    formula_job = publish[publish.index("Drop the main checkout") :]
 
     for required in (
         "needs.helper.outputs.asset_filename",
@@ -314,7 +320,8 @@ def test_formula_uses_authoritative_asset_and_bundled_application() -> None:
 
 def test_formula_release_guard_allows_only_user_scoped_applications() -> None:
     workflow = WORKFLOW.read_text()
-    formula_job = workflow[workflow.index("\n  helper-formula:") :]
+    publish = workflow_job(workflow, "publish")
+    formula_job = publish[publish.index("Drop the main checkout") :]
 
     assert r"(^|[^$~[:alnum:]_])/Applications/Captain Hook\.app" in formula_job
     assert r"(^|[^$[:alnum:]_])/Applications/Captain Hook\.app" not in formula_job
