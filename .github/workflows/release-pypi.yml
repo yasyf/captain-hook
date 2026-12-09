@@ -123,6 +123,7 @@ jobs:
           name: verified-python-assets
           path: verified-python/*
           if-no-files-found: error
+          retention-days: 7
 
   helper-version:
     runs-on: ubuntu-latest
@@ -200,6 +201,7 @@ jobs:
           name: linux-host
           path: captain-hook-*-linux-amd64.tar.gz
           if-no-files-found: error
+          retention-days: 7
 
   stage-release:
     needs: [build, python-assets, helper, linux-host, vendored-schemas]
@@ -276,6 +278,7 @@ jobs:
           name: release-assets
           path: dist/*
           if-no-files-found: error
+          retention-days: 7
 
       - name: Record the exact complete release manifest
         run: find dist -maxdepth 1 -type f | LC_ALL=C sort > "$RUNNER_TEMP/captain-release-assets"
@@ -296,6 +299,7 @@ jobs:
           name: staged-release-${{ steps.draft.outputs['release-id'] }}
           path: ${{ steps.draft.outputs['download-dir'] }}/*
           if-no-files-found: error
+          retention-days: 7
 
   smoke-draft:
     needs: [build, helper, stage-release]
