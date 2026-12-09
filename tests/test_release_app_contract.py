@@ -50,7 +50,6 @@ def test_helper_release_uses_exact_hard_cut_contract() -> None:
 
 def test_release_stages_and_smokes_every_app_asset_before_github_publication() -> None:
     workflow = WORKFLOW.read_text()
-    release_tests = workflow[workflow.index("\n  release-tests:") : workflow.index("\n  build:")]
     build = workflow[workflow.index("\n  build:") : workflow.index("\n  python-assets:")]
     python_assets = workflow[workflow.index("\n  python-assets:") : workflow.index("\n  helper-version:")]
     linux_host = workflow[workflow.index("\n  linux-host:") : workflow.index("\n  stage-release:")]
@@ -61,7 +60,6 @@ def test_release_stages_and_smokes_every_app_asset_before_github_publication() -
     sync = workflow[workflow.index("\n  sync-plugin-version:") : workflow.index("\n  helper-formula:")]
     formula = workflow[workflow.index("\n  helper-formula:") :]
 
-    assert "uses: ./.github/actions/python-tests" in release_tests
     assert "needs:" not in build
     assert "check-version: false" in build
     assert "run-tests: false" in build
@@ -167,7 +165,6 @@ def test_python_publication_waits_for_the_matching_app_smoke(blocked: str) -> No
     assert set.union(*dependencies.values()) <= set(jobs)
     assert dependencies["python-assets"] == {"build"}
     assert dependencies["build"] == set()
-    assert "release-tests" not in set.union(*dependencies.values())
     assert "smoke-draft" in dependencies["publish-github"]
 
     graph = TopologicalSorter(dependencies)
@@ -178,7 +175,7 @@ def test_python_publication_waits_for_the_matching_app_smoke(blocked: str) -> No
         graph.done(*finished)
         completed |= finished
 
-    assert {"release-tests", "build", "python-assets"} <= completed
+    assert {"build", "python-assets"} <= completed
     assert not {"publish-pypi", "publish-github", "sync-plugin-version", "helper-formula"} & completed
     assert dependencies["publish-pypi"] == {"build", "python-assets", "stage-release", "smoke-draft"}
     assert ("stage-release" in completed) == (blocked == "smoke-draft")

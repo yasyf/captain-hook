@@ -1,0 +1,83 @@
+name: macOS
+
+# macOS is a third of these tests' surface and two thirds of their bill, so it runs weekly and
+# on demand rather than per PR or push. Linux CI runs the same suite on every PR.
+on:
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-test:
+    runs-on: macos-15
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: 1.26.5
+
+      - name: Test capt-hookd
+        run: go test -race -count=1 ./...
+
+  helper-test:
+    runs-on: macos-15-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "26"
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: 1.26.5
+
+      - name: Test Captain Hook helper
+        run: |
+          brew install xcodegen
+          helper/scripts/build-capt-hookd.sh 0.0.0 helper/Generated/capt-hookd tests/fixtures/capt-hookd
+          cd helper
+          ./gen-version-xcconfig.sh 0.0.0
+          xcodegen generate
+          GITHUB_REF_NAME=v0.0.0 xcodebuild test -project CaptainHook.xcodeproj -scheme CaptainHook \
+            -destination 'platform=macOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO
+
+  test:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v6
+        if: matrix.shard == 0
+        with:
+          go-version: 1.26.5
+
+      - uses: ./.github/actions/python-tests
+        with:
+          python-version: "3.13"
+          shard-count: "2"
+          shard-index: ${{ matrix.shard }}
+          workers: "1"
+
+      - name: Test review store with an empty offline model cache
+        if: matrix.shard == 0
+        env:
+          HF_HOME: ${{ runner.temp }}/review-store-hf
+          HF_HUB_CACHE: ${{ runner.temp }}/review-store-hf/hub
+          HF_HUB_OFFLINE: "1"
+        run: |
+          mkdir "$HF_HOME"
+          uv run --no-sync pytest -n 0 tests/test_review_store.py -q

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import subprocess
@@ -710,20 +709,10 @@ class TestFlags:
 
 class TestLogsSubcommand:
     @pytest.fixture
-    def logs_module(self) -> Iterator[ModuleType]:
-        if before := os.environ.get("CAPT_LOG_TAIL_BASELINE"):
-            spec = importlib.util.spec_from_file_location("cli_logs_before", before)
-            assert spec is not None and spec.loader is not None
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[spec.name] = module
-            spec.loader.exec_module(module)
-        else:
-            from captain_hook import cli as module
-        try:
-            yield module
-        finally:
-            if before:
-                sys.modules.pop(module.__name__)
+    def logs_module(self) -> ModuleType:
+        from captain_hook import cli
+
+        return cli
 
     @staticmethod
     def seed_logs(log_dir: Path) -> None:
