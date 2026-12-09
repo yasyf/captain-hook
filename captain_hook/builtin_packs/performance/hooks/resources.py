@@ -62,6 +62,7 @@ TABLE = (
 LIVE = {"ps -A -ww -o": TABLE}
 FRESH = [ProcwatchState()]
 NO_LIVE = {"CAPT_HOOK_TEST_NO_LIVE": "1"}
+SHARED_TRANSCRIPT = PurePath(__file__).with_name("fixtures") / "shared.jsonl"
 CHILDREN = {
     601: (600, 600, ["rg", "-n", "TODO", "."]),
     701: (700, 700, ["node", "build.js"]),
@@ -103,7 +104,8 @@ def program(evt: ResourcePressureEvent, identity: ProcessIdentity) -> str:
 
 
 def refuse(evt: ResourcePressureEvent, identity: ProcessIdentity, reason: str) -> HookResult:
-    record_refusal(evt, identity.key, text := screen.redact(f"Resource monitor left pid {evt.pid} running: {reason}"))
+    text = screen.redact(f"{load(evt, identity)} Resource monitor left it running: {reason}")
+    record_refusal(evt, identity.key, text)
     return evt.block(text)
 
 
@@ -126,15 +128,20 @@ def recheck(evt: ResourcePressureEvent, identity: ProcessIdentity) -> Callable[[
     return lambda: verdict if isinstance(verdict := vet(evt, identity), Unreadable) else None
 
 
-def warning(evt: ResourcePressureEvent, identity: ProcessIdentity, settings: PerformanceSettings) -> str:
+def load(evt: ResourcePressureEvent, identity: ProcessIdentity) -> str:
     usage = " and ".join(
         [
             *([f"{evt.cpu_fraction:.0%} CPU"] if evt.cpu_fraction is not None else []),
             *([f"{evt.disk_bps / 1_048_576:.0f} MB/s disk"] if evt.disk_bps is not None else []),
         ]
     )
-    minutes = f"{evt.runtime_s / 60:.0f} min"
-    head = f"`{program(evt, identity)}` (pid {evt.pid}) has run {minutes} at {usage or 'heavy load'}."
+    return (
+        f"`{program(evt, identity)}` (pid {evt.pid}) has run {evt.runtime_s / 60:.0f} min at {usage or 'heavy load'}."
+    )
+
+
+def warning(evt: ResourcePressureEvent, identity: ProcessIdentity, settings: PerformanceSettings) -> str:
+    head = load(evt, identity)
     if settings.terminate:
         return (
             f"{head} It is stopped in {settings.grace_seconds} s if a small model rates it disposable; "
@@ -208,6 +215,14 @@ STAGES = {"warn": warn_stage, "judge": judge_stage, "escalate": escalate_stage}
         ),
         Input(tool_input=pressure_payload("warn", 801), commands=LIVE, env=NO_LIVE, state=FRESH): Block(
             pattern="nested agent"
+        ),
+        Input(
+            tool_input=pressure_payload("warn", 601) | {"transcript_path": str(SHARED_TRANSCRIPT)},
+            commands=LIVE,
+            env=NO_LIVE,
+            state=FRESH,
+        ): Block(
+            pattern=r"^`rg` \(pid 601\) has run 3 min at 95% CPU\. Resource monitor left it running: this session has run subagents"
         ),
         Input(
             tool_input=pressure_payload("warn", 601) | {"transcript_path": ""},
