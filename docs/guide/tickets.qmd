@@ -214,13 +214,14 @@ every word of the user's, through `UserSaid()`, and every answer, through
 no evidence it finds nothing and calls no model.
 
 TypeSafe Jev alone judges, picking the one item that permits the action. When it
-puts 0.8 or more on one item, the action goes ahead on that citation. Any other
-answer refuses with `JEV_UNSETTLED` and finds nothing.
+puts 0.8 or more on the items together, the action goes ahead citing the likeliest
+one, so two answers that each grant the action do not split its confidence below
+the bar. When it puts 0.8 or more on `none`, the rule finds nothing.
 
-A judge that gives no verdict within `deadline`, 20 seconds capped by the time left
-in the request, or whose Jev call fails raises `Undecided`. The declaration reports
-that rule as `<rule>: the judge gave no verdict (...)` and tries the next one, so
-a judge failure never lets an action through.
+Any other outcome fails open: the action goes ahead on every item the judge read,
+and the worker log records `the judge failed open` with the reason. That covers an
+unsure answer, a declined answer, a Jev failure, no verdict within `deadline` (20
+seconds capped by the time left in the request), and evidence too long to send.
 
 Narrow `over` to read less. The general pack's owner-named lifts pass
 `over=(UserSaid(Names(key)), UserAnswered(Names(key), approved=False))`, so the
@@ -268,7 +269,7 @@ system.
    allows with no rule run.
 2. Otherwise, try each rule in order. The first whose condition finds evidence mints
    a ticket with the declaration's reach and `ttl` and allows.
-3. A rule whose judge raises `Undecided` finds nothing, and the next rule runs.
+3. A rule whose condition raises `Undecided` finds nothing, and the next rule runs.
 4. When no rule holds, deny with `deny` as the message and a detail such as
    `verbatim: nothing found; answered: nothing found`.
 
