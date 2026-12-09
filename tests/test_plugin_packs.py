@@ -3,13 +3,19 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from captain_hook.packs import manager, plugins
+from captain_hook.util import proc
 from captain_hook.util.paths import resolve_claude_config_dir
 from tests.helpers import run_cli
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
 
 HOOK_SRC = "from captain_hook import Event, hook\n\nhook(Event.PreToolUse, message={message!r})\n"
 
@@ -500,3 +506,141 @@ def test_a_session_naming_its_packs_loads_only_those_and_the_guards(tmp_path: Pa
     assert {h.pack_name for h in _state.hooks if h.pack_name} == {"general", "chosen@mkt"}
     assert all(h.spec.mandatory for h in _state.hooks if h.pack_name == "general")
     assert not any(h.pack_name is None and "repo" in str(h.spec) for h in _state.hooks)
+
+
+def test_inline_plugin_pack_loads_with_session_scope_and_skips_dirs_without_pack(tmp_path: Path) -> None:
+    (root := tmp_path / "proj").mkdir()
+    ccu = write_plugin_pack(tmp_path, "ccu", slot="ccu")
+    (plain := tmp_path / "plain").mkdir()
+    (fallback := tmp_path / "nameless").mkdir()
+    (fallback / manager.PLUGIN_PACK_DIRNAME / manager.HOOKS_DIRNAME).mkdir(parents=True)
+    (fallback / manager.PLUGIN_PACK_DIRNAME / manager.PACK_DESCRIPTOR).write_text("resources = []\n")
+    (fallback / manager.PLUGIN_PACK_DIRNAME / manager.HOOKS_DIRNAME / "h.py").write_text(
+        HOOK_SRC.format(message="nameless")
+    )
+
+    found = plugins.inline_plugins((ccu, plain, fallback))
+    assert found == (
+        plugins.EnabledPlugin(id="ccu@inline", root=str(ccu), scope="session"),
+        plugins.EnabledPlugin(id="nameless@inline", root=str(fallback), scope="session"),
+    )
+
+    from captain_hook.cli import CliState
+
+    packs = CliState(root=root, plugin_dirs=(ccu, plain, fallback)).plugin_packs()
+    assert [pack_.pack_id for pack_ in packs] == ["plugin:ccu@inline", "plugin:nameless@inline"]
+
+
+def test_inline_plugin_overrides_installed_pack_of_the_same_name(tmp_path: Path, isolate_modules: None) -> None:
+    (root := tmp_path / "proj").mkdir()
+    tool_descriptor = 'resources = []\n\n[tools.ccu_inline_tool]\nbehaves_like = "Read"\n'
+    installed_ccu = write_plugin_pack(
+        tmp_path, "ccu", slot="installed-ccu", hook_message="installed-ccu", descriptor=tool_descriptor
+    )
+    first_inline = write_plugin_pack(
+        tmp_path, "ccu", slot="first-inline", hook_message="first-inline", descriptor=tool_descriptor
+    )
+    second_inline = write_plugin_pack(
+        tmp_path, "ccu", slot="second-inline", hook_message="second-inline", descriptor=tool_descriptor
+    )
+    other = write_plugin_pack(tmp_path, "other", slot="other", hook_message="other-pack")
+    install({"ccu@cc-unichat": [install_record(installed_ccu)], "other@mkt": [install_record(other)]})
+
+    from captain_hook import cli
+    from captain_hook.app import _state
+    from captain_hook.cli import CliState
+
+    try:
+        packs = CliState(root=root, plugin_dirs=(first_inline, second_inline)).discover()
+        plugin_ids = [pack_.pack_id for pack_ in packs if isinstance(pack_.entry, manager.PluginPack)]
+        assert plugin_ids == ["plugin:other@mkt", "plugin:ccu@inline"]
+        messages = [h.spec.message for h in _state.hooks if h.pack_name in {"ccu@cc-unichat", "ccu@inline"}]
+        assert messages == ["second-inline"]
+    finally:
+        cli.register_pack_tools([])
+
+
+def test_two_sessions_on_one_root_get_independent_pack_sets(
+    tmp_path: Path, isolate_modules: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (root := tmp_path / "proj").mkdir()
+    ccu = write_plugin_pack(tmp_path, "ccu", slot="ccu", hook_message="inline-ccu")
+    started = datetime(2026, 9, 30, 6, 1, 5)
+    table = {
+        70: proc.ProcessRow(
+            70,
+            1,
+            70,
+            501,
+            started,
+            f"claude -p --plugin-dir {ccu}",
+            argv=("claude", "-p", "--plugin-dir", str(ccu)),
+        ),
+        71: proc.ProcessRow(71, 70, 71, 501, started, "/bin/zsh -c hook"),
+        80: proc.ProcessRow(80, 1, 80, 501, started, "claude -p", argv=("claude", "-p")),
+        90: proc.ProcessRow(90, 1, 90, 501, started, "/Applications/Cursor.app/Contents/MacOS/Cursor"),
+    }
+    probed: list[tuple[int, ...]] = []
+
+    def fake_rows(pids: Sequence[int]) -> dict[int, proc.ProcessRow]:
+        batch = tuple(pids)
+        probed.append(batch)
+        return {pid: table[pid] for pid in batch if pid in table}
+
+    monkeypatch.setattr(proc, "process_rows", fake_rows)
+
+    from captain_hook import app
+    from captain_hook.cli import CliState
+    from captain_hook.daemon.registry import Fingerprint
+    from captain_hook.worker.protocol import EventRequest
+    from captain_hook.worker.runtime import ProductRuntime
+
+    seen: dict[str, set[str]] = {}
+
+    def record(_root: object, _event: object, raw: dict[str, object], **__: object) -> tuple[None, Callable[[], None]]:
+        seen[str(raw["session_id"])] = {h.pack_name for h in app._state.hooks if h.pack_name}
+        return None, lambda: None
+
+    def make_req(req_id: int, ppid: int, sid: str, *, event: str = "PreToolUse") -> EventRequest:
+        payload = (
+            {"session_id": sid, "source": "resume"}
+            if event == "SessionStart"
+            else {"session_id": sid, "tool_name": "Bash", "tool_input": {"command": "echo hi"}}
+        )
+        return EventRequest(
+            id=req_id,
+            event=event,
+            root=str(root),
+            cwd=str(root),
+            env={"CLAUDE_PROJECT_DIR": str(root)},
+            payload_raw=json.dumps(payload),
+            client_pid=ppid + 100,
+            client_ppid=ppid,
+            deadline_unix_ms=4_102_444_800_000,
+        )
+
+    runtime = ProductRuntime(dispatcher=record, install_writer=False)
+    runtime.dispatch(make_req(1, 70, "with-flag"))
+    runtime.dispatch(make_req(2, 80, "without-flag"))
+    runtime.dispatch(make_req(3, 90, "no-claude"))
+    probes_before_repeat = len(probed)
+    runtime.dispatch(make_req(4, 71, "with-flag"))
+
+    assert "ccu@inline" in seen["with-flag"]
+    assert "ccu@inline" not in seen["without-flag"]
+    assert "ccu@inline" not in seen["no-claude"]
+    assert len(probed) == probes_before_repeat
+
+    table[70] = proc.ProcessRow(70, 1, 70, 501, started, "claude -p", argv=("claude", "-p"))
+    runtime.dispatch(make_req(5, 70, "with-flag", event="SessionStart"))
+    assert "ccu@inline" not in seen["with-flag"]
+
+    fp_with = Fingerprint.compute(CliState(root=root, plugin_dirs=(ccu.resolve(),)), fresh=True)
+    fp_without = Fingerprint.compute(CliState(root=root, plugin_dirs=()), fresh=True)
+    assert fp_with != fp_without
+
+    (ccu / manager.PLUGIN_PACK_DIRNAME / manager.HOOKS_DIRNAME / "h.py").write_text(
+        HOOK_SRC.format(message="inline-ccu-v2")
+    )
+    fp_edited = Fingerprint.compute(CliState(root=root, plugin_dirs=(ccu.resolve(),)), fresh=True)
+    assert fp_edited != fp_with

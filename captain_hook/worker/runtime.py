@@ -31,7 +31,7 @@ from captain_hook.session import ensure_session
 from captain_hook.snapshots.client import CURRENT_CLIENT, EvidenceIncomplete, fails_open
 from captain_hook.transcripts import load_transcript
 from captain_hook.types import Event, RegisteredHook
-from captain_hook.util import reqenv
+from captain_hook.util import proc, reqenv
 from captain_hook.worker.fail_open import ALL_HOOKS, fail_open_envelope, tally_fail_open, with_warning
 from captain_hook.worker.protocol import GUARD_COMPLETED, EventRequest, EventResponse, GuardCompletion
 from captain_hook.worker.service import BACKGROUND_SNAPSHOT_CLIENT
@@ -78,7 +78,7 @@ class ProductRuntime:
         self._registry_factory = registry_factory
         self._dispatcher = dispatcher
         self._transcript_loader = transcript_loader
-        self._registries: dict[tuple[str, tuple[str, ...] | None], RegistryLike] = {}
+        self._registries: dict[tuple[str, tuple[str, ...] | None, tuple[Path, ...]], RegistryLike] = {}
         self._registries_guard = threading.Lock()
         self._guarded_events: dict[str, frozenset[str]] = {}
         self._writer = decision_writer.install() if install_writer else None
@@ -218,9 +218,15 @@ class ProductRuntime:
     ) -> tuple[Background, GuardCompletion]:
         session_dir = ensure_session(_session(session_id)) if session_id else None
         stale_after = PROMPT_REBUILD_WAIT_SECONDS if event is Event.UserPromptSubmit else None
-        snapshot = measured_call(
-            "registry", "", lambda: self._registry(request.root, plugins.session_packs()).get(stale_after=stale_after)
-        )
+        if event is Event.SessionStart and session_id:
+            proc.SESSION_PLUGIN_DIRS.discard(session_id)
+
+        def get_snapshot() -> Any:
+            packs = plugins.session_packs()
+            plugin_dirs = () if packs is not None else proc.claude_plugin_dirs()
+            return self._registry(request.root, packs, plugin_dirs).get(stale_after=stale_after)
+
+        snapshot = measured_call("registry", "", get_snapshot)
         if (foreground := CURRENT_CLIENT.get()) is not None:
             foreground.bind_tool_registry(snapshot.tools)
         if (background_client := BACKGROUND_SNAPSHOT_CLIENT.get()) is not None:
@@ -263,13 +269,14 @@ class ProductRuntime:
             buffers.stdout.write(envelope_text(output) + "\n")
         return lambda: context.run(_run_detached, background, session_id), guard
 
-    def _registry(self, root: str, packs: tuple[str, ...] | None) -> RegistryLike:
+    def _registry(self, root: str, packs: tuple[str, ...] | None, plugin_dirs: tuple[Path, ...]) -> RegistryLike:
+        key = (root, packs, plugin_dirs)
         with self._registries_guard:
-            if (registry := self._registries.get((root, packs))) is None:
+            if (registry := self._registries.get(key)) is None:
                 from captain_hook.cli import CliState
 
-                registry = self._registry_factory(CliState(root=Path(root), packs=packs))
-                self._registries[root, packs] = registry
+                registry = self._registry_factory(CliState(root=Path(root), packs=packs, plugin_dirs=plugin_dirs))
+                self._registries[key] = registry
             return registry
 
     @staticmethod

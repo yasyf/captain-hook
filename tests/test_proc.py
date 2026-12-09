@@ -924,9 +924,7 @@ class TestPluginDirs:
             assert claude_plugin_dirs() == (plugin_root.resolve(),)
         assert probed == [(50,), (70,)]
 
-    def test_distinct_sessions_do_not_share_plugin_dirs(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_distinct_sessions_do_not_share_plugin_dirs(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         plugin_root = tmp_path / "ccu"
         with_flag = ProcessRow(
             70,

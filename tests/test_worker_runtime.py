@@ -48,6 +48,9 @@ class FakeRegistry:
         return Snapshot(self.state)
 
 
+FUTURE_DEADLINE_MS = 4_102_444_800_000
+
+
 def request(
     *, request_id: int = 1, event: str = "PreToolUse", payload_raw: str = "{}", mandatory: bool = False
 ) -> EventRequest:
@@ -60,7 +63,7 @@ def request(
         payload_raw=payload_raw,
         client_pid=100,
         client_ppid=99,
-        deadline_unix_ms=1_700_000_000_000,
+        deadline_unix_ms=FUTURE_DEADLINE_MS,
         mandatory=mandatory,
     )
 
@@ -107,11 +110,11 @@ def test_dispatch_binds_request_scope_and_replays_cached_discovery() -> None:
     }
     assert seen["overrides"].cwd == "/project/subdir"
     assert seen["overrides"].client_ppid == 99
-    assert seen["overrides"].deadline_unix_ms == 1_700_000_000_000
+    assert seen["overrides"].deadline_unix_ms == FUTURE_DEADLINE_MS
     assert reqenv.current() is None
     assert after is not None
     after()
-    assert seen["background"].deadline_unix_ms == 1_700_000_000_000
+    assert seen["background"].deadline_unix_ms == FUTURE_DEADLINE_MS
     assert seen["background_buffers"] is not None
     assert seen["background_buffers"] is not seen["request_buffers"]
     assert reqenv.current() is None
@@ -644,7 +647,7 @@ def session_request(state_dir: Path, *, event: str = "PreToolUse") -> EventReque
         payload_raw=json.dumps({"session_id": "fail-open-session"}),
         client_pid=100,
         client_ppid=99,
-        deadline_unix_ms=1_700_000_000_000,
+        deadline_unix_ms=FUTURE_DEADLINE_MS,
     )
 
 
