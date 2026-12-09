@@ -17,41 +17,29 @@ from pydantic import BaseModel, Field
 from spawnllm import Label, LabelAnswer
 
 from captain_hook.conditions import UserSaid
-from captain_hook.prompt import Prompt, dedent_text
+from captain_hook.prompt import Prompt
 from captain_hook.tickets import store
 from captain_hook.tickets.conditions import CustomTicketCondition, UserAnswered, found
 from captain_hook.util import reqenv
 
 if TYPE_CHECKING:
     from loguru import Logger
-    from spawnllm import Decision, TModel, TSpecialty
+    from spawnllm import Decision
 
     from captain_hook.contexts import PromptContext
     from captain_hook.tickets.context import Context
     from captain_hook.tickets.records import Evidence, Proposal
     from captain_hook.types import TCondition
 
-FRAME = """
-    You decide whether the human user of this coding agent permitted one pending action, in their own
-    words. <rules> are the hook's own rules for this kind of action; follow them. <evidence> lists the
-    user's words that may permit it, each under an id as its quote, with the agent message each answers:
-    only those quotes count as the user speaking. <action> is the action.
-
-    Cite in relied_on the ids of every evidence item your verdict rests on, copied exactly from the
-    square brackets in <evidence>; an allow that cites none of them is refused.
-    When you refuse, set refusal to one plain sentence for the agent, under 150 characters, with no
-    quotation marks, ids, dates, or times: what the user's words permit and what this action does
-    beyond them. Reason first, quoting the user words you relied on, then set allow.
-"""
 UNPERMITTED = "none"
 PERMITTED = 0.8
 JEV_UNSETTLED = "Jev found no single user approval that permits exactly this action."
 DETAIL_SHOWN = 600
-RETRY_DETAIL_SHOWN = 200
+QUOTED_RUN = 20
 
 
 class Verdict(BaseModel):
-    """The judge's answer: whether the action goes ahead under the judge's frame, why, and the evidence it rests on."""
+    """The judge's answer: whether the action goes ahead, why, and the evidence it rests on."""
 
     reason: str
     allow: bool
@@ -71,11 +59,11 @@ class Undecided(Exception):
         self.cause = cause
 
 
-def render_evidence(items: Sequence[Evidence], shown: int = DETAIL_SHOWN) -> str | None:
+def render_evidence(items: Sequence[Evidence]) -> str | None:
     blocks: list[str] = []
     for item in items:
         said = f" said {store.stamp(item.said_at)}" if item.said_at else ""
-        detail = f"\n{item.detail[:shown]}" if item.detail else ""
+        detail = f"\n{item.detail[:DETAIL_SHOWN]}" if item.detail else ""
         blocks.append(f"[{item.id}] {item.source}{said}{detail}\nquote: {item.quote}")
     return "\n\n".join(blocks) or None
 
@@ -110,9 +98,6 @@ def quick_verdict(decision: Decision) -> Verdict | None:
 
 def tail(ident: str) -> str:
     return ident.rpartition(":")[2]
-
-
-QUOTED_RUN = 20
 
 
 def quotes(ident: str, item: Evidence) -> bool:
@@ -162,46 +147,29 @@ def decision_stage(kind: str, stage: str) -> Iterator[None]:
 
 @dataclass(frozen=True, slots=True)
 class Decide(CustomTicketCondition):
-    """A judge's reading of the user's words: the evidence it cites as permitting the action, if any.
+    """TypeSafe Jev's reading of the user's words: the evidence item it cites as permitting the action, if any.
 
-    TypeSafe Jev judges first, citing the one evidence item that permits exactly this action; sure of it,
-    the action goes ahead on that citation. Any other answer, a refusal, or a Jev failure asks the LLM,
-    which cites and may still allow; one LLM refusal is asked again on the evidence alone, and the action
-    is refused when the second asking also refuses or cannot finish, since a finished refusal is a verdict.
-    With ``llm`` off, Jev alone judges, and an unsettled answer refuses.
-    A judge that gives no verdict in time raises :class:`Undecided`, which the declaration reports as a
-    rule that found nothing.
+    Jev alone judges, picking the one evidence item that permits exactly this action under ``rules``; sure of it,
+    the action goes ahead on that citation. Any other Jev answer refuses with :data:`JEV_UNSETTLED`. A Jev failure
+    or timeout raises :class:`Undecided`, which the declaration reports as a rule that found nothing.
 
     Attributes:
         rules: The hook's rules for this kind of action, in prose.
         over: The conditions whose evidence the judge reads; the user's words and answers by default.
         contexts: Extra prompt contexts the hook renders, such as the destination.
-        model: spawnllm model tier; capt-hook's small judge model by default.
-        specialty: spawnllm specialty for the call.
         deadline: Seconds the judge may take before it fails.
-        transcript: Recent-session window the judge reads, as ``llm_evaluate`` takes it.
+        transcript: Recent-session window the judge reads, as ``transcript_evidence`` takes it.
         root_transcript: The spawning session's window, for a lane.
         tool_results: Whether the transcript windows carry tool output.
-        llm: Whether an action Jev does not settle goes to the LLM; off, it is refused.
-        second_opinion: Whether one LLM refusal is asked again, on the evidence alone; the action is refused
-            when the second asking also refuses or cannot finish.
-        frame: The LLM's system prompt, saying what it decides and how its verdict cites and refuses; by default
-            whether the user's words permit the action, and a hook judging its own checks' findings by the rules
-            they stand for passes a frame saying so.
     """
 
     rules: str
     over: tuple[TCondition, ...] = (UserSaid(), UserAnswered(approved=False))
     contexts: Sequence[PromptContext] = ()
-    model: TModel = "small"
-    specialty: TSpecialty = "review"
     deadline: float = 20
     transcript: bool | int | Literal["recent", "full"] = False
     root_transcript: bool | int | Literal["recent", "full"] = False
     tool_results: bool = False
-    llm: bool = True
-    second_opinion: bool = True
-    frame: str = FRAME
 
     def items(self, ctx: Context) -> list[Evidence]:
         return [item for condition in self.over if (part := found(condition, ctx)) for item in part]
@@ -220,119 +188,53 @@ class Decide(CustomTicketCondition):
         return cited(items, verdict.relied_on) or None
 
     def verdict(self, ctx: Context, items: Sequence[Evidence]) -> Verdict:
-        from captain_hook.context import is_context_overflow
         from captain_hook.snapshots.client import EvidenceIncomplete
 
         assert ctx.evt is not None
-        prompt = self.framed(ctx, items, DETAIL_SHOWN)
         left = reqenv.seconds_left()
         try:
             with reqenv.deadline_in(self.deadline if left is None else min(self.deadline, left)):
-                if (quick := self.quick(ctx, prompt, items)) is not None:
+                if (quick := self.quick(ctx, items)) is not None:
                     return quick
-                if not self.llm:
-                    return Verdict(reason=JEV_UNSETTLED, allow=False)
-                try:
-                    verdict = self.ask(ctx, prompt, transcript=self.transcript, root_transcript=self.root_transcript)
-                except Exception as exc:
-                    if not is_context_overflow(exc):
-                        raise
-                    logger.info("the judge's window overflowed; asking again without the transcript")
-                    prompt = self.framed(ctx, items, RETRY_DETAIL_SHOWN)
-                    verdict = self.ask(ctx, prompt, transcript=False, root_transcript=False)
-                if isinstance(verdict, Verdict) and not verdict.allow and self.second_opinion:
-                    logger.bind(reason=verdict.reason).info("the judge refused once; asking a second time")
-                    verdict = self.asked_again(ctx, prompt, verdict)
+                return Verdict(reason=JEV_UNSETTLED, allow=False)
         except EvidenceIncomplete:
             raise
         except Exception as exc:
             detail = str(exc).partition("\n")[0]
             raise Undecided(f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__) from exc
-        if not isinstance(verdict, Verdict):
-            raise Undecided(f"{type(verdict).__name__} instead of a verdict")
-        return verdict
 
-    def asked_again(self, ctx: Context, prompt: Prompt, refused: Verdict) -> Verdict:
-        try:
-            again = self.ask(ctx, prompt, transcript=False, root_transcript=False)
-        except Exception as exc:
-            logger.bind(cause=type(exc).__name__).info("the second asking did not finish; the refusal stands")
-            return refused
-        return again if isinstance(again, Verdict) else refused
-
-    def framed(self, ctx: Context, items: Sequence[Evidence], shown: int) -> Prompt:
-        return (
-            Prompt()
-            .system(dedent_text(self.frame))
-            .context("rules", self.rules)
-            .context("evidence", render_evidence(items, shown))
-            .context("action", render_action(ctx.action))
-        )
-
-    def ask(
-        self,
-        ctx: Context,
-        prompt: Prompt,
-        *,
-        transcript: bool | int | Literal["recent", "full"],
-        root_transcript: bool | int | Literal["recent", "full"],
-    ) -> object:
-        from captain_hook.primitives.llm import llm_evaluate
-
-        assert ctx.evt is not None
-        with decision_stage(ctx.kind, "llm-with-context"):
-            return llm_evaluate(
-                ctx.evt,
-                prompt,
-                Verdict,
-                hook=f"tickets:{ctx.kind}",
-                contexts=self.contexts,
-                specialty=self.specialty,
-                model=self.model,
-                transcript=transcript,
-                root_transcript=root_transcript,
-                tool_results=self.tool_results,
-                once_per_turn=False,
-                evidence=False,
-                backend="llm",
-            )
-
-    def quick(self, ctx: Context, prompt: Prompt, items: Sequence[Evidence]) -> Verdict | None:
-        """Jev's allow on one evidence item, else ``None`` for the LLM."""
+    def quick(self, ctx: Context, items: Sequence[Evidence]) -> Verdict | None:
+        """Jev's allow on one evidence item, else ``None``."""
         from spawnllm import JEV, DecideError, DecideKeyMissing
 
         from captain_hook.context import VERDICT_TIMEOUT_SECONDS, record_decide_failure
         from captain_hook.contexts import apply_contexts, with_defaults
         from captain_hook.primitives.llm import VERDICT_STATE_CHARS, verdict_state
-        from captain_hook.snapshots.client import EvidenceIncomplete
 
         assert ctx.evt is not None
+        prompt = (
+            Prompt()
+            .context("rules", self.rules)
+            .context("evidence", render_evidence(items))
+            .context("action", render_action(ctx.action))
+        )
         with decision_stage(ctx.kind, "contexts"):
             built = apply_contexts(prompt, ctx.evt, with_defaults(self.contexts))
         if built is None or len(str(Prompt(contexts=built.contexts))) >= VERDICT_STATE_CHARS:
             return None
+        with decision_stage(ctx.kind, "transcript"):
+            state = verdict_state(
+                ctx.evt.ctx.transcript_evidence(
+                    transcript=self.transcript, tool_results=self.tool_results, root_transcript=self.root_transcript
+                ),
+                built,
+            )
         try:
-            with decision_stage(ctx.kind, "transcript"):
-                state = verdict_state(
-                    ctx.evt.ctx.transcript_evidence(
-                        transcript=self.transcript, tool_results=self.tool_results, root_transcript=self.root_transcript
-                    ),
-                    built,
-                )
             with decision_stage(ctx.kind, "jev"):
                 decision = ctx.evt.ctx.decide(
                     state, {"permits": permits_question(items)}, provider=JEV, timeout=VERDICT_TIMEOUT_SECONDS
                 )
-        except EvidenceIncomplete:
-            raise
         except (DecideError, DecideKeyMissing) as exc:
             record_decide_failure("jev", exc, str(ctx.evt.cwd) if ctx.evt.cwd else None)
-            if not self.llm:
-                raise
-            return None
-        except Exception:
-            if not self.llm:
-                raise
-            logger.opt(exception=True).warning("jev gave no ticket verdict; asking the llm")
-            return None
+            raise
         return quick_verdict(decision)

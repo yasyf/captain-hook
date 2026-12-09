@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from itertools import chain, repeat
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock
@@ -9,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 import spawnllm
 from click.testing import CliRunner
-from spawnllm import BackendCallError, Decision, LabelAnswer
+from spawnllm import DecideError, DecideKeyMissing, Decision, LabelAnswer, Refused
 
 from captain_hook.conditions import UserSaid
 from captain_hook.dispatch import execute_hook
@@ -37,7 +36,7 @@ from captain_hook.tickets import (
     store,
 )
 from captain_hook.tickets.cli import ticket as ticket_cli
-from captain_hook.tickets.decide import Verdict
+from captain_hook.tickets.decide import JEV_UNSETTLED, Verdict, cited
 from captain_hook.types import Action, And, Event, HookResult, HookSpec, Not, Or, RegisteredHook
 from tests.helpers import make_ctx
 
@@ -190,7 +189,7 @@ class TestRules:
         assert deny == Deny(ASK, "ruled: nothing found; said: nothing found")
 
     def test_a_rule_the_judge_cannot_settle_passes_to_the_next(self, tmp_path: Path) -> None:
-        tickets = declared(Rule("judged", Decide("permit", llm=False)), Rule("said", UserSaid("post it")))
+        tickets = declared(Rule("judged", Decide("permit")), Rule("said", UserSaid("post it")))
         allow = tickets.decide(context(said=["post it"]))
         assert isinstance(allow, Allow) and allow.ticket.rule == "said"
 
@@ -618,12 +617,8 @@ class TestStore:
         assert ticket.id in CliRunner().invoke(ticket_cli, ["list", "--all"]).output
 
 
-def event(
-    tmp_path: Path, text: str = "hi", *, session: str = TREE, call: str = "toolu_1", verdict: Verdict | None = None
-) -> PreToolUseEvent:
+def event(tmp_path: Path, text: str = "hi", *, session: str = TREE, call: str = "toolu_1") -> PreToolUseEvent:
     ctx = make_ctx(tmp_path)
-    if verdict is not None:
-        ctx.call_llm = MagicMock(return_value=verdict)  # type: ignore[method-assign]
     raw = {
         "session_id": session,
         "tool_name": "slack_reply",
@@ -640,13 +635,21 @@ def proposal(evt: PreToolUseEvent) -> Proposal:
     )
 
 
-def jev(monkeypatch: pytest.MonkeyPatch, choice: str, *, sure: float = 0.95) -> None:
+def jev(monkeypatch: pytest.MonkeyPatch, choice: str, *, sure: float = 0.95) -> list[dict[str, Any]]:
+    calls: list[dict[str, Any]] = []
+
     def decide(state: str, questions: dict[str, Any], **kwargs: Any) -> Decision:
+        calls.append({"state": state, "questions": dict(questions)} | kwargs)
         options = list(questions["permits"].options)
-        probabilities = {option: sure if option == choice else (1 - sure) / (len(options) - 1) for option in options}
+        others = [option for option in options if option != choice]
+        rest = (1 - sure) / len(others) if others else 0.0
+        probabilities = {option: sure if option == choice else rest for option in options}
+        if choice not in probabilities:
+            probabilities[choice] = sure
         return Decision({"permits": LabelAnswer(choice, probabilities, 0.9)}, "jev-1.13.0", 120, 95.0)
 
     monkeypatch.setattr(spawnllm, "decide_sync", decide)
+    return calls
 
 
 class TestDecide:
@@ -660,125 +663,88 @@ class TestDecide:
         assert found(Decide("permit"), ctx) == [ctx.said[0]]
         assert not cast(MagicMock, evt.ctx.call_llm).called
 
-    def test_the_llm_allow_cites_the_words_it_relied_on(self, tmp_path: Path) -> None:
-        evt = event(tmp_path, verdict=Verdict(allow=True, reason="asked for it", relied_on=["1a2b3c4d5e6f"]))
-        ctx = Context.fake(
-            "test.write", PLACE, said=[Evidence(id="words:1a2b3c4d5e6f", source="prompt", quote="post it")], tree=TREE
-        )
-        object.__setattr__(ctx, "evt", evt)
-        assert [item.id for item in found(Decide("permit"), ctx) or []] == ["words:1a2b3c4d5e6f"]
-
-    def test_a_citation_with_a_mangled_prefix_still_names_its_item(self, tmp_path: Path) -> None:
+    def test_a_citation_matches_its_suffix_mangled_prefix_or_quoted_words(self) -> None:
+        said = Evidence(id="words:1a2b3c4d5e6f", source="prompt", quote="post it in the alerts thread")
         feedback = Evidence(id="board:feedback:app-perm:4d39f078", source="board", quote="share the url with josh")
+        assert cited([said], ["1a2b3c4d5e6f"]) == [said]
         for cite in ("words:4d39f078", "[board:feedback:app-perm:4d39f078] board said 2026-10-03 5:16 PM"):
-            evt = event(tmp_path, verdict=Verdict(allow=True, reason="asked for it", relied_on=[cite]))
-            ctx = Context.fake("test.write", PLACE, said=[feedback], tree=TREE)
-            object.__setattr__(ctx, "evt", evt)
-            assert found(Decide("permit"), ctx) == [feedback]
+            assert cited([feedback], [cite]) == [feedback]
+        assert cited([said], ["quote: post it in the alerts thread"]) == [said]
+        assert cited([said], ["x"]) == []
 
-    def test_a_citation_that_quotes_the_users_words_names_their_item(self, tmp_path: Path) -> None:
-        said = Evidence(id="words:9f8e7d6c5b4a", source="prompt", quote="post it in the alerts thread")
-        for cite, named in (("quote: post it in the alerts thread", [said]), ("x", [])):
-            evt = event(tmp_path, verdict=Verdict(allow=True, reason="asked for it", relied_on=[cite]))
-            ctx = Context.fake("test.write", PLACE, said=[said], tree=TREE)
-            object.__setattr__(ctx, "evt", evt)
-            assert (found(Decide("permit"), ctx) or []) == named
-
-    def test_an_llm_refusal_or_an_uncited_allow_finds_nothing(self, tmp_path: Path) -> None:
-        refused = Verdict(allow=False, reason="no", refusal="The user never asked.")
-        for verdict in (refused, Verdict(allow=True, reason="sure")):
-            ctx = Context.fake("test.write", PLACE, said=["post it"], tree=TREE)
-            evt = event(tmp_path, verdict=verdict)
-            object.__setattr__(ctx, "evt", evt)
-            assert found(Decide("permit"), ctx) is None
-            assert cast(MagicMock, evt.ctx.call_llm).call_count == (2 if verdict is refused else 1)
-
-    def test_one_refusal_is_asked_again_and_a_second_allow_counts(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            pytest.param(LabelAnswer("none", {"none": 0.95}, 0.9), id="none"),
+            pytest.param(
+                LabelAnswer("words:1a2b3c4d5e6f", {"words:1a2b3c4d5e6f": 0.79, "none": 0.21}, 0.58), id="unsure"
+            ),
+            pytest.param(Refused(), id="refused"),
+        ],
+    )
+    def test_an_unsettled_jev_answer_refuses_without_calling_the_llm(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: Any
+    ) -> None:
         said = Evidence(id="words:1a2b3c4d5e6f", source="prompt", quote="post it")
-        refused = Verdict(allow=False, reason="no", refusal="The user never asked.")
-        evt = event(tmp_path)
-        evt.ctx.call_llm = MagicMock(  # type: ignore[method-assign]
-            side_effect=[refused, Verdict(allow=True, reason="asked for it", relied_on=[said.id])]
-        )
         ctx = Context.fake("test.write", PLACE, said=[said], tree=TREE)
-        object.__setattr__(ctx, "evt", evt)
-        assert found(Decide("permit"), ctx) == [said]
-        once = Context.fake("test.write", PLACE, said=[said], tree=TREE)
-        object.__setattr__(once, "evt", event(tmp_path, verdict=refused))
-        assert found(Decide("permit", second_opinion=False), once) is None
-        assert cast(MagicMock, once.evt.ctx.call_llm).call_count == 1
-
-    def test_a_finished_refusal_stands_when_the_second_asking_cannot_finish(self, tmp_path: Path) -> None:
-        refused = Verdict(allow=False, reason="no", refusal="The user never asked.")
         evt = event(tmp_path)
-        evt.ctx.call_llm = MagicMock(side_effect=chain([refused], repeat(TimeoutError("slow"))))  # type: ignore[method-assign]
-        ctx = Context.fake("test.write", PLACE, said=["post it"], tree=TREE)
         object.__setattr__(ctx, "evt", evt)
-        assert found(Decide("permit"), ctx) is None
-
-    def test_a_judge_with_nothing_to_read_asks_nothing(self, tmp_path: Path) -> None:
-        ctx = Context.fake("test.write", PLACE, tree=TREE)
-        evt = event(tmp_path, verdict=Verdict(allow=True, reason="sure", relied_on=["x"]))
-        object.__setattr__(ctx, "evt", evt)
-        assert found(Decide("permit"), ctx) is None
+        monkeypatch.setattr(
+            spawnllm,
+            "decide_sync",
+            MagicMock(return_value=Decision({"permits": answer}, "jev-1.13.0", 120, 95.0)),
+        )
+        judge = Decide("permit")
+        assert judge.verdict(ctx, [said]) == Verdict(reason=JEV_UNSETTLED, allow=False)
+        assert found(judge, ctx) is None
         assert not cast(MagicMock, evt.ctx.call_llm).called
 
-    def test_a_judge_that_gives_no_verdict_is_undecided(self, tmp_path: Path) -> None:
+    def test_a_judge_with_nothing_to_read_asks_nothing(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls = jev(monkeypatch, "none")
+        ctx = Context.fake("test.write", PLACE, tree=TREE)
         evt = event(tmp_path)
-        evt.ctx.call_llm = MagicMock(side_effect=TimeoutError("slow"))  # type: ignore[method-assign]
+        object.__setattr__(ctx, "evt", evt)
+        assert found(Decide("permit"), ctx) is None
+        assert calls == []
+        assert not cast(MagicMock, evt.ctx.call_llm).called
+
+    @pytest.mark.parametrize(
+        ("failure", "match", "recorded"),
+        [
+            pytest.param(TimeoutError("slow"), "TimeoutError: slow", False, id="timeout"),
+            pytest.param(DecideError(500, "upstream overloaded"), "DecideError", True, id="decide-error"),
+            pytest.param(DecideKeyMissing("no jev API key"), "DecideKeyMissing", True, id="missing-key"),
+        ],
+    )
+    def test_a_jev_failure_is_undecided(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        failure: BaseException,
+        match: str,
+        recorded: bool,
+    ) -> None:
+        from captain_hook import faults
+
+        monkeypatch.setattr(faults, "faults_dir", lambda: tmp_path / "faults")
+        monkeypatch.setattr(spawnllm, "decide_sync", MagicMock(side_effect=failure))
+        evt = event(tmp_path)
         ctx = Context.fake("test.write", PLACE, said=["post it"], tree=TREE)
         object.__setattr__(ctx, "evt", evt)
-        with pytest.raises(Undecided, match="TimeoutError: slow"):
+        with pytest.raises(Undecided, match=match):
             found(Decide("permit"), ctx)
+        assert bool(faults.drain(None)) is recorded
+        assert not cast(MagicMock, evt.ctx.call_llm).called
 
-    def test_a_judge_that_overflows_its_window_is_asked_again_without_the_transcript(self, tmp_path: Path) -> None:
-        evt = event(tmp_path)
-        overflow = BackendCallError(
-            "apple generation failed (ExceededContextWindowSizeError): the prompt exceeded the model's context window"
-        )
-        said = Evidence(id="words:1a2b3c4d5e6f", source="prompt", quote="post it")
-        evt.ctx.call_llm = MagicMock(  # type: ignore[method-assign]
-            side_effect=[overflow, Verdict(allow=True, reason="asked for it", relied_on=[said.id])]
-        )
-        windows: list[tuple[Any, Any]] = []
-        assemble = evt.ctx.assemble_prompt
-
-        def spying(*args: Any, **kwargs: Any) -> str:
-            windows.append((kwargs["transcript"], kwargs["root_transcript"]))
-            return assemble(*args, **kwargs)
-
-        evt.ctx.assemble_prompt = spying  # type: ignore[method-assign]
-        ctx = Context.fake("test.write", PLACE, said=[said], tree=TREE)
-        object.__setattr__(ctx, "evt", evt)
-        assert found(Decide("permit", transcript=12), ctx) == [said]
-        assert cast(MagicMock, evt.ctx.call_llm).call_count == 2
-        assert windows == [(12, False), (False, False)]
-
-    def test_the_judge_reads_only_what_over_names(self, tmp_path: Path) -> None:
+    def test_the_judge_reads_only_what_over_names(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         yes = answer("Post in C1, thread 1.2?", {"Yes": "", "No": ""}, chosen="Yes")
+        calls = jev(monkeypatch, yes.id)
         ctx = Context.fake("test.write", PLACE, said=["unrelated"], answers=[yes], tree=TREE)
-        evt = event(tmp_path, verdict=Verdict(allow=True, reason="sure", relied_on=["ask:q#0"]))
+        evt = event(tmp_path)
         object.__setattr__(ctx, "evt", evt)
         assert found(Decide("permit", over=(UserAnswered(),)), ctx) == [yes]
-        assert "unrelated" not in str(cast(MagicMock, evt.ctx.call_llm).call_args)
-
-    def test_a_judge_given_a_frame_asks_the_llm_in_it_alone_never_whether_the_user_permitted_the_action(
-        self, tmp_path: Path
-    ) -> None:
-        said = Evidence(
-            id="rule:cause", source="the rule the check stands for", quote="State a cause through its record."
-        )
-        ctx = Context.fake("test.write", PLACE, said=[said], tree=TREE)
-        evt = event(tmp_path, verdict=Verdict(allow=True, reason="no cause is claimed", relied_on=[said.id]))
-        object.__setattr__(ctx, "evt", evt)
-        frame = "You decide whether each finding of the hook's checks holds against the action by the rule it names."
-        assert found(Decide("Hold a cause stated without its record.", frame=frame), ctx) == [said]
-        asked = cast(MagicMock, evt.ctx.call_llm).call_args
-        prompt = asked.args[0].system_text
-        assert prompt.startswith(frame)
-        assert "quote: State a cause through its record." in prompt
-        assert "user's words" not in prompt
-        assert "permit" not in asked.kwargs["response_model"].model_json_schema()["description"]
+        assert len(calls) == 1
+        assert "unrelated" not in calls[0]["state"]
 
 
 def entry(tickets: Tickets) -> RegisteredHook:

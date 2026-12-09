@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from spawnllm import LabelAnswer
 
 import captain_hook
 from captain_hook.app import on
@@ -167,7 +168,14 @@ IDLE_CLOSE = "orca terminal close --terminal term_idle --json"
 SETTLED = INLINE_COMMANDS | inline_class_rulings() | inline_run("term_root")
 ROOT = {"ORCA_TERMINAL_HANDLE": "term_root"}
 SETTLED_WORKER = {"dispatchId": "ctx_settled", "dispatchStatus": "completed", "runId": "run_inline"}
-CLASS_ALLOW = {"allow": True, "relied_on": ["ccn:c9b27c1"]}
+
+
+def jev_allows(item: str) -> dict[str, LabelAnswer]:
+    return {"permits": LabelAnswer(item, {item: 0.95}, 0.9)}
+
+
+JEV_REFUSES = {"permits": LabelAnswer("none", {"none": 0.95}, 0.9)}
+CLASS_ALLOW = jev_allows("ccn:c9b27c1")
 ORCA_GC = "orca-reclaim.py"
 CLOSE_FIX = (
     "Close only an idle terminal this session created, or ask the owner to name it in a cc-notes answer for a later "
@@ -1849,7 +1857,7 @@ class TestTerminalClose:
             ("term_shim", "failed", "agent_readiness"),
         ):
             with stubbed_commands(SETTLED | {"orca orchestration worker-list": inline_worker(handle, status, stage)}):
-                close = bash(f"orca terminal close --terminal {handle} --json", llm=CLASS_ALLOW)
+                close = bash(f"orca terminal close --terminal {handle} --json", decide=CLASS_ALLOW)
                 assert decide_input(close, tmp_path, env=ROOT) is None
         [ticket] = store.tickets("sessions.close-settled")
         assert ticket.reach is Reach.PLACE and ticket.place == {}
@@ -1857,7 +1865,7 @@ class TestTerminalClose:
         assert minted("sessions.close") == []
 
     @pytest.mark.parametrize(
-        ("commands", "llm", "env", "fields"),
+        ("commands", "decisions", "env", "fields"),
         [
             pytest.param(
                 {"orca orchestration worker-list": inline_worker("term_agent", "dispatched", "input_accepted")},
@@ -1874,7 +1882,7 @@ class TestTerminalClose:
                 {},
                 id="stale-ruling",
             ),
-            pytest.param({}, {}, ROOT, {}, id="judge-declines"),
+            pytest.param({}, JEV_REFUSES, ROOT, {}, id="judge-declines"),
             pytest.param(
                 {"orca orchestration worker-list": _sessions.inline_workers()}, CLASS_ALLOW, ROOT, {}, id="no-dispatch"
             ),
@@ -1890,13 +1898,13 @@ class TestTerminalClose:
         agent_table: None,
         tmp_path: Path,
         commands: dict[str, str],
-        llm: dict[str, Any],
+        decisions: dict[str, Any],
         env: dict[str, str],
         fields: dict[str, Any],
     ) -> None:
         settled = {"orca orchestration worker-list": inline_worker("term_agent", "completed")}
         with stubbed_commands(SETTLED | settled | commands):
-            message = decide_input(bash(AGENT_CLOSE, llm=llm, **fields), tmp_path, env=env)
+            message = decide_input(bash(AGENT_CLOSE, decide=decisions, **fields), tmp_path, env=env)
         assert message is not None
         assert "where pid 16002" in message or _sessions.SETTLED_CLOSE.deny in message
         assert store.tickets("sessions.close-settled") == []
@@ -1928,7 +1936,7 @@ class TestTerminalClose:
         monkeypatch.setattr(_sessions, "worker_of", lambda handle, run=None, seen=iter(workers): next(seen))
         monkeypatch.setattr(orca_tickets, "resolve", lambda handle: (None, None))
         with stubbed_commands(SETTLED):
-            envelope = envelope_of(bash(AGENT_CLOSE, llm=CLASS_ALLOW), tmp_path, env=ROOT)
+            envelope = envelope_of(bash(AGENT_CLOSE, decide=CLASS_ALLOW), tmp_path, env=ROOT)
         assert envelope is not None
         assert "where pid 16002" in (reason(envelope) or "")
         assert "changed while the judge decided" in envelope["systemMessage"]
@@ -2446,20 +2454,20 @@ def owner_turn(text: str) -> list[dict[str, Any]]:
     return [{"type": "user", "timestamp": stamp, "message": {"role": "user", "content": text}}]
 
 
-def owner_allows(text: str) -> dict[str, Any]:
-    return {"allow": True, "reason": "The owner named it.", "relied_on": [said_evidence(text, OWNER_AT, "prompt").id]}
+def owner_allows(text: str) -> dict[str, LabelAnswer]:
+    return jev_allows(said_evidence(text, OWNER_AT, "prompt").id)
 
 
 class TestOwnerNamedLifts:
     def test_the_root_restarts_a_service_the_owner_named(self, general_pack: None, tmp_path: Path) -> None:
         said = said_evidence(SERVE_WEDGED, OWNER_AT, "prompt").id
-        kick = bash(SERVE_KICK, transcript=owner_turn(SERVE_WEDGED), llm=owner_allows(SERVE_WEDGED))
+        kick = bash(SERVE_KICK, transcript=owner_turn(SERVE_WEDGED), decide=owner_allows(SERVE_WEDGED))
         assert decide_input(kick, tmp_path) is None
         assert minted("sessions.launchctl.owner") == [("user-named", [said])]
         bootout = bash(
             "launchctl bootout system/com.example.orca-serve",
             transcript=owner_turn(SERVE_WEDGED),
-            llm=owner_allows(SERVE_WEDGED),
+            decide=owner_allows(SERVE_WEDGED),
         )
         assert decide_input(bootout, tmp_path) is not None
         assert minted("sessions.launchctl.owner") == [("user-named", [said])]
@@ -2470,24 +2478,19 @@ class TestOwnerNamedLifts:
             agent_id="lane-1",
             transcript=INLINE_TRANSCRIPT,
             root_transcript=owner_turn(SERVE_WEDGED),
-            llm=owner_allows(SERVE_WEDGED),
+            decide=owner_allows(SERVE_WEDGED),
         )
         assert decide_input(lane, tmp_path) is not None
         assert minted("sessions.launchctl.owner") == []
 
     def test_words_naming_another_service_lift_nothing(self, general_pack: None, tmp_path: Path) -> None:
         other = "kickstart com.example.orca-serve-2"
-        kick = bash(SERVE_KICK, transcript=owner_turn(other), llm=owner_allows(other))
+        kick = bash(SERVE_KICK, transcript=owner_turn(other), decide=owner_allows(other))
         assert decide_input(kick, tmp_path) is not None
         assert minted("sessions.launchctl.owner") == []
 
     def test_a_judge_refusal_reaches_the_user(self, general_pack: None, tmp_path: Path) -> None:
-        verdict = {
-            "allow": False,
-            "reason": "describes",
-            "refusal": "The owner described the service but never asked to restart it.",
-        }
-        kick = bash(SERVE_KICK, transcript=owner_turn(f"{SERVE_WEDGED}?"), llm=verdict)
+        kick = bash(SERVE_KICK, transcript=owner_turn(f"{SERVE_WEDGED}?"), decide=JEV_REFUSES)
         envelope = envelope_of(kick, tmp_path)
         assert envelope is not None and "may host sessions" in (reason(envelope) or "")
         assert "sessions.launchctl.owner: user-named: nothing found" in envelope["systemMessage"]
@@ -2515,8 +2518,7 @@ SERVER_ORDER = (
 )
 
 
-def ordered_turns(words: str) -> list[dict[str, Any]]:
-    said = datetime.now(UTC) - timedelta(minutes=10)
+def ordered_turns(words: str, said: datetime) -> list[dict[str, Any]]:
     return [
         {
             "type": "user",
@@ -2545,9 +2547,9 @@ class TestOrderedServerRestart:
         rulings[str(ORCA_SERVER)] = ruling(body, written=datetime.now(UTC) - timedelta(minutes=5))
 
     def kill(self, pid: int, words: str) -> Input:
-        return bash(
-            f"kill -TERM {pid}", transcript=ordered_turns(words), llm={"allow": True, "relied_on": [SERVER_ORDER]}
-        )
+        said = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=10)
+        item = f"order:0207568:{said_evidence(words, said, 'prompt').id.partition(':')[2]}"
+        return bash(f"kill -TERM {pid}", transcript=ordered_turns(words, said), decide=jev_allows(item))
 
     def test_his_recorded_order_lifts_the_kill_of_the_lock_holder(self, general_pack: None, tmp_path: Path) -> None:
         assert decide_input(self.kill(ORCA_SERVER, f"Also merge it. {SERVER_ORDER}"), tmp_path) is None

@@ -213,24 +213,20 @@ every word of the user's, through `UserSaid()`, and every answer, through
 `UserAnswered(approved=False)`. It asks whether one item permits exactly this action under the `rules` prose. With
 no evidence it finds nothing and calls no model.
 
-TypeSafe Jev answers first, picking the one item that permits the action. When it
-puts 0.8 or more on one item, the action goes ahead on that citation with no LLM
-call. Any other answer, or a Jev failure, goes to the LLM, which returns a `Verdict`
-with `allow`, `reason`, `relied_on`, and `refusal`. An allow counts only for the
-items it cites in `relied_on`; an allow that cites none, and a refusal, find
-nothing. With `llm=False`, Jev alone judges, and an answer it does not settle finds
-nothing.
+TypeSafe Jev alone judges, picking the one item that permits the action. When it
+puts 0.8 or more on one item, the action goes ahead on that citation. Any other
+answer refuses with `JEV_UNSETTLED` and finds nothing.
 
 A judge that gives no verdict within `deadline`, 20 seconds capped by the time left
-in the request, or whose backend fails raises `Undecided`. The declaration reports
+in the request, or whose Jev call fails raises `Undecided`. The declaration reports
 that rule as `<rule>: the judge gave no verdict (...)` and tries the next one, so
 a judge failure never lets an action through.
 
 Narrow `over` to read less. The general pack's owner-named lifts pass
 `over=(UserSaid(Names(key)), UserAnswered(Names(key), approved=False))`, so the
-judge reads only words and answers that name the target. `model` defaults to
-`"small"`; `contexts`, `transcript`, `root_transcript`, and `tool_results` add what
-`llm_evaluate` reads.
+judge reads only words and answers that name the target. `contexts`, `transcript`,
+`root_transcript`, and `tool_results` add extra context blocks and transcript
+windows to the state Jev reads.
 
 ## Know what counts as the user's words
 
