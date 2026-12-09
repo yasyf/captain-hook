@@ -7,10 +7,10 @@ import subprocess
 import sys
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import cache
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 
 from captain_hook.snapshots.client import EvidenceIncomplete
@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 MAX_WALK = 20
 PROBE_TIMEOUT = 5
 ANCHOR_CACHE_SIZE = 64
+PLUGIN_DIR_CACHE_SIZE = 256
+PROC_ROOT = Path("/proc")
 PS_ROW_COLUMNS = "pid=,ppid=,pgid=,uid=,lstart=,command="
 PS_TABLE_ARGV = ("ps", "-A", "-ww", "-o", PS_ROW_COLUMNS)
 PS_TABLE_ENV = {"LC_ALL": "C", "TZ": "UTC"}
@@ -105,10 +107,15 @@ class ProcessRow:
     uid: int
     started: datetime
     command: str
+    argv: tuple[str, ...] | None = field(default=None, compare=False)
+
+    @property
+    def tokens(self) -> tuple[str, ...]:
+        return self.argv if self.argv is not None else tuple(self.command.split())
 
     @property
     def argv0(self) -> str:
-        return PurePath(head[0]).name if (head := self.command.split(None, 1)) else ""
+        return PurePath(tokens[0]).name if (tokens := self.tokens) else ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,35 +178,36 @@ class Ownership:
         return cls(table, table.nearest(start, is_agent), protected)
 
 
-class AnchorCache:
+class BoundedCache[K, V]:
     def __init__(self, capacity: int) -> None:
-        self._chains: OrderedDict[int, tuple[ProcessRow, ...]] = OrderedDict()
+        self._entries: OrderedDict[K, V] = OrderedDict()
         self._lock = threading.Lock()
         self._capacity = capacity
 
-    def get(self, client_ppid: int) -> tuple[ProcessRow, ...] | None:
+    def get(self, key: K) -> V | None:
         with self._lock:
-            if (chain := self._chains.get(client_ppid)) is not None:
-                self._chains.move_to_end(client_ppid)
-            return chain
+            if (value := self._entries.get(key)) is not None:
+                self._entries.move_to_end(key)
+            return value
 
-    def put(self, client_ppid: int, chain: tuple[ProcessRow, ...]) -> None:
+    def put(self, key: K, value: V) -> None:
         with self._lock:
-            self._chains[client_ppid] = chain
-            self._chains.move_to_end(client_ppid)
-            while len(self._chains) > self._capacity:
-                self._chains.popitem(last=False)
+            self._entries[key] = value
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._capacity:
+                self._entries.popitem(last=False)
 
-    def discard(self, client_ppid: int) -> None:
+    def discard(self, key: K) -> None:
         with self._lock:
-            self._chains.pop(client_ppid, None)
+            self._entries.pop(key, None)
 
     def clear(self) -> None:
         with self._lock:
-            self._chains.clear()
+            self._entries.clear()
 
 
-ANCHORS = AnchorCache(ANCHOR_CACHE_SIZE)
+ANCHORS: BoundedCache[int, tuple[ProcessRow, ...]] = BoundedCache(ANCHOR_CACHE_SIZE)
+SESSION_PLUGIN_DIRS: BoundedCache[str, tuple[Path, ...]] = BoundedCache(PLUGIN_DIR_CACHE_SIZE)
 
 
 def ps_rows(argv: tuple[str, ...], *, timeout: float) -> dict[int, ProcessRow] | None:
@@ -237,10 +245,28 @@ def process_table(*, timeout: float = 2.0) -> ProcessTable | None:
     return None if (rows := ps_rows(PS_TABLE_ARGV, timeout=timeout)) is None else ProcessTable(rows)
 
 
+def parse_proc_cmdline(raw: bytes) -> tuple[str, ...] | None:
+    if not raw.rstrip(b"\0"):
+        return None
+    return tuple(os.fsdecode(arg) for arg in raw.removesuffix(b"\0").split(b"\0"))
+
+
+def linux_argv(pid: int) -> tuple[str, ...] | None:
+    try:
+        raw = (PROC_ROOT / str(pid) / "cmdline").read_bytes()
+    except OSError:
+        return None
+    return parse_proc_cmdline(raw)
+
+
 def process_rows(pids: Sequence[int]) -> dict[int, ProcessRow] | None:
     if sys.platform == "darwin":
         return kernel_rows(pids)
-    return ps_process_rows(pids)
+    if (rows := ps_process_rows(pids)) is None:
+        return None
+    if sys.platform == "linux":
+        return {pid: replace(row, argv=linux_argv(pid)) for pid, row in rows.items()}
+    return rows
 
 
 def ps_process_rows(pids: Sequence[int]) -> dict[int, ProcessRow] | None:
@@ -264,13 +290,17 @@ def kernel_row(pid: int) -> ProcessRow | None:
     read = libsystem().proc_pidinfo(pid, PROC_PIDTBSDINFO, ctypes.c_uint64(0), ctypes.byref(info), ctypes.sizeof(info))
     if read != ctypes.sizeof(info) or info.pbi_status == SZOMB:
         return None
+    raw = raw_kernel_argv(pid)
     return ProcessRow(
         pid,
         info.pbi_ppid,
         info.pbi_pgid,
         info.pbi_uid,
         datetime.fromtimestamp(info.pbi_start_tvsec, UTC).replace(tzinfo=None),
-        " ".join(argv) if (argv := kernel_argv(pid)) else f"({info.pbi_comm.decode(errors='replace')})",
+        " ".join(arg.decode("latin-1").translate(PS_VIS) for arg in raw)
+        if raw
+        else f"({info.pbi_comm.decode(errors='replace')})",
+        argv=tuple(os.fsdecode(arg) for arg in raw) if raw else None,
     )
 
 
@@ -288,16 +318,30 @@ def ps_vis(byte: int) -> str:
 PS_VIS = {byte: ps_vis(byte) for byte in (*range(0x20), *range(0x7F, 0x100))}
 
 
-def kernel_argv(pid: int) -> list[str] | None:
+def parse_procargs2(raw: bytes) -> list[bytes] | None:
+    if len(raw) < 4:
+        return None
+    argc = int.from_bytes(raw[:4], sys.byteorder)
+    if argc <= 0:
+        return None
+    _, sep, tail = raw[4:].partition(b"\0")
+    if not sep or not (trimmed := tail.lstrip(b"\0")):
+        return None
+    parts = trimmed.split(b"\0", argc)
+    return parts[:argc] if len(parts) > argc else None
+
+
+def raw_kernel_argv(pid: int) -> list[bytes] | None:
     mib = (ctypes.c_int * 3)(CTL_KERN, KERN_PROCARGS2, pid)
     size = ctypes.c_size_t(PROCARGS_BUFFER)
     buffer = ctypes.create_string_buffer(size.value)
     if libsystem().sysctl(mib, 3, buffer, ctypes.byref(size), None, ctypes.c_size_t(0)) or size.value < 4:
         return None
-    raw = buffer.raw[: size.value]
-    argc = int.from_bytes(raw[:4], sys.byteorder)
-    args = raw[4:].partition(b"\0")[2].lstrip(b"\0").split(b"\0")[:argc]
-    return [arg.decode("latin-1").translate(PS_VIS) for arg in args] if argc > 0 and len(args) == argc else None
+    return parse_procargs2(buffer.raw[: size.value])
+
+
+def kernel_argv(pid: int) -> list[str] | None:
+    return [arg.decode("latin-1").translate(PS_VIS) for arg in args] if (args := raw_kernel_argv(pid)) else None
 
 
 def started_at(lstart: str) -> datetime:
@@ -373,7 +417,7 @@ def usage_row(pid: int, *, timeout: float = 2.0) -> ProcessRow | None:
 def process_cwd(pid: int, *, timeout: float = 2.0) -> str | None:
     if sys.platform == "linux":
         try:
-            return os.readlink(f"/proc/{pid}/cwd")
+            return os.readlink(PROC_ROOT / str(pid) / "cwd")
         except OSError:
             return None
     try:
@@ -382,7 +426,7 @@ def process_cwd(pid: int, *, timeout: float = 2.0) -> str | None:
             capture_output=True,
             text=True,
             stdin=subprocess.DEVNULL,
-            timeout=timeout,
+            timeout=reqenv.clamp_timeout(timeout),
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
@@ -395,7 +439,7 @@ def children(table: ProcessTable, pid: int) -> tuple[ProcessRow, ...]:
 
 
 def process_class(row: ProcessRow) -> str | None:
-    if is_claude(row.command.split()):
+    if is_claude(row.tokens):
         return PROCESS_CLASSES["claude"]
     if (label := PROCESS_CLASSES.get(row.argv0)) is not None:
         return label
@@ -403,7 +447,7 @@ def process_class(row: ProcessRow) -> str | None:
 
 
 def is_agent(row: ProcessRow) -> bool:
-    return is_claude(row.command.split()) or row.argv0 in {"claude", "codex"}
+    return is_claude(row.tokens) or row.argv0 in {"claude", "codex"}
 
 
 def process_start_time(pid: int) -> str | None:
@@ -442,7 +486,7 @@ def is_claude_cli_js(token: str) -> bool:
     return (path := PurePath(token)).name == "cli.js" and any("claude" in part for part in path.parts[:-1])
 
 
-def is_claude(tokens: list[str]) -> bool:
+def is_claude(tokens: Sequence[str]) -> bool:
     match tokens:
         case [_, *args] if "--bg-pty-host" in args:
             return False
@@ -460,43 +504,48 @@ def walk_chain(start_pid: int) -> tuple[ProcessRow, ...] | None:
     if (row := next_hop(start_pid)) is None:
         return None
     chain = [row]
-    while not is_claude(row.command.split()):
+    while not is_claude(row.tokens):
         if row.ppid <= 1 or len(chain) == MAX_WALK or (row := next_hop(row.ppid)) is None:
             return None
         chain.append(row)
     return tuple(chain)
 
 
-def chain_argv(chain: tuple[ProcessRow, ...] | None) -> tuple[str, ...]:
-    return () if chain is None else tuple(chain[-1].command.split())
-
-
 def chain_is_live(chain: tuple[ProcessRow, ...]) -> bool:
     rows = probe([row.pid for row in chain])
-    return rows is not None and all(rows.get(row.pid) == row for row in chain)
+    return rows is not None and all(
+        (cur := rows.get(row.pid)) is not None and cur == row and cur.argv == row.argv for row in chain
+    )
 
 
-def walk_claude_argv(start_pid: int) -> tuple[str, ...]:
-    return chain_argv(walk_chain(start_pid))
-
-
-def anchored_claude_argv(client_ppid: int) -> tuple[str, ...]:
+def anchored_claude_ancestor(client_ppid: int) -> ProcessRow | None:
     if (chain := ANCHORS.get(client_ppid)) is not None:
         if chain_is_live(chain):
-            return chain_argv(chain)
+            return chain[-1]
         ANCHORS.discard(client_ppid)
     if (chain := walk_chain(client_ppid)) is not None:
         ANCHORS.put(client_ppid, chain)
-    return chain_argv(chain)
+        return chain[-1]
+    return None
 
 
 @cache
-def _cold_claude_argv() -> tuple[str, ...]:
-    return walk_claude_argv(os.getpid())
+def _cold_claude_ancestor() -> ProcessRow | None:
+    return chain[-1] if (chain := walk_chain(os.getpid())) is not None else None
+
+
+def claude_ancestor() -> ProcessRow | None:
+    if (ov := reqenv.current()) is None:
+        return _cold_claude_ancestor()
+    with ov.memo.lock:
+        if ov.memo.claude_ancestor is None:
+            found = anchored_claude_ancestor(ov.client_ppid)
+            ov.memo.claude_ancestor = (found,) if found is not None else ()
+        return ov.memo.claude_ancestor[0] if ov.memo.claude_ancestor else None
 
 
 def claude_argv() -> tuple[str, ...]:
-    """The whitespace-split command line of the nearest ``claude`` ancestor, ``()`` when none is found.
+    """The argument vector of the nearest ``claude`` ancestor, ``()`` when none is found.
 
     Cold, the walk starts at this process and is process-cached. Under a bound request (the
     resident daemon) it resolves once per request from the client's parent and every event copy
@@ -507,12 +556,53 @@ def claude_argv() -> tuple[str, ...]:
     answering, so a hook reading it fails open or withholds completion as it would for
     transcript evidence.
     """
+    return ancestor.tokens if (ancestor := claude_ancestor()) is not None else ()
+
+
+def plugin_dirs(argv: Sequence[str]) -> tuple[str, ...]:
+    dirs: list[str] = []
+    tokens = iter(argv[1:])
+    for token in tokens:
+        if token == "--":
+            break
+        if token == "--plugin-dir":
+            if (value := next(tokens, None)) is None or value == "--":
+                break
+            if value:
+                dirs.append(value)
+        elif token.startswith("--plugin-dir=") and (value := token.removeprefix("--plugin-dir=")):
+            dirs.append(value)
+    return tuple(dirs)
+
+
+def resolve_plugin_dirs(ancestor: ProcessRow | None) -> tuple[Path, ...]:
+    if ancestor is None or not (raw := plugin_dirs(ancestor.tokens)):
+        return ()
+    paths = [Path(entry) for entry in raw]
+    if all(path.is_absolute() for path in paths):
+        return tuple(dict.fromkeys(path.resolve() for path in paths))
+    if (cwd_str := process_cwd(ancestor.pid)) is None:
+        return tuple(dict.fromkeys(path.resolve() for path in paths if path.is_absolute()))
+    cwd = Path(cwd_str)
+    return tuple(dict.fromkeys((path if path.is_absolute() else cwd / path).resolve() for path in paths))
+
+
+@cache
+def _cold_claude_plugin_dirs() -> tuple[Path, ...]:
+    return resolve_plugin_dirs(_cold_claude_ancestor())
+
+
+def claude_plugin_dirs() -> tuple[Path, ...]:
+    """Resolved ``--plugin-dir`` paths passed to the nearest ``claude`` ancestor, ``()`` when absent."""
     if (ov := reqenv.current()) is None:
-        return _cold_claude_argv()
-    with ov.memo.lock:
-        if ov.memo.claude_argv is None:
-            ov.memo.claude_argv = anchored_claude_argv(ov.client_ppid)
-        return ov.memo.claude_argv
+        return _cold_claude_plugin_dirs()
+    session_id = ov.session_id if ov.session_id not in {"", "unknown"} else ""
+    if session_id and (cached := SESSION_PLUGIN_DIRS.get(session_id)) is not None:
+        return cached
+    dirs = resolve_plugin_dirs(claude_ancestor())
+    if session_id:
+        SESSION_PLUGIN_DIRS.put(session_id, dirs)
+    return dirs
 
 
 def disallowed_tools(argv: Sequence[str]) -> frozenset[str]:

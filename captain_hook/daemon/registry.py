@@ -29,7 +29,7 @@ from captain_hook.util.fs import DirectoryStamp, atomic_write
 from captain_hook.util.paths import resolve_state_dir
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from captain_hook.cli import CliState, ToolReg
 
@@ -205,11 +205,7 @@ def _pack_file_digest(path: Path, _stamp: HookEntry) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _plugin_trees(root: Path, *, fresh: bool = False) -> tuple[PluginTree, ...] | str:
-    try:
-        roster = plugins.enabled_plugins(root)
-    except plugins.PluginListError as exc:
-        return str(exc)
+def _plugin_tree_entries(roster: Sequence[plugins.EnabledPlugin], *, fresh: bool = False) -> tuple[PluginTree, ...]:
     trees: list[PluginTree] = []
     for plugin in roster:
         pack_root = plugins.plugin_pack_root(plugin)
@@ -220,6 +216,20 @@ def _plugin_trees(root: Path, *, fresh: bool = False) -> tuple[PluginTree, ...] 
         except OSError:
             continue
     return tuple(trees)
+
+
+def _plugin_trees(root: Path, *, fresh: bool = False) -> tuple[PluginTree, ...] | str:
+    try:
+        roster = plugins.enabled_plugins(root)
+    except plugins.PluginListError as exc:
+        return str(exc)
+    return _plugin_tree_entries(roster, fresh=fresh)
+
+
+def _inline_plugin_inputs(dirs: tuple[Path, ...], *, fresh: bool) -> tuple[tuple[Path, ...], tuple[PluginTree, ...]]:
+    if not dirs:
+        return (), ()
+    return dirs, _plugin_tree_entries(plugins.inline_plugins(dirs), fresh=fresh)
 
 
 def _roster_entry(path: Path) -> RosterEntry:
@@ -252,11 +262,13 @@ class Fingerprint:
     @classmethod
     def with_languages(cls, cli_state: CliState, languages: tuple[str, ...], *, fresh: bool) -> Fingerprint:
         root = cli_state.root
+        inline_dirs = () if cli_state.packs is not None else cli_state.resolved_plugin_dirs()
         inputs = (
             languages,
             _hooks_tree(cli_state.hooks_dir, fresh=fresh),
             _stat_entry(root / ".gitignore"),
             _plugin_inputs(root, fresh=fresh),
+            _inline_plugin_inputs(inline_dirs, fresh=fresh),
         )
         return cls(digest=hashlib.sha256(repr(inputs).encode()).hexdigest())
 

@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -240,6 +240,29 @@ def resolve_plugin_packs(root: Path) -> list[manager.ResolvedPack]:
     malformed one raises (all-or-nothing).
     """
     return [resolve_plugin_pack(plugin) for plugin in enabled_plugins(root) if has_plugin_pack(plugin)]
+
+
+def plugin_id_name(plugin_id: str) -> str:
+    return plugin_id.partition("@")[0]
+
+
+def plugin_name(root: Path) -> str:
+    data = read_json(root / ".claude-plugin" / "plugin.json")
+    return name if data is not None and isinstance(name := data.get("name"), str) and name else root.name
+
+
+def inline_plugins(dirs: Sequence[Path]) -> tuple[EnabledPlugin, ...]:
+    by_name: dict[str, EnabledPlugin] = {}
+    for directory in dirs:
+        if not (directory / manager.PLUGIN_PACK_DIRNAME).is_dir():
+            continue
+        name = plugin_name(directory)
+        by_name[name] = EnabledPlugin(id=f"{name}@inline", root=str(directory), scope="session")
+    return tuple(by_name.values())
+
+
+def resolve_inline_plugin_packs(dirs: Sequence[Path]) -> list[manager.ResolvedPack]:
+    return [resolve_plugin_pack(plugin) for plugin in inline_plugins(dirs)]
 
 
 def session_packs() -> tuple[str, ...] | None:

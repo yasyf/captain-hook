@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -19,15 +20,21 @@ from captain_hook.util.proc import (
     PS_TABLE_ARGV,
     PS_TABLE_ENV,
     PS_VIS,
+    SESSION_PLUGIN_DIRS,
     ProcessRow,
     ProcessTable,
-    _cold_claude_argv,
+    _cold_claude_ancestor,
+    _cold_claude_plugin_dirs,
     claude_argv,
     claude_disallowed_tools,
+    claude_plugin_dirs,
     claude_skip_permissions,
     disallowed_tools,
     environment,
     kernel_rows,
+    parse_proc_cmdline,
+    parse_procargs2,
+    plugin_dirs,
     process_table,
     ps_process_rows,
 )
@@ -215,11 +222,15 @@ class TestProcessTable:
 
 @pytest.fixture(autouse=True)
 def clear_walk_cache():
-    _cold_claude_argv.cache_clear()
+    _cold_claude_ancestor.cache_clear()
+    _cold_claude_plugin_dirs.cache_clear()
     ANCHORS.clear()
+    SESSION_PLUGIN_DIRS.clear()
     yield
-    _cold_claude_argv.cache_clear()
+    _cold_claude_ancestor.cache_clear()
+    _cold_claude_plugin_dirs.cache_clear()
     ANCHORS.clear()
+    SESSION_PLUGIN_DIRS.clear()
 
 
 def bound(client_ppid: int, session_id: str) -> reqenv.RequestOverrides:
@@ -369,6 +380,22 @@ class TestKernelRows:
 
     def test_omits_a_pid_with_no_process(self) -> None:
         assert kernel_rows((99_999_999,)) == {}
+
+    def test_preserves_spaces_in_argv_boundaries(self) -> None:
+        spaced = "/Users/y/Library/Application Support/orca/plugin"
+        child = subprocess.Popen(
+            [sys.executable, "-c", "print(flush=True); import time; time.sleep(30)", "--plugin-dir", spaced],
+            stdout=subprocess.PIPE,
+        )
+        try:
+            assert child.stdout is not None
+            child.stdout.readline()
+            row = kernel_rows((child.pid,))[child.pid]
+            assert row.argv is not None
+            assert row.argv[-2:] == ("--plugin-dir", spaced)
+        finally:
+            child.kill()
+            child.wait()
 
 
 class TestClaudeSkipPermissions:
@@ -777,3 +804,140 @@ class TestDisallowedTools:
         install_table(monkeypatch, {50: hop(50, 1, ORCA_WORKER_CMD)})
         with reqenv.use_request(bound(client_ppid=50, session_id="s1")):
             assert "ExitPlanMode" in claude_disallowed_tools()
+
+
+class TestArgvBoundaries:
+    def test_parse_procargs2_preserves_spaces_and_utf8(self) -> None:
+        args = [b"claude", b"--plugin-dir", b"/Users/y/Library/Application Support/ccu", "caf\u00e9".encode()]
+        raw = len(args).to_bytes(4, sys.byteorder) + b"/usr/local/bin/claude\0\0\0" + b"\0".join(args) + b"\0ENV=1\0"
+        assert parse_procargs2(raw) == args
+
+    def test_parse_procargs2_rejects_truncated_buffer(self) -> None:
+        assert parse_procargs2(b"\x02\x00") is None
+        assert parse_procargs2((3).to_bytes(4, sys.byteorder) + b"/bin/claude\0\0claude\0--flag\0") is None
+
+    def test_parse_proc_cmdline_preserves_spaces(self) -> None:
+        raw = b"claude\0--plugin-dir\0/opt/Application Support/plugin\0--plugin-dir=/opt/a b\0"
+        assert parse_proc_cmdline(raw) == (
+            "claude",
+            "--plugin-dir",
+            "/opt/Application Support/plugin",
+            "--plugin-dir=/opt/a b",
+        )
+        assert parse_proc_cmdline(b"") is None
+        assert parse_proc_cmdline(b"\0\0") is None
+
+    def test_linux_process_rows_attaches_proc_cmdline_argv(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        proc_dir = tmp_path / "70"
+        proc_dir.mkdir()
+        (proc_dir / "cmdline").write_bytes(b"claude\0--plugin-dir\0/opt/Application Support/orca\0")
+        monkeypatch.setattr(proc, "PROC_ROOT", tmp_path)
+        monkeypatch.setattr(proc.sys, "platform", "linux")
+        monkeypatch.setattr(
+            proc,
+            "ps_process_rows",
+            lambda pids: {70: hop(70, 1, "claude --plugin-dir /opt/Application Support/orca")},
+        )
+        rows = proc.process_rows((70,))
+        assert rows is not None
+        assert rows[70].argv == ("claude", "--plugin-dir", "/opt/Application Support/orca")
+
+    def test_skip_permissions_respects_argv_boundaries(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        argv = ("claude", "-p", "explain --dangerously-skip-permissions please")
+        row = ProcessRow(70, 1, 70, 501, STARTED, " ".join(argv), argv=argv)
+        install_table(monkeypatch, {70: row})
+        with reqenv.use_request(bound(client_ppid=70, session_id="s1")):
+            assert claude_skip_permissions() is False
+
+
+class TestPluginDirs:
+    @pytest.mark.parametrize(
+        ("argv", "expected"),
+        [
+            pytest.param(("claude", "--plugin-dir", "/a/b"), ("/a/b",), id="separate_value"),
+            pytest.param(("claude", "--plugin-dir=/a/b"), ("/a/b",), id="equals_value"),
+            pytest.param(
+                ("claude", "--plugin-dir", "/a", "--plugin-dir=/b", "--plugin-dir", "/c d/e"),
+                ("/a", "/b", "/c d/e"),
+                id="repeated_mixed_with_spaces",
+            ),
+            pytest.param(("claude", "--plugin-dir", "./rel", "-p", "hi"), ("./rel",), id="relative"),
+            pytest.param(
+                ("claude", "--plugin-dir", "/a", "--", "--plugin-dir", "/ignored"),
+                ("/a",),
+                id="stops_at_end_of_options",
+            ),
+            pytest.param(("claude", "--plugin-dir", "--", "--plugin-dir", "/ignored"), (), id="end_of_options_value"),
+            pytest.param(("claude", "--plugin-dir"), (), id="missing_value"),
+            pytest.param(("claude", "--plugin-dir="), (), id="empty_equals"),
+            pytest.param(("claude", "-p", "--plugin-dir /not-a-flag"), (), id="single_arg_with_spaces"),
+        ],
+    )
+    def test_parses_plugin_dir_flags(self, argv: tuple[str, ...], expected: tuple[str, ...]) -> None:
+        assert plugin_dirs(argv) == expected
+
+    def test_resolves_relative_and_spaced_paths_against_claude_cwd(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cwd = tmp_path / "work"
+        spaced = tmp_path / "Application Support" / "orca"
+        relative = cwd / "plugins" / "ccu"
+        argv = (
+            "claude",
+            "-p",
+            "--plugin-dir",
+            str(spaced),
+            "--plugin-dir=./plugins/ccu",
+            "--plugin-dir",
+            str(spaced),
+        )
+        row = ProcessRow(70, 1, 70, 501, STARTED, " ".join(argv), argv=argv)
+        install_table(monkeypatch, {50: hop(50, 70, SHELL_CMD), 70: row})
+        cwd_calls: list[int] = []
+        monkeypatch.setattr(proc, "process_cwd", lambda pid: (cwd_calls.append(pid), str(cwd))[1])
+        with reqenv.use_request(bound(client_ppid=50, session_id="s-rel")):
+            assert claude_plugin_dirs() == (spaced.resolve(), relative.resolve())
+        assert cwd_calls == [70]
+
+    def test_ignores_env_var_and_no_ancestor_returns_empty(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("CLAUDE_CODE_PLUGIN_DIRS", str(tmp_path))
+        install_table(monkeypatch, {50: hop(50, 1, "/Applications/Cursor.app/Contents/MacOS/Cursor")})
+        with reqenv.use_request(bound(client_ppid=50, session_id="cursor-1")):
+            assert claude_plugin_dirs() == ()
+
+    def test_caches_per_session_without_rewalking_on_later_dispatches(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        plugin_root = tmp_path / "ccu"
+        argv = ("claude", "--plugin-dir", str(plugin_root))
+        row = ProcessRow(70, 1, 70, 501, STARTED, " ".join(argv), argv=argv)
+        probed = install_table(monkeypatch, {50: hop(50, 70, SHELL_CMD), 60: hop(60, 70, SHELL_CMD), 70: row})
+        with reqenv.use_request(bound(client_ppid=50, session_id="s-cache")):
+            assert claude_plugin_dirs() == (plugin_root.resolve(),)
+            assert claude_skip_permissions() is False
+        assert probed == [(50,), (70,)]
+        with reqenv.use_request(bound(client_ppid=60, session_id="s-cache")):
+            assert claude_plugin_dirs() == (plugin_root.resolve(),)
+        assert probed == [(50,), (70,)]
+
+    def test_distinct_sessions_do_not_share_plugin_dirs(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        plugin_root = tmp_path / "ccu"
+        with_flag = ProcessRow(
+            70,
+            1,
+            70,
+            501,
+            STARTED,
+            f"claude --plugin-dir {plugin_root}",
+            argv=("claude", "--plugin-dir", str(plugin_root)),
+        )
+        without_flag = ProcessRow(80, 1, 80, 501, STARTED, "claude -p", argv=("claude", "-p"))
+        install_table(monkeypatch, {70: with_flag, 80: without_flag})
+        with reqenv.use_request(bound(client_ppid=70, session_id="s-with")):
+            assert claude_plugin_dirs() == (plugin_root.resolve(),)
+        with reqenv.use_request(bound(client_ppid=80, session_id="s-without")):
+            assert claude_plugin_dirs() == ()

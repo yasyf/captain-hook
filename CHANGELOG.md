@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Plugins loaded with `--plugin-dir` load their `capt-hook/` packs automatically.** Captain Hook now reads the nearest `claude` ancestor's argument vector with real argument boundaries (`KERN_PROCARGS2` on macOS, `/proc/<pid>/cmdline` on Linux), resolves repeated, `--plugin-dir=`, relative, and space-containing paths once per session, and loads each directory shipping a `capt-hook/` pack as `<name>@inline` scoped to that session. An inline pack overrides an installed pack of the same plugin name so hooks load once, and two sessions sharing a root keep independent pack sets and registries.
 - **A session can name the only packs it loads.** `CAPT_HOOK_PACKS`, `os.pathsep`-separated enabled plugin ids or absolute plugin directories (such as one loaded with `--plugin-dir`), limits a session to those packs plus the mandatory session guards of the `general` builtin: no other builtin, no other plugin's pack and no repo `.claude/hooks`. cc-unichat sets it so its agent runs get only their own hooks and the cc-notes answers.
 
 ### Fixed

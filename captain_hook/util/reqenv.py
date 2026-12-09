@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Hashable, Mapping
 
     from captain_hook.types import HookResult
+    from captain_hook.util.proc import ProcessRow
 
 
 @dataclass(slots=True)
@@ -42,7 +43,7 @@ class MandatoryPhase:
 @dataclass(slots=True)
 class RequestMemo:
     lock: threading.Lock = field(default_factory=threading.Lock)
-    claude_argv: tuple[str, ...] | None = None
+    claude_ancestor: tuple[ProcessRow, ...] | None = None
     shared: dict[Hashable, Callable[[Callable[[], Any]], Any]] = field(default_factory=dict)
 
 
