@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The tickets judge `Decide` runs on TypeSafe Jev alone.** `Decide` no longer falls back to an LLM
+  or asks a refusing judge a second time: Jev's allow on one evidence item is the verdict, any other
+  Jev answer refuses with `JEV_UNSETTLED`, and a Jev failure or timeout raises `Undecided`. The
+  LLM-only fields (`llm`, `second_opinion`, `frame`, `model`, `specialty`) and context-overflow retry
+  are removed.
+
 ### Fixed
 
 - **`Runs` matches a program called by its path.** `Runs("git", "stash")` now fires on `/usr/bin/git stash` and `Runs("ccu", "steer")` on `~/bin/ccu steer`, as the wrapper-stripped call form already did.
