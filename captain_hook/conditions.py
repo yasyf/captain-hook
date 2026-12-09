@@ -517,7 +517,7 @@ def check_condition(c: TCondition, evt: BaseHookEvent) -> bool:
                 argv
                 and (cmd := evt.cmd).raw
                 and (
-                    any(c.argv[: len(argv)] == argv for c in cmd.line.commands)
+                    any(c.argv and (Path(c.argv[0]).name, *c.argv[1 : len(argv)]) == argv for c in cmd.line.commands)
                     or any(
                         call.verb_argv[: len(argv)] == argv
                         for call in cmd.calls()
