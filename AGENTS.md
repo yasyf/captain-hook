@@ -104,4 +104,4 @@ Target Python 3.13+. Run `uv sync --extra dev`, `uv run pytest`, and `uv build`.
 
 **Git.** Commits should be atomic and scoped. One logical change per commit.
 
-**Releases.** Tagging `v*` triggers `.github/workflows/release-pypi.yml`, which builds, publishes to PyPI via trusted publishing, and cuts a GitHub release. The version comes from the tag. `release-tag.yml` pushes that tag itself at most hourly: at minute 7 of each hour, when a non-bot commit landed on `main` since the newest `v*` tag, it tags the next version and dispatches `release-pypi.yml`, so one release carries every merge of that hour. To release a merge now, put `[release]` in its squash commit message (`gh pr merge --squash --subject "<title> [release]"`, or a commit message on the PR branch, which the squash body carries) or run `Release tag` by hand.
+**Releases.** Tagging `v*` triggers `.github/workflows/release-pypi.yml`, which builds, publishes to PyPI via trusted publishing, and cuts a GitHub release. The version comes from the tag.
