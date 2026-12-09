@@ -1,0 +1,91 @@
+name: Release tag
+
+# Releases go out at most hourly, not on every merge. One run tags main with the next v*
+# version and dispatches release-pypi.yml, which builds, signs and publishes it, so one release
+# carries every merge since the last. Three things start a run:
+#   - the hourly schedule, which releases only when a non-bot commit landed since the newest v* tag;
+#   - a push to main whose head commit contains [release], to release that merge now;
+#   - Run workflow (workflow_dispatch) on main, to release now (dry_run: only say what it would tag).
+# The tag and its version come from release_tag.py, as before.
+on:
+  schedule:
+    - cron: "7 * * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Plan only; say which tag a release would get, and tag nothing
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+  contents: write
+
+jobs:
+  # The gate decides on a tiny Linux runner, so an hour with nothing to release starts no macOS job.
+  # A push asks only when its head commit's message contains [release]: give it as the squash
+  # subject (gh pr merge --squash --subject "<title> [release]") or in a commit message on the PR
+  # branch, which the squash body carries. The hourly run and a dispatch always ask.
+  gate:
+    if: github.event_name != 'push' || contains(github.event.head_commit.message, '[release]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.gate.outputs.release }}
+    steps:
+      # All history and tags with no file contents but this workflow folder's.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          sparse-checkout: .github/workflows
+      - name: Release only when a non-bot commit to release landed since the newest v* tag
+        id: gate
+        run: |
+          release=false
+          # The release job's paths input below, read from this file so the list lives in one place:
+          # release_tag.py releases only commits touching those paths (none listed: any commit).
+          workflow="${GITHUB_WORKFLOW_REF#*/*/}"
+          paths="$(awk '/^      paths: [|]$/ { on = 1; next } on && /^        / { print $1; next } { on = 0 }' "${workflow%@*}")"
+          set -f
+          latest="$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
+          tagged="$(git tag --points-at HEAD --list 'v*' | head -n 1)"
+          if [ -z "$latest" ]; then
+            why="no v* tag to version from"
+          elif [ -n "$tagged" ]; then
+            why="HEAD is already released as $tagged"
+          else
+            # Bot commits never count: a guides re-render is no reason to release, and a release's
+            # own sync commit lands on main off its tag, so counting it would release it again.
+            # Release bookkeeping (chore(release|plugins)) never counts either, as release_tag.py
+            # skips it.
+            # shellcheck disable=SC2086 # pathspecs split on whitespace, as release_tag.py splits them
+            count="$(git log --first-parent --format='%an%x09%s' "$latest..HEAD" -- $paths |
+              awk -F '\t' '$1 !~ /\[bot\]$/ && $2 !~ /^chore\((release|plugins)\)/' |
+              wc -l)"
+            if [ "$count" -gt 0 ]; then
+              release=true
+              why="$count commit(s) to release since $latest"
+            else
+              why="no non-bot commit to release since $latest"
+            fi
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "release gate: release=$release ($why)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  release:
+    needs: gate
+    if: needs.gate.outputs.release == 'true'
+    # Hourly, [release] and dispatched runs cut one release at a time, and a running one is never
+    # cancelled: a newer run waits for it, then finds the commits it tagged already released.
+    concurrency:
+      group: release-cut-${{ github.repository }}
+      cancel-in-progress: false
+    uses: yasyf/cc-skills/.github/workflows/plugin-release-tag.yml@34d4d1a89893784d5560882a5b43c1fea9db80d0
+    with:
+      release-workflow: release-pypi.yml
+      batched: true
+      dry-run: ${{ inputs.dry_run || false }}
