@@ -16,7 +16,6 @@ from captain_hook.builtin_packs.general.hooks.rulings import (
     Review,
     Ruling,
     RulingsVerdict,
-    Ship,
     acks,
     binding_sentence,
     durable_rulings,
@@ -116,7 +115,7 @@ def test_review_uses_zero_context_diff_and_strips_unchanged_lines(
     monkeypatch.setattr(rulings, "durable_rulings", lambda cwd: (LEDGER, SLACK))
 
     evt = mock_tool_event("Bash", command="git push")
-    found = rulings.review(evt, Ship(str(tmp_path), uncommitted=False))
+    found = rulings.review(evt, rulings.Ship(str(tmp_path), uncommitted=False))
 
     assert found is not None
     assert ("git", "diff", "-U0", "--no-color", "--no-ext-diff", "4b825dc", "HEAD") in seen
@@ -222,7 +221,7 @@ def test_shipping_keeps_literal_cd_and_git_c_targets(tmp_path: Path) -> None:
 
     assert rulings.shipping(
         mock_tool_event("Bash", command=f"cd '{repo}' && ccx vcs ship", cwd=str(tmp_path))
-    ) == Ship(str(repo.resolve()), uncommitted=True)
+    ) == rulings.Ship(str(repo.resolve()), uncommitted=True)
     assert rulings.shipping(
         mock_tool_event("Bash", command="git -C repo push", cwd=str(tmp_path))
-    ) == Ship(str(repo), uncommitted=False)
+    ) == rulings.Ship(str(repo), uncommitted=False)
