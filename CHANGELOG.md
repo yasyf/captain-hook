@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The `prompt_origin` hooks module now loads in Claude Code's hooks engine.**
+  `captain_hook/hooks/prompt_origin.ts` previously passed `$` into a nested `resolveDataDir` helper
+  inside `register`, which Claude Code's static check rejected before the module could load.
+  `register` now reads `$.process.hookEnv()` directly inside the `prompt.submit` handler instead of
+  caching it in a closure.
 - **A transcript row from a scheduled timer fire classifies as `"scheduled"`.** `user_event_origin`
   now returns `"scheduled"` when `UserEvent.is_scheduled_fire` is set, ahead of its `prompt_source`
   and `is_meta` checks, so callers reading a landed transcript row recognize CronCreate and

@@ -3,8 +3,9 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { test } from 'node:test'
 
-const modUrl = process.env.CAPTAIN_HOOK_MOD_URL
-assert.ok(modUrl, 'CAPTAIN_HOOK_MOD_URL must be set')
+const modUrl =
+  process.env.CAPTAIN_HOOK_MOD_URL ||
+  new URL('../captain_hook/hooks/prompt_origin.ts', import.meta.url).href
 const { register } = await import(modUrl)
 
 function loadHook() {
@@ -151,7 +152,7 @@ test('records server for channel origin and isMeta false when omitted', async ()
   ])
 })
 
-test('appends newest last per session, caches hookEnv, and tracks session id changes', async () => {
+test('appends newest last per session, reads hookEnv per prompt, and tracks session id changes', async () => {
   const hook = loadHook()
   let hookEnvCalls = 0
   let currentSession = 'sess-a'
@@ -198,7 +199,7 @@ test('appends newest last per session, caches hookEnv, and tracks session id cha
     async e => ({ text: e.text }),
   )
 
-  assert.equal(hookEnvCalls, 1)
+  assert.equal(hookEnvCalls, 4)
   assert.deepEqual(
     writes.map(w => w.options),
     [{ ifVersion: 0 }, { ifVersion: 1 }, { ifVersion: 2 }, { ifVersion: 0 }],
