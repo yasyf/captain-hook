@@ -22,7 +22,7 @@ from spawnllm import (
 )
 
 from captain_hook import T, faults
-from captain_hook.contexts import AssistantMessage, Introduced
+from captain_hook.contexts import Introduced
 from captain_hook.dispatch import dispatch
 from captain_hook.primitives.llm import (
     GateVerdict,
@@ -198,12 +198,7 @@ def test_a_refused_question_yields_no_verdict() -> None:
 
 def test_a_gate_asks_jev_with_its_evidence_as_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = jev_calls(monkeypatch, decided({"block": BinaryAnswer(0.97, 0.94)}))
-    llm_gate(
-        "Is the agent blaming an external service?",
-        message="Fix it yourself.",
-        contexts=[AssistantMessage()],
-        when=lambda evt: True,
-    )
+    llm_gate("Is the agent blaming an external service?", message="Fix it yourself.", when=lambda evt: True)
 
     result = dispatch(Event.Stop, make_stop_event(ctx=jev_ctx(tmp_path)), session_dir=tmp_path)
 
@@ -214,9 +209,8 @@ def test_a_gate_asks_jev_with_its_evidence_as_state(tmp_path: Path, monkeypatch:
     assert call["questions"] == {
         "block": Binary("Is the agent blaming an external service?", yes="block=true", no="block=false")
     }
-    assert call["state"] == "<assistant_message>\nthe agent blamed the CI provider\n</assistant_message>"
-    assert "<transcript>" not in call["state"]
-    assert "<context>" not in call["state"]
+    assert "<context>\nthe agent blamed the CI provider\n</context>" in call["state"]
+    assert "<transcript>" in call["state"]
     assert "Is the agent blaming" not in call["state"]
 
 
@@ -233,6 +227,7 @@ def test_jev_state_sends_only_named_fields_while_escalated_llm_keeps_full_prompt
         events=Event.PreToolUse,
         contexts=[Introduced(kind="comment")],
         when=lambda evt: True,
+        lean_jev=True,
     )
 
     evt = make_pre_tool_event(
@@ -283,7 +278,14 @@ def test_jev_diff_sends_only_changed_lines_without_transcript_or_context(
         " unchanged_after\n"
     )
     monkeypatch.setattr(ctx, "diff", MagicMock(return_value=raw_diff))
-    llm_nudge("Review the diff.", message="Fix the diff.", events=Event.Stop, diff=True, transcript=False)
+    llm_nudge(
+        "Review the diff.",
+        message="Fix the diff.",
+        events=Event.Stop,
+        diff=True,
+        transcript=False,
+        lean_jev=True,
+    )
 
     result = dispatch(Event.Stop, make_stop_event(ctx=ctx), session_dir=tmp_path)
 
@@ -559,7 +561,7 @@ def test_bare_evt_llm_and_primitives_send_default_contexts_to_jev(
         {"file_path": "a.py", "old_string": "x = 1\n", "new_string": "print(x)\nx = 2\n"},
         ctx=ctx,
     )
-    assert evt.llm("Is this print() call debug leftovers?", bool) is True
+    assert evt.llm("Is this print() call debug leftovers?", bool, lean_jev=True) is True
     assert "<before_edit>\nx = 1\n</before_edit>" in calls[0]["state"]
     assert "<after_edit>\nprint(x)\nx = 2\n</after_edit>" in calls[0]["state"]
     assert "<pending_tool_call>" in calls[0]["state"]
@@ -579,6 +581,7 @@ def test_bare_evt_llm_and_primitives_send_default_contexts_to_jev(
         message="Remove: {reasoning}",
         events=Event.PreToolUse,
         when=lambda e: True,
+        lean_jev=True,
     )
     result = dispatch(Event.PreToolUse, nudge_evt, session_dir=tmp_path)
     assert result is not None
@@ -593,9 +596,51 @@ def test_bare_evt_llm_and_primitives_send_default_contexts_to_jev(
     assert asked.count("<pending_tool_call>") == 1
 
 
-def test_inline_edit_nudge_sends_before_and_after_edit_to_jev(
+def test_evt_llm_uses_main_state_by_default_and_lean_state_when_opted_in(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    calls = jev_calls(monkeypatch, decided({"answer": BinaryAnswer(0.89, 0.78)}))
+    edit = {"file_path": "a.py", "old_string": "x = 1\n", "new_string": "# note\nx = 2\n"}
+
+    default_evt = make_pre_tool_event("Edit", edit, ctx=jev_ctx(tmp_path, text="transcript chatter"))
+    assert (
+        default_evt.llm(
+            "Does this edit add a redundant comment?",
+            bool,
+            contexts=[Introduced(kind="comment")],
+            when=lambda e: True,
+            transcript=True,
+        )
+        is True
+    )
+
+    lean_evt = make_pre_tool_event("Edit", edit, ctx=jev_ctx(tmp_path, text="transcript chatter"))
+    assert (
+        lean_evt.llm(
+            "Does this edit add a redundant comment?",
+            bool,
+            contexts=[Introduced(kind="comment")],
+            when=lambda e: True,
+            transcript=True,
+            lean_jev=True,
+        )
+        is True
+    )
+
+    default_state, lean_state = calls[0]["state"], calls[1]["state"]
+    for kept in (
+        "<transcript>",
+        "<context>\ntranscript chatter\n</context>",
+        "<introduced>\n# note\n</introduced>",
+        "<before_edit>\nx = 1\n</before_edit>",
+        "<after_edit>\n# note\nx = 2\n</after_edit>",
+        "<pending_tool_call>",
+    ):
+        assert kept in default_state
+    assert lean_state == "<introduced>\n# note\n</introduced>"
+
+
+def test_inline_edit_nudge_sends_main_state_to_jev(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from captain_hook import app
     from captain_hook.builtin_packs.general.hooks import models
 
@@ -614,14 +659,15 @@ def test_inline_edit_nudge_sends_before_and_after_edit_to_jev(
 
     assert result is not None
     (call,) = calls
+    assert "<context>\nthe agent blamed the CI provider\n</context>" in call["state"]
     assert "<edit_target>" in call["state"]
     assert "<before_edit>\n" + old_text.rstrip("\n") in call["state"]
     assert "<after_edit>\n" + new_text.rstrip("\n") in call["state"]
-    assert "<pending_tool_call>" not in call["state"]
+    assert "<pending_tool_call>" in call["state"]
     assert "<transcript>" not in call["state"]
 
 
-def test_steering_plan_and_deferral_nudges_send_expected_contexts_to_jev(
+def test_steering_plan_and_deferral_nudges_send_main_state_to_jev(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from captain_hook import app
@@ -655,12 +701,11 @@ def test_steering_plan_and_deferral_nudges_send_expected_contexts_to_jev(
     assert dispatch(Event.PostToolUse, plan_evt, session_dir=plan_dir) is not None
 
     plan_state = calls[0]["state"]
-    assert "[first]\nprompt one" in plan_state
-    assert "[recent -3]\nprompt three" in plan_state
-    assert "[recent -2]\nprompt four" in plan_state
-    assert "[recent -1]\nprompt five" in plan_state
-    assert "prompt two" not in plan_state
-    assert "<plan>\nRetry the call three times.\n</plan>" in plan_state
+    assert "<transcript>" in plan_state
+    assert "<context>" in plan_state
+    assert "prompt one" in plan_state
+    assert "<plan>" not in plan_state
+    assert "<user_messages>" not in plan_state
 
     deferral_dir = tmp_path / "deferral"
     deferral_dir.mkdir()
@@ -687,9 +732,8 @@ def test_steering_plan_and_deferral_nudges_send_expected_contexts_to_jev(
     assert dispatch(Event.Stop, make_stop_event(ctx=deferral_ctx), session_dir=deferral_dir) is not None
 
     deferral_state = calls[1]["state"]
+    assert "<transcript>" in deferral_state
     assert "<context>" in deferral_state
-    assert "[first]\nfirst ask" in deferral_state
-    assert "[recent -2]\nthird ask" in deferral_state
-    assert "[recent -1]\nfourth ask" in deferral_state
-    assert "second ask" not in deferral_state
-    assert f"<assistant_message>\n{deferral_text}\n</assistant_message>" in deferral_state
+    assert deferral_text in deferral_state
+    assert "<user_messages>" not in deferral_state
+    assert "<assistant_message>" not in deferral_state

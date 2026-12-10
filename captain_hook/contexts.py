@@ -4,7 +4,7 @@ A :class:`PromptContext` resolves one ``<tag>…</tag>`` block from the current 
 evaluation time. Pass instances via ``contexts=[...]`` on ``llm_nudge``/``llm_gate``;
 a ``required`` context whose content is empty skips the LLM call entirely. The ambient
 defaults :class:`BeforeEdit`, :class:`AfterEdit`, and :class:`PendingToolCall` attach to
-every LLM prompt and to TypeSafe Jev calls that name no explicit ``contexts``:
+every LLM primitive (and under ``lean_jev=True`` only when ``contexts`` is empty):
 ``BeforeEdit`` and ``AfterEdit`` carry the pending edit's before/after text on edit-shaped
 events and nothing elsewhere, and ``PendingToolCall`` carries the call a ``PreToolUse`` or
 ``PermissionRequest`` event is deciding.
@@ -156,10 +156,10 @@ class BeforeEdit:
     a MultiEdit's joined olds at any event, a Write's current on-disk content only at
     ``PreToolUse`` (after the Write lands, disk holds the new text). The block is
     omitted whenever the pre-image is unknowable: non-edit events, Writes off
-    ``PreToolUse``, unreadable paths. Attached by default to LLM prompts and to Jev calls
-    that pass no explicit ``contexts`` (pass ``BeforeEdit()`` alongside explicit ``contexts``
-    when Jev needs the pre-image); ``required=False`` because it is ambient enrichment. Pass
-    ``BeforeEdit(required=True)`` explicitly to gate a hook on a non-empty pre-image.
+    ``PreToolUse``, unreadable paths. Attached by default to every LLM primitive (and under
+    ``lean_jev=True`` only when ``contexts`` is empty; pass ``BeforeEdit()`` alongside explicit
+    ``contexts`` when lean Jev needs the pre-image); ``required=False`` because it is ambient
+    enrichment. Pass ``BeforeEdit(required=True)`` explicitly to gate a hook on a non-empty pre-image.
     """
 
     tag: str = "before_edit"
@@ -174,9 +174,9 @@ class AfterEdit:
     """The pending edit's new text, as an ``<after_edit>`` block.
 
     Reads :attr:`~captain_hook.events.BaseHookEvent.content` — the text an Edit,
-    Write, MultiEdit, or NotebookEdit is about to land. Attached by default to LLM prompts
-    and to Jev calls that pass no explicit ``contexts`` (pass ``AfterEdit()`` alongside
-    explicit ``contexts`` when Jev needs the new text); ``required=False`` because it is
+    Write, MultiEdit, or NotebookEdit is about to land. Attached by default to every LLM primitive
+    (and under ``lean_jev=True`` only when ``contexts`` is empty; pass ``AfterEdit()`` alongside
+    explicit ``contexts`` when lean Jev needs the new text); ``required=False`` because it is
     ambient enrichment, empty (and omitted) on non-edit events.
     """
 
@@ -197,7 +197,7 @@ class PendingToolCall:
     calls, under ``budget``: the primitive fills it with its own ``budget=`` when the hook
     leaves it ``None``, so a judge that widens its transcript budget sees the pending call
     under the same one, and a hook that sets none gets cc-transcript's default. Attached by
-    default to LLM prompts and to Jev calls that pass no explicit ``contexts``;
+    default to every LLM primitive (and under ``lean_jev=True`` only when ``contexts`` is empty);
     ``required=False``, and omitted on every other event.
     """
 

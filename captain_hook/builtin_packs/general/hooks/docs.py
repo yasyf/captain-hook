@@ -55,6 +55,7 @@ llm_nudge(
     message="A user-facing change is missing from README.md or docs/. Run `/writing-docs` and update the page.",
     diff=True,
     transcript=False,
+    lean_jev=True,
     contexts=[UserMessages(last=0, required=False)],
     only_if=[EditedSource()],
     skip_if=[
