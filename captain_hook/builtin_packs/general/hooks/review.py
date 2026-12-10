@@ -22,6 +22,7 @@ llm_nudge(
     ),
     diff=True,
     transcript=False,
+    lean_jev=True,
     only_if=[EditedSource()],
     events=Event.Stop,
     max_fires=1,

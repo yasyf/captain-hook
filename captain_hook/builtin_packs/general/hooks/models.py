@@ -3,8 +3,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from cc_transcript.render import Budget, render_tool_call
-
 from captain_hook import (
     Agent,
     Allow,
@@ -32,7 +30,7 @@ from captain_hook import (
     set_tool_input,
 )
 from captain_hook.builtin_packs.general.hooks._sessions import LANE_VAR
-from captain_hook.contexts import WORKFLOW_SCRIPT_CAP, AfterEdit, BeforeEdit
+from captain_hook.contexts import WORKFLOW_SCRIPT_CAP
 from captain_hook.langs import LANG_GLOBS
 from captain_hook.signals.nlp import nlp_scan
 from captain_hook.util import reqenv
@@ -161,20 +159,6 @@ class DelegatedSpawn:
 
 
 @dataclass(frozen=True, slots=True)
-class BrowserRun:
-    """Gating context: the turn's browser call count and the call that just ran."""
-
-    tag: str = "browser_run"
-    required: bool = True
-
-    def content(self, evt: BaseHookEvent) -> str | None:
-        return (
-            f"browser calls this turn: {turn_browser_call_count(evt)}\n"
-            f"current call: {render_tool_call(evt.input, budget=Budget())}"
-        )
-
-
-@dataclass(frozen=True, slots=True)
 class InlineEdit:
     """Gating context: the file the main agent is about to edit inline on the main loop."""
 
@@ -253,6 +237,7 @@ llm_nudge(
     max_fires=1,
     agent=False,
     transcript=False,
+    lean_jev=True,
     tests={
         Input(model="sonnet", prompt="Write the README quickstart for this repo"): Warn(pattern="gemini-4-argon"),
         Input(model="haiku", prompt="update the CHANGELOG entry for the fix"): Warn(),
@@ -341,6 +326,7 @@ llm_nudge(
     ],
     agent=False,
     transcript=False,
+    lean_jev=True,
     tests={
         Input(prompt="implement the pagination endpoint in api/users.py"): Warn(pattern="opus"),
         Input(model="fable", prompt="add a --json flag to the export command"): Warn(pattern="opus"),
@@ -365,7 +351,7 @@ llm_nudge(
         "Spawn an `Agent` with `model='opus'`, or a typed `model='fable'` subagent for the most sensitive code, "
         "and hand it this change."
     ),
-    contexts=[InlineEdit(), BeforeEdit(), AfterEdit()],
+    contexts=[InlineEdit()],
     events=Event.PreToolUse,
     only_if=[
         Tool("Edit|Write|MultiEdit"),
@@ -421,7 +407,6 @@ llm_nudge(
     ],
     skip_if=[FromSubagent(), LambdaCondition(drives_as_a_lane)],
     when=lambda evt: turn_browser_call_count(evt) >= SUSTAINED_BROWSER_CALLS,
-    contexts=[BrowserRun()],
     max_fires=1,
     agent=False,
     transcript=True,
@@ -472,6 +457,7 @@ llm_nudge(
     ],
     agent=False,
     transcript=False,
+    lean_jev=True,
     tests={
         Input(prompt="Review the diff for correctness and concurrency issues"): Warn(pattern="gpt-6.1-sol"),
         Input(model="fable", prompt="Adversarially refute this finding: the retry loop is wrong"): Warn(
