@@ -446,7 +446,7 @@ def session_started(evt: BaseHookEvent) -> datetime:
 
 
 def ccn_answers(evt: BaseHookEvent, term: str) -> list[dict[str, Any]]:
-    argv = ["ccn", "answer", "search", term, "--json", "--limit", "0", "-R", str(evt.cwd or reqenv.cwd())]
+    argv = ["ccn", "answer", "search", term, "--phrase", "--json", "--limit", "0", "-R", str(evt.cwd or reqenv.cwd())]
     done = subprocess.run(
         argv, capture_output=True, text=True, timeout=RULINGS_TIMEOUT, env=reqenv.env_map(), check=False
     )

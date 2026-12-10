@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fields (`llm`, `second_opinion`, `frame`, `model`, `specialty`) and context-overflow retry are removed.
 - **Jev reads its API key from the Keychain once per worker.** spawnllm 0.18.1 caches the key, so
   each Jev call no longer spends about 17 ms on a Keychain read.
+- **Ticket rules that look up recorded rulings now pass `--phrase` and need cc-notes v0.82.12 or
+  later.** An older `ccn` rejects the flag, and the rule then finds no rulings.
 
 ### Fixed
 
