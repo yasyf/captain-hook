@@ -24,6 +24,7 @@ from spawnllm import (
 from captain_hook import T, faults
 from captain_hook.contexts import Introduced
 from captain_hook.dispatch import dispatch
+from captain_hook.events import StopEvent
 from captain_hook.primitives.llm import (
     GateVerdict,
     IntAnswer,
@@ -709,6 +710,7 @@ def test_steering_plan_and_deferral_nudges_send_main_state_to_jev(
 
     deferral_dir = tmp_path / "deferral"
     deferral_dir.mkdir()
+    monkeypatch.setenv("LONG_RUNNING_STATE", str(tmp_path / "long-running"))
     deferral_text = (
         "Since fixing this requires a vcs-core release, the practical "
         "solution is to improve the documentation and help text."
@@ -729,7 +731,8 @@ def test_steering_plan_and_deferral_nudges_send_main_state_to_jev(
     monkeypatch.setattr(
         deferral_ctx, "call_llm", MagicMock(side_effect=AssertionError("the LLM must not judge a Jev verdict"))
     )
-    assert dispatch(Event.Stop, make_stop_event(ctx=deferral_ctx), session_dir=deferral_dir) is not None
+    deferral_evt = StopEvent(_raw={"session_id": "deferral"}, ctx=deferral_ctx)
+    assert dispatch(Event.Stop, deferral_evt, session_dir=deferral_dir) is not None
 
     deferral_state = calls[1]["state"]
     assert "<transcript>" in deferral_state
