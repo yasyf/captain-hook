@@ -917,6 +917,35 @@
     "expected": "command"
   },
   {
+    "id": "event-scheduled-fire",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000227",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:26.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": true,
+      "promptSource": "system",
+      "queuePriority": "later",
+      "turnOrigin": "scheduled",
+      "scheduledTaskId": "7f1befa3",
+      "scheduledFireId": "fire-0001",
+      "wakeupSource": "schedule_wakeup",
+      "origin": {
+        "kind": "scheduled-trigger",
+        "taskId": "7f1befa3"
+      },
+      "turnPromptId": "00000000-0000-4000-8000-000000000137",
+      "message": {
+        "role": "user",
+        "content": "Check the build status."
+      }
+    },
+    "expected": "scheduled"
+  },
+  {
     "id": "harness-scheduled-trigger",
     "payload": {
       "session_id": "00000000-0000-4000-8000-000000000001",
