@@ -105,28 +105,14 @@ async function appendMarker(
 }
 
 export const register: Register = on => {
-  let cachedDataDir: string | undefined
-
-  async function resolveDataDir($: EngineInterface): Promise<string | undefined> {
-    if (cachedDataDir !== undefined) {
-      return cachedDataDir
-    }
-    const env = await $.process.hookEnv()
-    const dataDir = env['CLAUDE_PLUGIN_DATA']
-    if (dataDir) {
-      cachedDataDir = dataDir
-      return dataDir
-    }
-    return undefined
-  }
-
   on('prompt.submit', async ($, e, next) => {
     try {
-      const [dataDir, sessionId, writtenAtMs] = await Promise.all([
-        resolveDataDir($),
+      const [env, sessionId, writtenAtMs] = await Promise.all([
+        $.process.hookEnv(),
         $.session.id(),
         $.clock.now(),
       ])
+      const dataDir = env['CLAUDE_PLUGIN_DATA']
       if (dataDir && sessionId) {
         const root = dataDir.endsWith('/') ? dataDir.slice(0, -1) : dataDir
         const path = `${root}/${MARKER_SUBDIR}/${sanitizeSessionId(sessionId)}.json`
