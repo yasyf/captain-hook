@@ -54,8 +54,122 @@ def test_prompt_origin(monkeypatch: pytest.MonkeyPatch, case: dict[str, Any]) ->
         event = parse_event(case["event"])
         assert isinstance(event, UserEvent | AttachmentEvent)
         source = event
-    actual = prompt_origin(source, first=case.get("first", False), has_root=case.get("has_root", False))
+    actual = prompt_origin(
+        source,
+        first=case.get("first", False),
+        has_root=case.get("has_root", False),
+        harness=HarnessOrigin(**raw_harness) if (raw_harness := case.get("harness")) is not None else None,
+    )
     assert actual == case["expected"]
+
+
+@pytest.mark.parametrize(
+    ("source", "harness", "expected"),
+    [
+        pytest.param(
+            "Check the build status.",
+            HarnessOrigin(kind="scheduled-trigger", via="marker"),
+            "scheduled",
+            id="scheduled-trigger",
+        ),
+        pytest.param(
+            "Background task finished.",
+            HarnessOrigin(kind="task-notification", via="marker"),
+            "task_notification",
+            id="task-notification",
+        ),
+        pytest.param(
+            "Status update from peer.",
+            HarnessOrigin(kind="peer", via="marker"),
+            "peer",
+            id="peer",
+        ),
+        pytest.param(
+            "Run the nightly check.",
+            HarnessOrigin(kind="sdk", via="payload"),
+            "sdk_brief",
+            id="sdk",
+        ),
+        pytest.param(
+            '<channel source="plugin:cc-slack:channel" subject_id="subj-1" type="slack.message">\n'
+            '{"type":"slack.message","operator":true,"from_claude":false,"text":"Go ahead."}\n'
+            "</channel>",
+            HarnessOrigin(kind="channel", via="marker", server="plugin:cc-slack:channel"),
+            "slack_dm",
+            id="channel-slack-dm",
+        ),
+        pytest.param(
+            '<channel source="plugin:cc-slack:channel" type="slack.action">\n'
+            '{"type":"slack.action","action_id":"approve"}\n'
+            "</channel>",
+            HarnessOrigin(kind="channel", via="marker", server="plugin:cc-slack:channel"),
+            "slack_tap",
+            id="channel-slack-tap",
+        ),
+        pytest.param(
+            '<channel source="plugin:cc-inbox:channel" kind="note">\nPlaceholder.\n</channel>',
+            HarnessOrigin(kind="channel", via="marker", server="plugin:cc-inbox:channel"),
+            "channel",
+            id="channel-inbox",
+        ),
+        pytest.param(
+            "Plain channel payload with no envelope.",
+            HarnessOrigin(kind="channel", via="marker", server="plugin:cc-inbox:channel"),
+            "channel",
+            id="channel-no-envelope",
+        ),
+        pytest.param(
+            "Ship the release.",
+            HarnessOrigin(kind="composer", via="marker"),
+            "typed",
+            id="composer-typed",
+        ),
+        pytest.param(
+            "<command-name>/help</command-name>",
+            HarnessOrigin(kind="composer", via="marker"),
+            "command",
+            id="composer-command",
+        ),
+        pytest.param(
+            "Ship the release.",
+            HarnessOrigin(kind="bridge", via="marker"),
+            "typed",
+            id="unmapped-kind",
+        ),
+    ],
+)
+def test_prompt_origin_harness_kind(
+    source: str,
+    harness: HarnessOrigin,
+    expected: PromptOrigin,
+) -> None:
+    assert prompt_origin(source, harness=harness) == expected
+
+
+def test_prompt_origin_user_prompt_submit_event() -> None:
+    payload_scheduled = make_prompt_event(prompt="check the build", session_id=None, source="schedule_wakeup")
+    assert prompt_origin(payload_scheduled) == "scheduled"
+
+    write_marker("sess-event-sched", [marker_entry("scheduled-trigger", "check the build")])
+    marker_scheduled = make_prompt_event(prompt="check the build", session_id="sess-event-sched")
+    assert prompt_origin(marker_scheduled) == "scheduled"
+
+    slack_tap = (
+        '<channel source="plugin:cc-slack:channel" type="slack.action">\n'
+        '{"type":"slack.action","action_id":"approve"}\n'
+        "</channel>"
+    )
+    write_marker("sess-event-tap", [marker_entry("channel", slack_tap, server="plugin:cc-slack:channel")])
+    assert prompt_origin(make_prompt_event(prompt=slack_tap, session_id="sess-event-tap")) == "slack_tap"
+
+    write_marker("sess-event-chan", [marker_entry("channel", "plain channel body", server="plugin:cc-inbox:channel")])
+    assert prompt_origin(make_prompt_event(prompt="plain channel body", session_id="sess-event-chan")) == "channel"
+
+    composer_command = make_prompt_event(prompt="<command-name>/help</command-name>", session_id=None, source="user")
+    assert prompt_origin(composer_command) == "command"
+
+    unmarked = make_prompt_event(prompt="Ship the release.", session_id="sess-event-none")
+    assert prompt_origin(unmarked) == "typed"
 
 
 @pytest.mark.parametrize(

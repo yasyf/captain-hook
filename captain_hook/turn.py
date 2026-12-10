@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Literal, TypeGuard
 from cc_transcript.models import AttachmentEvent, QueuedCommand, ToolResultBlock, UserEvent
 from cc_transcript.query import Session
 
+from captain_hook.events import HarnessOrigin, UserPromptSubmitEvent
 from captain_hook.util import reqenv
 
 if TYPE_CHECKING:
@@ -48,6 +49,7 @@ PromptOrigin = Literal[
     "sdk_brief",
     "lane_brief",
     "command",
+    "scheduled",
 ]
 
 
@@ -191,6 +193,38 @@ def attachment_event_origin(event: AttachmentEvent) -> PromptOrigin:
     return non_owner_origin(envelope)
 
 
+def harness_origin_override(harness: HarnessOrigin | None, text: str) -> PromptOrigin | None:
+    if harness is None:
+        return None
+    match harness.kind:
+        case "scheduled-trigger":
+            return "scheduled"
+        case "task-notification":
+            return "task_notification"
+        case "peer":
+            return "peer"
+        case "sdk":
+            return "sdk_brief"
+        case "channel":
+            return channel_origin(text)
+        case _:
+            return None
+
+
+def text_origin(
+    text: str,
+    *,
+    first: bool,
+    has_root: bool,
+    harness: HarnessOrigin | None = None,
+) -> PromptOrigin:
+    if (origin := harness_origin_override(harness, text)) is not None:
+        return origin
+    if (envelope := text_envelope(text)) is not None:
+        return envelope
+    return unmarked_origin(first=first, has_root=has_root)
+
+
 def typed_words(prompt: str) -> str:
     """The words a person typed in *prompt*, with every block the harness or another agent injected cut out.
 
@@ -205,41 +239,53 @@ def typed_words(prompt: str) -> str:
 
 
 def prompt_origin(
-    source: str | UserEvent | AttachmentEvent,
+    source: str | UserPromptSubmitEvent | UserEvent | AttachmentEvent,
     *,
     first: bool = False,
     has_root: bool = False,
+    harness: HarnessOrigin | None = None,
 ) -> PromptOrigin:
     """Classify where a prompt or transcript user turn came from.
 
-    Accepts either raw ``UserPromptSubmit`` prompt text or a parsed transcript
-    :class:`~cc_transcript.models.UserEvent` / :class:`~cc_transcript.models.AttachmentEvent`.
-    Text inputs match leading harness envelopes, parse cc-slack channel JSON for ``operator``,
-    ``from_claude``, and ``thread_owner``, and treat ``type="slack.action"`` as ``"slack_tap"``.
-    Transcript events apply the metadata conjunction on ``prompt_source``, ``is_meta``,
-    ``is_agent_injected``, queued ``origin``, and ``command_mode`` before classifying the text.
+    Accepts raw ``UserPromptSubmit`` prompt text, a :class:`~captain_hook.events.UserPromptSubmitEvent`,
+    or a parsed transcript :class:`~cc_transcript.models.UserEvent` /
+    :class:`~cc_transcript.models.AttachmentEvent`. When a :class:`~captain_hook.events.HarnessOrigin`
+    is supplied (or read from a ``UserPromptSubmitEvent``), its ``kind`` takes precedence for
+    harness-stamped origins before falling back to envelope and transcript-metadata classification.
 
     Args:
-        source: Raw prompt text from ``UserPromptSubmit`` or a parsed transcript event.
+        source: Raw prompt text, a ``UserPromptSubmitEvent``, or a parsed transcript event.
         first: Whether this is the session's opening prompt. In an agent-launched ``--bg``
             session, an unmarked first prompt classifies as ``"lane_brief"`` while later typed
             prompts remain ``"typed"``.
         has_root: Whether the session carries a spawning ``root_transcript``, marking it as
             agent-launched alongside the harness environment markers.
+        harness: Optional harness-asserted origin. When ``source`` is a ``UserPromptSubmitEvent``
+            and ``harness`` is omitted, ``source.harness_origin`` is used.
 
     Returns:
         One of ``"typed"``, ``"queued"``, ``"slack_dm"``, ``"slack_tap"``, ``"channel"``,
-        ``"task_notification"``, ``"peer"``, ``"sdk_brief"``, ``"lane_brief"``, or
-        ``"command"``.
+        ``"task_notification"``, ``"peer"``, ``"sdk_brief"``, ``"lane_brief"``,
+        ``"command"``, or ``"scheduled"``.
     """
     match source:
         case str():
-            if (envelope := text_envelope(source)) is not None:
-                return envelope
-            return unmarked_origin(first=first, has_root=has_root)
+            return text_origin(source, first=first, has_root=has_root, harness=harness)
+        case UserPromptSubmitEvent():
+            return text_origin(
+                source.user_prompt or "",
+                first=first,
+                has_root=has_root,
+                harness=source.harness_origin if harness is None else harness,
+            )
         case UserEvent():
+            if (origin := harness_origin_override(harness, source.text)) is not None:
+                return origin
             return user_event_origin(source, first=first, has_root=has_root)
         case AttachmentEvent():
+            text = source.detail.prompt or "" if isinstance(source.detail, QueuedCommand) else ""
+            if (origin := harness_origin_override(harness, text)) is not None:
+                return origin
             return attachment_event_origin(source)
 
 

@@ -915,5 +915,170 @@
       }
     },
     "expected": "command"
+  },
+  {
+    "id": "harness-scheduled-trigger",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000128",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Check the build status.",
+      "session_title": "example-session"
+    },
+    "harness": {
+      "kind": "scheduled-trigger",
+      "via": "marker"
+    },
+    "expected": "scheduled"
+  },
+  {
+    "id": "harness-task-notification",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000129",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Background task finished.",
+      "session_title": "example-session"
+    },
+    "harness": {
+      "kind": "task-notification",
+      "via": "marker"
+    },
+    "expected": "task_notification"
+  },
+  {
+    "id": "harness-peer",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000130",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Status update from peer.",
+      "session_title": "example-session"
+    },
+    "harness": {
+      "kind": "peer",
+      "via": "marker"
+    },
+    "expected": "peer"
+  },
+  {
+    "id": "harness-sdk",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000131",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Run the nightly check.",
+      "session_title": "example-session"
+    },
+    "harness": {
+      "kind": "sdk",
+      "via": "payload"
+    },
+    "expected": "sdk_brief"
+  },
+  {
+    "id": "harness-channel-slack-dm",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000132",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<channel source=\"plugin:cc-slack:channel\" subject_id=\"subj-0001\" type=\"slack.message\">\n{\"type\":\"slack.message\",\"watch_id\":101,\"kind\":\"dm\",\"channel_id\":\"D00000001\",\"from_claude\":false,\"text\":\"Ship the fix after CI is green.\",\"operator\":true}\n</channel>",
+      "session_title": "example-session"
+    },
+    "harness": {
+      "kind": "channel",
+      "via": "marker",
+      "server": "plugin:cc-slack:channel"
+    },
+    "expected": "slack_dm"
+  },
+  {
+    "id": "harness-channel-slack-tap",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000133",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<channel source=\"plugin:cc-slack:channel\" subject_id=\"subj-0006\" type=\"slack.action\">\n{\"type\":\"slack.action\",\"card_id\":\"card-0001\",\"action_id\":\"approve\",\"value\":\"yes\"}\n</channel>",
+      "session_title": "example-session"
+    },
+    "harness": {
+      "kind": "channel",
+      "via": "marker",
+      "server": "plugin:cc-slack:channel"
+    },
+    "expected": "slack_tap"
+  },
+  {
+    "id": "harness-channel-unmarked",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000134",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Channel message with no XML envelope.",
+      "session_title": "example-session"
+    },
+    "harness": {
+      "kind": "channel",
+      "via": "marker",
+      "server": "plugin:cc-inbox:channel"
+    },
+    "expected": "channel"
+  },
+  {
+    "id": "harness-composer-command",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000135",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<command-name>/help</command-name>\n<command-message>help</command-message>",
+      "session_title": "example-session"
+    },
+    "harness": {
+      "kind": "composer",
+      "via": "marker"
+    },
+    "expected": "command"
+  },
+  {
+    "id": "harness-unmapped-kind",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000136",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Summarize the open pull requests.",
+      "session_title": "example-session"
+    },
+    "harness": {
+      "kind": "bridge",
+      "via": "marker"
+    },
+    "expected": "typed"
   }
 ]
