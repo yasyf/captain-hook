@@ -66,7 +66,7 @@ jobs:
   # steps, so a red section still lets the others run and report.
   checks:
     needs: tested
-    if: ${{ !cancelled() && (needs.tested.result == 'skipped' || needs.tested.outputs.full == 'true') }}
+    if: ${{ !cancelled() && (needs.tested.result != 'success' || needs.tested.outputs.full == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -276,7 +276,7 @@ jobs:
 
   test:
     needs: tested
-    if: ${{ !cancelled() && (needs.tested.result == 'skipped' || needs.tested.outputs.full == 'true') }}
+    if: ${{ !cancelled() && (needs.tested.result != 'success' || needs.tested.outputs.full == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:
