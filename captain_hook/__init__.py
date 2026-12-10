@@ -167,6 +167,7 @@ EXPORTS: dict[str, str] = {
     "T": "captain_hook.testing.fixtures",
     "Allow": "captain_hook.inline_tests",
     "Turn": "captain_hook.turn",
+    "prompt_origin": "captain_hook.turn",
     "Ask": "captain_hook.inline_tests",
     "Block": "captain_hook.inline_tests",
     "FileFixture": "captain_hook.inline_tests",

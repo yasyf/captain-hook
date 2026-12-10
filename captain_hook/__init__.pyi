@@ -171,6 +171,7 @@ from captain_hook.tickets import UserRuled as UserRuled
 from captain_hook.transcripts import register_transcript as register_transcript
 from captain_hook.transcripts import registered_paths as registered_paths
 from captain_hook.turn import Turn as Turn
+from captain_hook.turn import prompt_origin as prompt_origin
 from captain_hook.types import CLAUDE_EVENTS as CLAUDE_EVENTS
 from captain_hook.types import HOST_EVENTS as HOST_EVENTS
 from captain_hook.types import Action as Action

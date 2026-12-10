@@ -1,0 +1,919 @@
+[
+  {
+    "id": "text-typed",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000101",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Summarize the open pull requests.",
+      "session_title": "example-session"
+    },
+    "expected": "typed"
+  },
+  {
+    "id": "text-typed-quoting-channel",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000102",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Why did <channel source=\"plugin:cc-inbox:channel\" kind=\"note\"> fire on that turn?",
+      "session_title": "example-session"
+    },
+    "expected": "typed"
+  },
+  {
+    "id": "text-slack-dm",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000103",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<channel source=\"plugin:cc-slack:channel\" subject_id=\"subj-0001\" type=\"slack.message\">\n{\"type\":\"slack.message\",\"watch_id\":101,\"kind\":\"dm\",\"channel_id\":\"D00000001\",\"from_claude\":false,\"text\":\"Ship the fix after CI is green.\",\"operator\":true}\n</channel>",
+      "session_title": "example-session"
+    },
+    "expected": "slack_dm"
+  },
+  {
+    "id": "text-slack-dm-ended-thread-owner",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000104",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<channel source=\"plugin:cc-slack:channel\" subject_id=\"subj-0002\" type=\"slack.message\">\n{\"type\":\"slack.message\",\"watch_id\":102,\"kind\":\"dm\",\"channel_id\":\"D00000001\",\"from_claude\":false,\"thread_owner\":{\"session_id\":\"00000000-0000-4000-8000-000000000099\",\"ended\":true},\"text\":\"Pick this thread up now.\",\"operator\":true}\n</channel>",
+      "session_title": "example-session"
+    },
+    "expected": "slack_dm"
+  },
+  {
+    "id": "text-slack-dm-live-thread-owner",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000105",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<channel source=\"plugin:cc-slack:channel\" subject_id=\"subj-0003\" type=\"slack.message\">\n{\"type\":\"slack.message\",\"watch_id\":103,\"kind\":\"dm\",\"channel_id\":\"D00000001\",\"from_claude\":false,\"thread_owner\":{\"session_id\":\"00000000-0000-4000-8000-000000000088\",\"ended\":false},\"text\":\"Reply in another session's thread.\",\"operator\":true}\n</channel>",
+      "session_title": "example-session"
+    },
+    "expected": "channel"
+  },
+  {
+    "id": "text-slack-dm-from-claude",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000106",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<channel source=\"plugin:cc-slack:channel\" subject_id=\"subj-0004\" type=\"slack.message\">\n{\"type\":\"slack.message\",\"watch_id\":104,\"kind\":\"dm\",\"channel_id\":\"D00000001\",\"from_claude\":true,\"text\":\"Automated agent post.\",\"operator\":true}\n</channel>",
+      "session_title": "example-session"
+    },
+    "expected": "channel"
+  },
+  {
+    "id": "text-slack-dm-non-operator",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000107",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<channel source=\"plugin:cc-slack:channel\" subject_id=\"subj-0005\" type=\"slack.message\">\n{\"type\":\"slack.message\",\"watch_id\":105,\"kind\":\"channel\",\"channel_id\":\"C00000001\",\"from_claude\":false,\"text\":\"Message from a teammate in Slack.\",\"operator\":false}\n</channel>",
+      "session_title": "example-session"
+    },
+    "expected": "channel"
+  },
+  {
+    "id": "text-slack-tap",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000108",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<channel source=\"plugin:cc-slack:channel\" subject_id=\"subj-0006\" type=\"slack.action\">\n{\"type\":\"slack.action\",\"card_id\":\"card-0001\",\"action_id\":\"approve\",\"value\":\"yes\"}\n</channel>",
+      "session_title": "example-session"
+    },
+    "expected": "slack_tap"
+  },
+  {
+    "id": "text-slack-tap-card-server",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000109",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<channel source=\"plugin:cc-slack:cc-slack\" type=\"slack.action\">\n{\"type\":\"slack.action\",\"card_id\":\"card-0002\",\"action_id\":\"approve\"}\n</channel>",
+      "session_title": "example-session"
+    },
+    "expected": "slack_tap"
+  },
+  {
+    "id": "text-channel-inbox",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000110",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<channel source=\"plugin:cc-inbox:channel\" kind=\"note\" lane=\"worker-a\" seq=\"1001\">\n@12:00 PM\n1001 note worker-a>peer:00000001 Placeholder status note.\n</channel>",
+      "session_title": "example-session"
+    },
+    "expected": "channel"
+  },
+  {
+    "id": "text-task-notification",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000111",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<task-notification>\n<task-id>task-0001</task-id>\n<tool-use-id>toolu_000000000000000000000001</tool-use-id>\n<output-file>/tmp/example-project/tasks/task-0001.output</output-file>\n<status>completed</status>\n<summary>Background command finished</summary>\n</task-notification>",
+      "session_title": "example-session"
+    },
+    "expected": "task_notification"
+  },
+  {
+    "id": "text-peer-agent-message",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000112",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<agent-message from=\"worker-1\">\nPlaceholder update from subagent.\n</agent-message>",
+      "session_title": "example-session"
+    },
+    "expected": "peer"
+  },
+  {
+    "id": "text-peer-cross-session-message",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000113",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<cross-session-message from=\"uds:/tmp/example/peer.sock\" from-name=\"worker-b\" from-mode=\"bypass\">\nPlaceholder cross-session ping.\n</cross-session-message>",
+      "session_title": "example-session"
+    },
+    "expected": "peer"
+  },
+  {
+    "id": "text-peer-teammate-message",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000114",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<teammate-message teammate_id=\"worker-2\" color=\"blue\" summary=\"Placeholder status\">\nPlaceholder teammate message.\n</teammate-message>",
+      "session_title": "example-session"
+    },
+    "expected": "peer"
+  },
+  {
+    "id": "text-peer-banner",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000115",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Another Claude session sent a message:\n<teammate-message teammate_id=\"worker-2\" color=\"green\">\n{\"type\":\"idle_notification\",\"from\":\"worker-2\"}\n</teammate-message>",
+      "session_title": "example-session"
+    },
+    "expected": "peer"
+  },
+  {
+    "id": "text-peer-delivery-notice",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000116",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "[Cross-session delivery notice] Delivered message to worker-b.",
+      "session_title": "example-session"
+    },
+    "expected": "peer"
+  },
+  {
+    "id": "text-command-name",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000117",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<command-name>/help</command-name>\n<command-message>help</command-message>\n<command-args></command-args>",
+      "session_title": "example-session"
+    },
+    "expected": "command"
+  },
+  {
+    "id": "text-command-message",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000118",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<command-message>loop</command-message>\n<command-args>check status</command-args>",
+      "session_title": "example-session"
+    },
+    "expected": "command"
+  },
+  {
+    "id": "text-local-command",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000119",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "<local-command-caveat>Caveat: The messages below were generated by the user while running local commands.</local-command-caveat>",
+      "session_title": "example-session"
+    },
+    "expected": "command"
+  },
+  {
+    "id": "text-caveat-banner",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000120",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Caveat: The messages below were generated by the user while running local commands.",
+      "session_title": "example-session"
+    },
+    "expected": "command"
+  },
+  {
+    "id": "text-stop-hook-feedback",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000001",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000001.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000121",
+      "permission_mode": "default",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Stop hook feedback:\nFinish the remaining check before stopping.",
+      "session_title": "example-session"
+    },
+    "expected": "command"
+  },
+  {
+    "id": "text-sdk-brief",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000002",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000002.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000122",
+      "permission_mode": "bypassPermissions",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Reply with the single word: ok"
+    },
+    "env": {
+      "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"
+    },
+    "first": true,
+    "expected": "sdk_brief"
+  },
+  {
+    "id": "text-lane-brief-child-session",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000003",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000003.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000123",
+      "permission_mode": "bypassPermissions",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Read the brief file and implement the change.",
+      "session_title": "worker-lane"
+    },
+    "env": {
+      "CLAUDE_CODE_CHILD_SESSION": "1"
+    },
+    "first": true,
+    "expected": "lane_brief"
+  },
+  {
+    "id": "text-lane-brief-unattended",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000003",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000003.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000124",
+      "permission_mode": "bypassPermissions",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Read the brief file and implement the change.",
+      "session_title": "worker-lane"
+    },
+    "env": {
+      "CLAUDE_CODE_SESSION_ATTENDED": "0"
+    },
+    "first": true,
+    "expected": "lane_brief"
+  },
+  {
+    "id": "text-lane-brief-entrypoint",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000003",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000003.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000125",
+      "permission_mode": "bypassPermissions",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Read the brief file and implement the change.",
+      "session_title": "worker-lane"
+    },
+    "env": {
+      "CLAUDE_CODE_ENTRYPOINT": "claude-remote"
+    },
+    "first": true,
+    "expected": "lane_brief"
+  },
+  {
+    "id": "text-lane-brief-has-root",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000003",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000003.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000126",
+      "permission_mode": "bypassPermissions",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Read the brief file and implement the change.",
+      "session_title": "worker-lane"
+    },
+    "first": true,
+    "has_root": true,
+    "expected": "lane_brief"
+  },
+  {
+    "id": "text-lane-later-typed",
+    "payload": {
+      "session_id": "00000000-0000-4000-8000-000000000003",
+      "transcript_path": "/tmp/example-project/00000000-0000-4000-8000-000000000003.jsonl",
+      "cwd": "/tmp/example-project",
+      "prompt_id": "00000000-0000-4000-8000-000000000127",
+      "permission_mode": "bypassPermissions",
+      "hook_event_name": "UserPromptSubmit",
+      "prompt": "Hold off on the second commit for now.",
+      "session_title": "worker-lane"
+    },
+    "env": {
+      "CLAUDE_CODE_CHILD_SESSION": "1",
+      "CLAUDE_CODE_SESSION_ATTENDED": "0"
+    },
+    "first": false,
+    "expected": "typed"
+  },
+  {
+    "id": "event-typed",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000201",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:00.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": false,
+      "promptSource": "typed",
+      "message": {
+        "role": "user",
+        "content": "Summarize the open pull requests."
+      }
+    },
+    "expected": "typed"
+  },
+  {
+    "id": "event-typed-quoting-channel",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000202",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:01.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": false,
+      "promptSource": "typed",
+      "message": {
+        "role": "user",
+        "content": "Check why <channel source=\"plugin:cc-slack:channel\"> appeared in logs."
+      }
+    },
+    "expected": "typed"
+  },
+  {
+    "id": "event-queued-human-attachment",
+    "event": {
+      "type": "attachment",
+      "uuid": "00000000-0000-4000-8000-000000000203",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:02.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "attachment": {
+        "type": "queued_command",
+        "prompt": "Also update the release notes.",
+        "commandMode": "prompt",
+        "origin": {
+          "kind": "human"
+        }
+      }
+    },
+    "expected": "queued"
+  },
+  {
+    "id": "event-queued-user",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000204",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:03.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": false,
+      "promptSource": "queued",
+      "message": {
+        "role": "user",
+        "content": "Also update the release notes."
+      }
+    },
+    "expected": "queued"
+  },
+  {
+    "id": "event-slack-dm-meta",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000205",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:04.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": true,
+      "promptSource": "system",
+      "message": {
+        "role": "user",
+        "content": "<channel source=\"plugin:cc-slack:channel\" subject_id=\"subj-0001\" type=\"slack.message\">\n{\"type\":\"slack.message\",\"watch_id\":101,\"kind\":\"dm\",\"channel_id\":\"D00000001\",\"from_claude\":false,\"text\":\"Ship the fix after CI is green.\",\"operator\":true}\n</channel>"
+      }
+    },
+    "expected": "slack_dm"
+  },
+  {
+    "id": "event-slack-dm-ended-thread-owner",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000206",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:05.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": true,
+      "promptSource": "system",
+      "message": {
+        "role": "user",
+        "content": "<channel source=\"plugin:cc-slack:channel\" subject_id=\"subj-0002\" type=\"slack.message\">\n{\"type\":\"slack.message\",\"watch_id\":102,\"kind\":\"dm\",\"channel_id\":\"D00000001\",\"from_claude\":false,\"thread_owner\":{\"session_id\":\"00000000-0000-4000-8000-000000000099\",\"ended\":true},\"text\":\"Pick this thread up now.\",\"operator\":true}\n</channel>"
+      }
+    },
+    "expected": "slack_dm"
+  },
+  {
+    "id": "event-slack-dm-live-thread-owner",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000207",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:06.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": true,
+      "promptSource": "system",
+      "message": {
+        "role": "user",
+        "content": "<channel source=\"plugin:cc-slack:channel\" subject_id=\"subj-0003\" type=\"slack.message\">\n{\"type\":\"slack.message\",\"watch_id\":103,\"kind\":\"dm\",\"channel_id\":\"D00000001\",\"from_claude\":false,\"thread_owner\":{\"session_id\":\"00000000-0000-4000-8000-000000000088\",\"ended\":false},\"text\":\"Reply in another session's thread.\",\"operator\":true}\n</channel>"
+      }
+    },
+    "expected": "channel"
+  },
+  {
+    "id": "event-slack-dm-queued-channel",
+    "event": {
+      "type": "attachment",
+      "uuid": "00000000-0000-4000-8000-000000000208",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:07.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "attachment": {
+        "type": "queued_command",
+        "prompt": "<channel source=\"plugin:cc-slack:channel\" subject_id=\"subj-0001\" type=\"slack.message\">\n{\"type\":\"slack.message\",\"watch_id\":101,\"kind\":\"dm\",\"channel_id\":\"D00000001\",\"from_claude\":false,\"text\":\"Ship the fix after CI is green.\",\"operator\":true}\n</channel>",
+        "commandMode": "prompt",
+        "origin": {
+          "kind": "channel"
+        }
+      }
+    },
+    "expected": "slack_dm"
+  },
+  {
+    "id": "event-slack-tap-meta",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000209",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:08.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": true,
+      "promptSource": "system",
+      "message": {
+        "role": "user",
+        "content": "<channel source=\"plugin:cc-slack:channel\" subject_id=\"subj-0006\" type=\"slack.action\">\n{\"type\":\"slack.action\",\"card_id\":\"card-0001\",\"action_id\":\"approve\",\"value\":\"yes\"}\n</channel>"
+      }
+    },
+    "expected": "slack_tap"
+  },
+  {
+    "id": "event-channel-meta",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000210",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:09.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": true,
+      "promptSource": "system",
+      "message": {
+        "role": "user",
+        "content": "<channel source=\"plugin:cc-inbox:channel\" kind=\"note\" lane=\"worker-a\" seq=\"1001\">\n@12:00 PM\n1001 note worker-a>peer:00000001 Placeholder status note.\n</channel>"
+      }
+    },
+    "expected": "channel"
+  },
+  {
+    "id": "event-channel-queued",
+    "event": {
+      "type": "attachment",
+      "uuid": "00000000-0000-4000-8000-000000000211",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:10.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "attachment": {
+        "type": "queued_command",
+        "prompt": "<channel source=\"plugin:cc-inbox:channel\" kind=\"note\" lane=\"worker-a\" seq=\"1002\">\n@12:01 PM\n1002 note worker-a>peer:00000001 Placeholder queued note.\n</channel>",
+        "commandMode": "prompt",
+        "origin": {
+          "kind": "channel"
+        }
+      }
+    },
+    "expected": "channel"
+  },
+  {
+    "id": "event-task-notification-user",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000212",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:11.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": false,
+      "promptSource": "system",
+      "message": {
+        "role": "user",
+        "content": "<task-notification>\n<task-id>task-0001</task-id>\n<status>completed</status>\n<summary>Background command finished</summary>\n</task-notification>"
+      }
+    },
+    "expected": "task_notification"
+  },
+  {
+    "id": "event-task-notification-queued",
+    "event": {
+      "type": "attachment",
+      "uuid": "00000000-0000-4000-8000-000000000213",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:12.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "attachment": {
+        "type": "queued_command",
+        "prompt": "<task-notification>\n<task-id>task-0002</task-id>\n<status>completed</status>\n</task-notification>",
+        "commandMode": "task-notification"
+      }
+    },
+    "expected": "task_notification"
+  },
+  {
+    "id": "event-peer-agent-injected",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000214",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:13.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": false,
+      "message": {
+        "role": "user",
+        "content": "Another Claude session sent a message:\n<teammate-message teammate_id=\"worker-2\" color=\"green\">\nPlaceholder peer message.\n</teammate-message>"
+      }
+    },
+    "expected": "peer"
+  },
+  {
+    "id": "event-peer-queued",
+    "event": {
+      "type": "attachment",
+      "uuid": "00000000-0000-4000-8000-000000000215",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:14.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "attachment": {
+        "type": "queued_command",
+        "prompt": "<cross-session-message from=\"uds:/tmp/example/peer.sock\" from-name=\"worker-b\" from-mode=\"bypass\">\nPlaceholder cross-session ping.\n</cross-session-message>",
+        "commandMode": "prompt",
+        "origin": {
+          "kind": "peer"
+        }
+      }
+    },
+    "expected": "peer"
+  },
+  {
+    "id": "event-sdk-brief",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000216",
+      "sessionId": "00000000-0000-4000-8000-000000000002",
+      "timestamp": "2026-01-01T00:00:15.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "sdk-cli",
+      "isSidechain": false,
+      "isMeta": false,
+      "promptSource": "sdk",
+      "message": {
+        "role": "user",
+        "content": "{\"job\":\"nightly\",\"target\":\"checks\"}"
+      }
+    },
+    "expected": "sdk_brief"
+  },
+  {
+    "id": "event-lane-brief",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000217",
+      "sessionId": "00000000-0000-4000-8000-000000000003",
+      "timestamp": "2026-01-01T00:00:16.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": false,
+      "promptSource": "typed",
+      "message": {
+        "role": "user",
+        "content": "Read the brief file and implement the change."
+      }
+    },
+    "env": {
+      "CLAUDE_CODE_CHILD_SESSION": "1"
+    },
+    "first": true,
+    "expected": "lane_brief"
+  },
+  {
+    "id": "event-lane-later-typed",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000218",
+      "sessionId": "00000000-0000-4000-8000-000000000003",
+      "timestamp": "2026-01-01T00:00:17.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": false,
+      "promptSource": "typed",
+      "message": {
+        "role": "user",
+        "content": "Hold off on the second commit for now."
+      }
+    },
+    "env": {
+      "CLAUDE_CODE_CHILD_SESSION": "1"
+    },
+    "first": false,
+    "expected": "typed"
+  },
+  {
+    "id": "event-command-slash",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000219",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:18.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": false,
+      "message": {
+        "role": "user",
+        "content": "<command-name>/help</command-name>\n<command-message>help</command-message>"
+      }
+    },
+    "expected": "command"
+  },
+  {
+    "id": "event-command-cron-meta",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000220",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:19.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": true,
+      "promptSource": "system",
+      "message": {
+        "role": "user",
+        "content": "Scheduled check: reply with ok."
+      }
+    },
+    "expected": "command"
+  },
+  {
+    "id": "event-command-tool-result",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000221",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:20.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": false,
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_000000000000000000000001",
+            "content": "ok",
+            "is_error": false
+          }
+        ]
+      }
+    },
+    "expected": "command"
+  },
+  {
+    "id": "event-command-source-tool-use",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000222",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:21.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": false,
+      "sourceToolUseID": "toolu_000000000000000000000002",
+      "message": {
+        "role": "user",
+        "content": "Synthetic tool-sourced message."
+      }
+    },
+    "expected": "command"
+  },
+  {
+    "id": "event-command-interrupted",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000223",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:22.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": false,
+      "interruptedMessageId": "msg_000000000000000000000001",
+      "message": {
+        "role": "user",
+        "content": "Interrupted turn."
+      }
+    },
+    "expected": "command"
+  },
+  {
+    "id": "event-command-compact-summary",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000224",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:23.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": false,
+      "isCompactSummary": true,
+      "message": {
+        "role": "user",
+        "content": "Summary of earlier turns."
+      }
+    },
+    "expected": "command"
+  },
+  {
+    "id": "event-channel-mcp-meta",
+    "event": {
+      "type": "user",
+      "uuid": "00000000-0000-4000-8000-000000000225",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:24.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "isMeta": false,
+      "mcpMeta": {
+        "server": "example-mcp"
+      },
+      "message": {
+        "role": "user",
+        "content": "Synthetic MCP metadata payload."
+      }
+    },
+    "expected": "channel"
+  },
+  {
+    "id": "event-command-non-prompt-queued",
+    "event": {
+      "type": "attachment",
+      "uuid": "00000000-0000-4000-8000-000000000226",
+      "sessionId": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-01-01T00:00:25.000Z",
+      "cwd": "/tmp/example-project",
+      "entrypoint": "cli",
+      "isSidechain": false,
+      "attachment": {
+        "type": "queued_command",
+        "prompt": "status",
+        "commandMode": "local-command",
+        "origin": {
+          "kind": "human"
+        }
+      }
+    },
+    "expected": "command"
+  }
+]
