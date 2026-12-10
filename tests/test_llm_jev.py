@@ -21,6 +21,7 @@ from spawnllm import (
 )
 
 from captain_hook import faults
+from captain_hook.contexts import AssistantMessage, Introduced
 from captain_hook.dispatch import dispatch
 from captain_hook.primitives.llm import (
     GateVerdict,
@@ -37,7 +38,7 @@ from captain_hook.primitives.llm import (
 from captain_hook.testing.helpers import fixture_session
 from captain_hook.tickets.decide import Verdict
 from captain_hook.types import Event
-from tests.helpers import build_ctx, make_post_tool_event, make_stop_event, raw_text
+from tests.helpers import build_ctx, make_post_tool_event, make_pre_tool_event, make_stop_event, raw_text
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -196,7 +197,12 @@ def test_a_refused_question_yields_no_verdict() -> None:
 
 def test_a_gate_asks_jev_with_its_evidence_as_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = jev_calls(monkeypatch, decided({"block": BinaryAnswer(0.97, 0.94)}))
-    llm_gate("Is the agent blaming an external service?", message="Fix it yourself.", when=lambda evt: True)
+    llm_gate(
+        "Is the agent blaming an external service?",
+        message="Fix it yourself.",
+        contexts=[AssistantMessage()],
+        when=lambda evt: True,
+    )
 
     result = dispatch(Event.Stop, make_stop_event(ctx=jev_ctx(tmp_path)), session_dir=tmp_path)
 
@@ -207,9 +213,56 @@ def test_a_gate_asks_jev_with_its_evidence_as_state(tmp_path: Path, monkeypatch:
     assert call["questions"] == {
         "block": Binary("Is the agent blaming an external service?", yes="block=true", no="block=false")
     }
-    assert "<context>\nthe agent blamed the CI provider\n</context>" in call["state"]
-    assert "<transcript>" in call["state"]
+    assert call["state"] == "<assistant_message>\nthe agent blamed the CI provider\n</assistant_message>"
+    assert "<transcript>" not in call["state"]
+    assert "<context>" not in call["state"]
     assert "Is the agent blaming" not in call["state"]
+
+
+def test_jev_state_sends_only_named_fields_while_escalated_llm_keeps_full_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = jev_calls(monkeypatch, decided({"fire": BinaryAnswer(0.95, 0.9)}))
+    ctx = jev_ctx(tmp_path, text="transcript chatter")
+    mock_llm = MagicMock(return_value=NudgeVerdict(fire=True, reasoning="remove the comment"))
+    monkeypatch.setattr(ctx, "call_llm", mock_llm)
+    llm_nudge(
+        "Does the edit add a redundant comment?",
+        message="Fix: {reasoning}",
+        events=Event.PreToolUse,
+        contexts=[Introduced(kind="comment")],
+        when=lambda evt: True,
+    )
+
+    evt = make_pre_tool_event(
+        "Edit", {"file_path": "a.py", "old_string": "x = 1\n", "new_string": "# note\nx = 2\n"}, ctx=ctx
+    )
+    result = dispatch(Event.PreToolUse, evt, session_dir=tmp_path)
+
+    assert result is not None
+    (call,) = calls
+    assert call["state"] == "<introduced>\n# note\n</introduced>"
+    for dropped in (
+        "<transcript>",
+        "<context>",
+        "transcript chatter",
+        "<before_edit>",
+        "<after_edit>",
+        "<pending_tool_call>",
+    ):
+        assert dropped not in call["state"]
+    asked = str(mock_llm.call_args.args[0])
+    for kept in (
+        "<transcript",
+        "<context>",
+        "transcript chatter",
+        "<introduced>",
+        "<before_edit>",
+        "<after_edit>",
+        "<pending_tool_call>",
+        "<quick_verdict>",
+    ):
+        assert kept in asked
 
 
 def test_a_gate_allows_when_jev_says_no(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

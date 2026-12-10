@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 from typing import ClassVar
 
 from captain_hook import (
@@ -10,6 +11,7 @@ from captain_hook import (
     Clause,
     CustomCondition,
     Event,
+    ExitPlanModeCall,
     FileFixture,
     InPlanMode,
     Input,
@@ -26,6 +28,7 @@ from captain_hook import (
     nudge,
 )
 from captain_hook.builtin_packs.general.hooks._sessions import drive_states
+from captain_hook.contexts import UserMessages
 
 THINKING_MISFIRES = (
     "Thinking it through more, the deploy applies the stack at the dev commit, so this addon update is likely just "
@@ -379,6 +382,16 @@ nudge(
 )
 
 
+@dataclass(frozen=True, slots=True)
+class SubmittedPlan:
+    tag: str = "plan"
+    required: bool = True
+
+    def content(self, evt: BaseHookEvent) -> str | None:
+        call = evt.as_input(ExitPlanModeCall)
+        return call.plan or None if call is not None else None
+
+
 llm_nudge(
     """You are a senior engineer. Another engineer ("the agent") just submitted a plan via
 ExitPlanMode. You are running in agent mode in the project's working directory, with read
@@ -433,6 +446,7 @@ decided it) in `reasoning`.""",
         "failure impossible instead of catching, retrying, or suppressing it."
     ),
     only_if=[Tool("ExitPlanMode")],
+    contexts=[UserMessages(last=0, required=False), SubmittedPlan()],
     events=Event.PostToolUse,
     max_fires=1,
 )

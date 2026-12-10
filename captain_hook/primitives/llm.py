@@ -14,7 +14,7 @@ from pydantic import BaseModel, ValidationError
 
 from captain_hook.app import on
 from captain_hook.context import decision_prompt, is_context_overflow, is_unsupported_model
-from captain_hook.contexts import apply_contexts, with_defaults
+from captain_hook.contexts import apply_contexts, attach_defaults, bind_budget
 from captain_hook.primitives.nudge import DEFAULT_FIRES
 from captain_hook.prompt import Prompt, render_template
 from captain_hook.signals import extract_signal_context, resolve_signals, transcript_texts
@@ -184,6 +184,19 @@ def verdict_state(transcript: str, evidence: Prompt) -> str:
     return f"…(-{len(state) - VERDICT_STATE_CHARS}ch){state[-VERDICT_STATE_CHARS:]}"
 
 
+def jev_state(
+    prompt_contexts: Sequence[tuple[str, str]],
+    hook_blocks: Prompt,
+    *,
+    signal_context: str = "",
+    diff_text: str | None = None,
+    root_excerpt: str = "",
+) -> str:
+    evidence = Prompt(contexts=tuple(prompt_contexts)).context("context", signal_context or None)
+    evidence = Prompt(contexts=(*evidence.contexts, *hook_blocks.contexts)).context("diff", diff_text)
+    return verdict_state(root_excerpt, evidence)
+
+
 def needs_text(message: str | Callable[[Any], str], response_model: type[BaseModel]) -> bool:
     return isinstance(message, str) and any(
         f"{{{name}}}" in message for name, info in response_model.model_fields.items() if info.annotation is str
@@ -227,10 +240,12 @@ def llm_evaluate[M: BaseModel](
     :data:`LLM_RETRY_FLOOR_SECONDS`, since a retry clamped to the seconds left cannot finish.
     ``backend="jev"``, the default, sends a categorical ``response_model`` (see
     :func:`verdict_questions`) to TypeSafe Jev instead: the prompt becomes each question's
-    instructions and the transcript windows, contexts, and diff its state, with no tools, no
-    validation retries, and ``specialty``/``model``/``agent`` unused. Jev's timeout, rejection, or
-    missing key raises like a failed LLM call, and a question Jev refuses returns ``None`` like a
-    skip. ``backend="llm"`` always asks the LLM, as does any ``response_model`` Jev cannot answer.
+    instructions and only the fields the hook names — explicit ``contexts``, matched ``signals``,
+    ``diff``, and ``root_excerpt`` — become its state, with no transcript window, no implicit
+    5-text ``<context>``, no ambient default contexts, no tools, no validation retries, and
+    ``specialty``/``model``/``agent`` unused. Jev's timeout, rejection, or missing key raises like
+    a failed LLM call, and a question Jev refuses returns ``None`` like a skip. ``backend="llm"``
+    always asks the LLM, as does any ``response_model`` Jev cannot answer.
     ``escalate`` judges in two stages: Jev decides every categorical field first (see
     :func:`verdict_questions` with ``defaults=True``, so any other field needs a default), and only a
     verdict ``escalate`` returns true for goes on to the LLM, whose prompt carries Jev's answer as a
@@ -252,37 +267,46 @@ def llm_evaluate[M: BaseModel](
     if when is not None and not when(evt):
         return None
 
-    if sig := resolve_signals(signals):
+    sig = resolve_signals(signals)
+    if sig:
         if not (contributing_texts := matched_signals(evt, sig, hook)):
             return None
-    elif contexts and when is None:
-        contributing_texts = []
+        signal_context = clip(
+            "\n".join(line for text in contributing_texts for line in extract_signal_context(sig.patterns, text)),
+            max_context,
+        )
     else:
-        contributing_texts = transcript_texts(evt, 5)
+        signal_context = ""
 
-    context = clip(
-        "\n".join(
-            [line for text in contributing_texts for line in extract_signal_context(sig.patterns, text)]
-            if sig
-            else contributing_texts
-        ),
-        max_context,
-    )
-
-    base = (prompt if isinstance(prompt, Prompt) else Prompt().system(prompt)).context("context", context or None)
-    if (built := apply_contexts(base, evt, with_defaults(contexts, budget), max_len=max_context)) is None:
+    prompt_obj = prompt if isinstance(prompt, Prompt) else Prompt().system(prompt)
+    if (hook_blocks := apply_contexts(Prompt(), evt, bind_budget(contexts, budget), max_len=max_context)) is None:
         return None
 
     diff_text = evt.ctx.diff("uncommitted" if diff is True else diff) if diff else None
     if diff and not (diff_text or "").strip():
         return None
 
-    instructions = str(Prompt(system_text=built.system_text, ask_text=built.ask_text))
+    instructions = str(Prompt(system_text=prompt_obj.system_text, ask_text=prompt_obj.ask_text))
     excerpt = root_excerpt(evt) if root_excerpt else ()
 
-    def ask(asked: Prompt) -> M | str | None:
+    def llm_prompt(note: str | None = None) -> Prompt:
+        if sig:
+            llm_context = signal_context
+        elif contexts and when is None:
+            llm_context = ""
+        else:
+            llm_context = clip("\n".join(transcript_texts(evt, 5)), max_context)
+        llm_base = prompt_obj.context("context", llm_context or None)
+        with_hook = Prompt(
+            system_text=llm_base.system_text,
+            contexts=(*llm_base.contexts, *hook_blocks.contexts),
+            ask_text=llm_base.ask_text,
+        )
+        return attach_defaults(with_hook, evt, contexts, budget, max_len=max_context).context("quick_verdict", note)
+
+    def ask(note: str | None = None) -> M | str | None:
         dispatched = evt.ctx.assemble_prompt(
-            asked.context("diff", diff_text),
+            llm_prompt(note).context("diff", diff_text),
             (),
             {},
             transcript=transcript,
@@ -326,15 +350,13 @@ def llm_evaluate[M: BaseModel](
         and response_model is not None
         and verdict_questions(instructions, response_model, defaults=escalate is not None) is not None
     ):
-        state = verdict_state(
-            evt.ctx.transcript_evidence(
-                transcript=transcript,
-                tool_results=tool_results,
-                budget=budget,
-                root_transcript=root_transcript,
-                root_excerpt=excerpt,
-            ),
-            built.context("diff", diff_text),
+        excerpt_block = evt.ctx.root_excerpt_block(excerpt, tool_results=tool_results, budget=budget) if excerpt else ""
+        state = jev_state(
+            prompt_obj.contexts,
+            hook_blocks,
+            signal_context=signal_context,
+            diff_text=diff_text,
+            root_excerpt=excerpt_block,
         )
         if escalate is None:
             return evt.ctx.decide_verdict(
@@ -346,10 +368,10 @@ def llm_evaluate[M: BaseModel](
             state,
             response_model,
             escalate,
-            lambda note: ask(built.context("quick_verdict", note)),
+            ask,
             evidence=evidence,
         )
-    return ask(built)
+    return ask()
 
 
 def quick_note(verdict: BaseModel, fields: Iterable[str]) -> str:
@@ -570,13 +592,15 @@ def llm_gate(
     ``{identifier}`` substitutes, every other brace stays literal), or a callable taking the verdict.
 
     TypeSafe Jev answers by default, in about a tenth of a second and without tools: the prompt
-    becomes the instructions of one question per verdict field, and the transcript window,
-    contexts, and diff become its state. ``agent``, ``specialty``, and ``model`` apply only to
-    the LLM. Under Jev, ``reasoning`` holds a one-line summary of the answer, so a ``message``
-    that shows the model's own words needs the LLM. A ``{reasoning}`` template judges in two
-    stages on its own: Jev decides, and only a verdict that fires goes on to the LLM, which reads
-    Jev's answer and writes the verdict the message shows. A callable that reads ``reasoning``
-    asks for the same with ``escalate=lambda r: r.block``, and ``backend="llm"`` skips Jev.
+    becomes the instructions of one question per verdict field, and only the fields the hook names
+    — explicit ``contexts``, matched ``signals``, and ``diff`` — become its state, with no
+    transcript window, no implicit 5-text ``<context>``, and no ambient default contexts.
+    ``agent``, ``specialty``, and ``model`` apply only to the LLM. Under Jev, ``reasoning`` holds
+    a one-line summary of the answer, so a ``message`` that shows the model's own words needs the
+    LLM. A ``{reasoning}`` template judges in two stages on its own: Jev decides, and only a
+    verdict that fires goes on to the LLM, which reads Jev's answer and writes the verdict the
+    message shows. A callable that reads ``reasoning`` asks for the same with
+    ``escalate=lambda r: r.block``, and ``backend="llm"`` skips Jev.
 
     Defaults are tuned for the common case: ``agent=True`` and ``transcript=True``
     so the gate has tool access and a recent transcript window (the path lets the agent
@@ -706,13 +730,15 @@ def llm_nudge(
     ``{identifier}`` substitutes, every other brace stays literal), or a callable taking the verdict.
 
     TypeSafe Jev answers by default, in about a tenth of a second and without tools: the prompt
-    becomes the instructions of one question per verdict field, and the transcript window,
-    contexts, and diff become its state. ``agent``, ``specialty``, and ``model`` apply only to
-    the LLM. Under Jev, ``reasoning`` holds a one-line summary of the answer, so a ``message``
-    that shows the model's own words needs the LLM. A ``{reasoning}`` template judges in two
-    stages on its own: Jev decides, and only a verdict that fires goes on to the LLM, which reads
-    Jev's answer and writes the verdict the message shows. A callable that reads ``reasoning``
-    asks for the same with ``escalate=lambda r: r.fire``, and ``backend="llm"`` skips Jev.
+    becomes the instructions of one question per verdict field, and only the fields the hook names
+    — explicit ``contexts``, matched ``signals``, and ``diff`` — become its state, with no
+    transcript window, no implicit 5-text ``<context>``, and no ambient default contexts.
+    ``agent``, ``specialty``, and ``model`` apply only to the LLM. Under Jev, ``reasoning`` holds
+    a one-line summary of the answer, so a ``message`` that shows the model's own words needs the
+    LLM. A ``{reasoning}`` template judges in two stages on its own: Jev decides, and only a
+    verdict that fires goes on to the LLM, which reads Jev's answer and writes the verdict the
+    message shows. A callable that reads ``reasoning`` asks for the same with
+    ``escalate=lambda r: r.fire``, and ``backend="llm"`` skips Jev.
 
     Defaults are tuned for the common case: ``agent=True`` and ``transcript=True``
     so the nudge has tool access and a recent transcript window (the path lets the agent

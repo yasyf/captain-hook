@@ -423,12 +423,33 @@ def prose_before(events: Sequence[object], tool_use_id: str | None) -> str | Non
     return "\n\n".join(reversed(texts)).strip() or None
 
 
-def with_defaults(contexts: Sequence[PromptContext], budget: Budget | None = None) -> tuple[PromptContext, ...]:
-    defaults: tuple[PromptContext, ...] = (BeforeEdit(), AfterEdit(), PendingToolCall())
+def bind_budget(contexts: Sequence[PromptContext], budget: Budget | None = None) -> tuple[PromptContext, ...]:
     return tuple(
-        replace(c, budget=budget) if isinstance(c, PendingToolCall) and c.budget is None else c
-        for c in (*contexts, *(d for d in defaults if not any(isinstance(c, type(d)) for c in contexts)))
+        replace(c, budget=budget) if isinstance(c, PendingToolCall) and c.budget is None else c for c in contexts
     )
+
+
+def missing_defaults(contexts: Sequence[PromptContext], budget: Budget | None = None) -> tuple[PromptContext, ...]:
+    defaults: tuple[PromptContext, ...] = (BeforeEdit(), AfterEdit(), PendingToolCall(budget=budget))
+    return tuple(d for d in defaults if not any(isinstance(c, type(d)) for c in contexts))
+
+
+def with_defaults(contexts: Sequence[PromptContext], budget: Budget | None = None) -> tuple[PromptContext, ...]:
+    return (*bind_budget(contexts, budget), *missing_defaults(contexts, budget))
+
+
+def attach_defaults(
+    prompt: Prompt,
+    evt: BaseHookEvent,
+    contexts: Sequence[PromptContext],
+    budget: Budget | None = None,
+    *,
+    max_len: int = 2000,
+) -> Prompt:
+    for c in missing_defaults(contexts, budget):
+        text = c.content(evt)
+        prompt = prompt.context(c.tag, text and clip(text, max_len))
+    return prompt
 
 
 def apply_contexts(

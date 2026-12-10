@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from cc_transcript.render import Budget, render_tool_call
+
 from captain_hook import (
     Agent,
     Allow,
@@ -143,6 +145,20 @@ class DelegatedSpawn:
             return None
         model = call.model or self.unpinned_note
         return f"model: {model}\nagent_type: {call.agent_type or '(default)'}\nprompt:\n{call.prompt}"
+
+
+@dataclass(frozen=True, slots=True)
+class BrowserRun:
+    """Gating context: the turn's browser call count and the call that just ran."""
+
+    tag: str = "browser_run"
+    required: bool = True
+
+    def content(self, evt: BaseHookEvent) -> str | None:
+        return (
+            f"browser calls this turn: {turn_browser_call_count(evt)}\n"
+            f"current call: {render_tool_call(evt.input, budget=Budget())}"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,6 +405,7 @@ llm_nudge(
     ],
     skip_if=[FromSubagent(), LambdaCondition(drives_as_a_lane)],
     when=lambda evt: turn_browser_call_count(evt) >= SUSTAINED_BROWSER_CALLS,
+    contexts=[BrowserRun()],
     max_fires=1,
     agent=False,
     transcript=True,
