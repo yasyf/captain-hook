@@ -391,6 +391,27 @@ def test_dedicated_snapshot_frame_bound_does_not_change_event_bound():
     assert read_message(io.BytesIO(output.getvalue()))["large"] == "x" * MAX_SNAPSHOT_FRAME
 
 
+def test_a_utf8_snapshot_reply_within_the_wire_bound_keeps_the_transport_open(transport):
+    import struct
+
+    observed = []
+
+    def dispatch(request):
+        observed.append(CURRENT_CLIENT.get().call("stats")["reason"])
+        return EventResponse(), None
+
+    service, host, incoming, outgoing, _ = transport(dispatch, max_workers=1)
+    write_message(outgoing, event(41))
+    reply = snapshot_reply(read_message(incoming))
+    reply["snapshot"]["response"]["reason"] = (text := "é" * 180_000)
+    payload = json.dumps(reply, ensure_ascii=False, separators=(",", ":")).encode()
+    assert len(payload) <= MAX_SNAPSHOT_FRAME < len(json.dumps(reply, separators=(",", ":")).encode())
+    host.sendall(struct.pack(">I", len(payload)) + payload)
+    assert read_message(incoming)["op"] == "result"
+    assert observed == [text]
+    assert not service._snapshot_closed
+
+
 def test_one_cancelled_reverse_request_does_not_cancel_another(transport):
     service, _, incoming, outgoing, _ = transport(lambda _: (EventResponse(), None))
     first_done = Future()
