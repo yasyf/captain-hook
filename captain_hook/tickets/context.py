@@ -34,7 +34,7 @@ from cc_transcript.tools import AskUserQuestionResult, parse_tool_result
 
 from captain_hook.tickets.records import Answer, Evidence, Proposal
 from captain_hook.transcripts import LazyTranscript, root_excerpt
-from captain_hook.turn import prompt_origin
+from captain_hook.turn import text_envelope
 from captain_hook.util import reqenv
 
 if TYPE_CHECKING:
@@ -62,7 +62,6 @@ CARD_TAP = re.compile(
 )
 VERDICTS = {"approved": "", "rejected": ""}
 OPTION_NUMBER = re.compile(r"\s*(\d+)\b")
-OWNER_ORIGINS = frozenset({"typed", "queued", "slack_dm", "slack_tap"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,7 +99,7 @@ def call_id(evt: BaseHookEvent) -> str:
 
 def machine_written(text: str, markers: Sequence[str] = ()) -> bool:
     """Whether a prompt is a harness envelope or carries a tool's marker, so it is never the user's words."""
-    return prompt_origin(text) not in OWNER_ORIGINS or any(marker in text for marker in markers)
+    return text_envelope(text) is not None or any(marker in text for marker in markers)
 
 
 def squeezed(text: str) -> str:

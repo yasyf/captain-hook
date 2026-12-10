@@ -11,6 +11,7 @@ from cc_transcript.parser import parse_event
 from captain_hook import prompt_origin
 from captain_hook.tickets.context import machine_written
 from captain_hook.turn import PromptOrigin
+from captain_hook.util import reqenv
 
 FIXTURES_PATH = Path(__file__).parent / "fixtures" / "prompt_origin.json"
 CASES: list[dict[str, Any]] = json.loads(FIXTURES_PATH.read_text())
@@ -67,7 +68,7 @@ def test_prompt_origin(monkeypatch: pytest.MonkeyPatch, case: dict[str, Any]) ->
             "</channel>",
             (),
             {},
-            False,
+            True,
             id="slack-dm",
         ),
         pytest.param(
@@ -77,7 +78,7 @@ def test_prompt_origin(monkeypatch: pytest.MonkeyPatch, case: dict[str, Any]) ->
             "</channel>",
             (),
             {},
-            False,
+            True,
             id="slack-dm-ended-thread-owner",
         ),
         pytest.param(
@@ -96,7 +97,7 @@ def test_prompt_origin(monkeypatch: pytest.MonkeyPatch, case: dict[str, Any]) ->
             "</channel>",
             (),
             {},
-            False,
+            True,
             id="slack-tap",
         ),
         pytest.param(
@@ -189,7 +190,7 @@ def test_prompt_origin(monkeypatch: pytest.MonkeyPatch, case: dict[str, Any]) ->
             "Run the nightly job.",
             (),
             {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"},
-            True,
+            False,
             id="sdk-brief",
         ),
         pytest.param(
@@ -211,3 +212,21 @@ def test_machine_written(
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     assert machine_written(text, markers) is expected
+
+
+def test_machine_written_headless_judges_envelope_only() -> None:
+    overrides = reqenv.RequestOverrides(
+        env={"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"},
+        cwd="/work",
+        client_ppid=17,
+        session_id="sess",
+    )
+    with reqenv.use_request(overrides):
+        assert reqenv.is_headless()
+        assert machine_written("Ship the release.") is False
+        cross_session = (
+            '<cross-session-message from="uds:/tmp/example.sock" from-name="worker-b" from-mode="bypass">\n'
+            "Placeholder.\n"
+            "</cross-session-message>"
+        )
+        assert machine_written(cross_session) is True
