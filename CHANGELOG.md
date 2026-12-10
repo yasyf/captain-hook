@@ -36,6 +36,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Prompt origin propagation from Claude Code to `UserPromptSubmit` hooks.** The `captain-hook`
+  plugin now ships a `prompt.submit` hooks module (`captain_hook/hooks/prompt_origin.ts`, declared
+  under `modules` in `captain_hook/hooks/hooks.json`) that keeps the session's last 32 prompt
+  origins newest-last (`kind`, `server` for `channel`, `isMeta`, first 200 characters of text, and
+  write timestamp) in a per-session marker file under `CLAUDE_PLUGIN_DATA`, written via
+  `$.fs.write`'s `ifVersion` compare-and-set with one retry before calling `next(e)` unchanged.
+  `UserPromptSubmitEvent.harness_origin` returns a typed `HarnessOrigin` (`kind`, `via`, `server`)
+  preferring a native payload `source` (normalizing `loop_wakeup` and `schedule_wakeup` to
+  `scheduled-trigger` and `user` to `composer`), then scanning captain-hook's per-session marker
+  file newest-first for the first prefix-matching marker written within the last hour, or `None`
+  when unknown.
 - **Plugins loaded with `--plugin-dir` load their `capt-hook/` packs automatically.** Captain Hook now reads the nearest `claude` ancestor's argument vector with real argument boundaries (`KERN_PROCARGS2` on macOS, `/proc/<pid>/cmdline` on Linux), resolves repeated, `--plugin-dir=`, relative, and space-containing paths once per session, and loads each directory shipping a `capt-hook/` pack as `<name>@inline` scoped to that session. An inline pack overrides an installed pack of the same plugin name so hooks load once, and two sessions sharing a root keep independent pack sets and registries.
 - **A session can name the only packs it loads.** `CAPT_HOOK_PACKS`, `os.pathsep`-separated enabled plugin ids or absolute plugin directories (such as one loaded with `--plugin-dir`), limits a session to those packs plus the mandatory session guards of the `general` builtin: no other builtin, no other plugin's pack and no repo `.claude/hooks`. cc-unichat sets it so its agent runs get only their own hooks and the cc-notes answers.
 - **`tree_lines` scans a session's whole transcript history across root and lanes.** Exported from `captain_hook` beside `register_transcript`, `tree_lines(evt, *needles)` streams the root transcript and each lane file under `subagents/`, parses only lines holding every needle (raw or JSON-escaped), and caches per file by `(size, mtime_ns)`. Tail-bound `evt.ctx.t` stays the default; `tree_lines` serves async hooks and one-time passes that must see events older than `HOOK_TAIL_BYTES`.

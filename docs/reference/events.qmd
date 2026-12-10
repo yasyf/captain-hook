@@ -27,7 +27,7 @@ can block.
 | `PermissionRequest` | `PermissionRequestEvent` | When a permission dialog would be shown | `permission_suggestions`, `agent_type`, plus the tool accessors `tool_name`, `cmd`, `file`, … | **Yes** — answer the dialog with allow, deny, or rewrite |
 | `PostToolUse` | `PostToolUseEvent` | After a tool succeeds | `tool_name`, `command`, `file`, `content`, `tool_response` | No — advisory |
 | `PostToolUseFailure` | `PostToolUseFailureEvent` | After a tool fails | `tool_name`, `error`, `is_interrupt` | No — advisory |
-| `UserPromptSubmit` | `UserPromptSubmitEvent` | When the user submits a prompt | `user_prompt` | No — advisory |
+| `UserPromptSubmit` | `UserPromptSubmitEvent` | When the user submits a prompt | `user_prompt`, `harness_origin` | No — advisory |
 | `Stop` | `StopEvent` | When the agent is about to stop | `stop_hook_active`, `background_tasks`, `session_crons` | **Yes** — force-continue |
 | `SubagentStop` | `SubagentStopEvent` | When a subagent finishes | `agent_type`, `background_tasks`, `session_crons` | **Yes** — force-continue |
 | `SubagentStart` | `SubagentStartEvent` | When a subagent launches | `agent_type` | No — advisory |
