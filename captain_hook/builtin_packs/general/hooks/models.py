@@ -107,10 +107,13 @@ def prose_deliverable_sentences(text: str) -> list[str]:
         "slack post",
     )
     writing = Phrase(*WRITING_VERBS)
-    if not (matched := nlp_scan([Clause(noun=artifact, verb=writing)], text)):
-        return []
-    negated = set(nlp_scan([Clause(noun=artifact, verb=writing, negated=True)], text))
-    return [s for s in matched if s not in negated]
+    out: list[str] = []
+    for block in re.split(r"\n{2,}|\n(?=\s*(?:[-*#]|\d+\.))", text):
+        if not block.strip() or not (matched := nlp_scan([Clause(noun=artifact, verb=writing)], block)):
+            continue
+        negated = set(nlp_scan([Clause(noun=artifact, verb=writing, negated=True)], block))
+        out.extend(s for s in matched if s not in negated)
+    return out
 
 
 def browser_calls(
@@ -176,18 +179,22 @@ class InlineEdit:
 
 @dataclass(frozen=True, slots=True)
 class ProseSpawn(DelegatedSpawn):
-    """Gating context: the pending spawn, present only when its prompt asks to produce a prose artifact."""
+    """Gating context: the pending spawn's route and matched prose sentences."""
 
     unpinned_note: str = "(none — an unpinned subagent runs opus)"
 
     def content(self, evt: BaseHookEvent) -> str | None:
-        # WORKAROUND: zero-arg super() breaks under @dataclass(slots=True), which rebuilds the class.
-        if (base := DelegatedSpawn.content(self, evt)) is None or (call := evt.as_input(TaskCall)) is None:
+        if (call := evt.as_input(TaskCall)) is None or not call.prompt:
             return None
-        if not (sentences := prose_deliverable_sentences((call.prompt or "")[:WORKFLOW_SCRIPT_CAP])):
+        if not (sentences := prose_deliverable_sentences(call.prompt[:WORKFLOW_SCRIPT_CAP])):
             return None
+        model = call.model or self.unpinned_note
         matched = "\n".join(f"  {s[:300]}" for s in sentences)
-        return f"{base}\n\nsentences the prose prefilter matched:\n{matched}"
+        return (
+            f"model: {model}\n"
+            f"agent_type: {call.agent_type or '(default)'}\n"
+            f"sentences the prose prefilter matched:\n{matched}"
+        )
 
 
 hook(
@@ -236,7 +243,6 @@ llm_nudge(
     max_fires=1,
     agent=False,
     transcript=False,
-    max_context=16_000,
     tests={
         Input(model="sonnet", prompt="Write the README quickstart for this repo"): Warn(pattern="gemini-4-argon"),
         Input(model="haiku", prompt="update the CHANGELOG entry for the fix"): Warn(),

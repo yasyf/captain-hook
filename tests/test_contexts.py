@@ -462,6 +462,20 @@ class TestProseSpawn:
         assert content.startswith("model: sonnet\n")
         assert "sentences the prose prefilter matched:\n  write the README quickstart" in content
 
+    def test_omits_full_spawn_brief(self) -> None:
+        brief = "Background context: " + ("detail " * 800) + "\n\nWrite the README quickstart for this repo."
+        evt = mock_tool_event("Task", tool_input={"prompt": brief, "model": "sonnet", "subagent_type": "general"})
+        content = ProseSpawn().content(evt)
+        assert content is not None
+        assert "Background context:" not in content
+        assert "prompt:" not in content
+        assert content == (
+            "model: sonnet\n"
+            "agent_type: general\n"
+            "sentences the prose prefilter matched:\n"
+            "  write the README quickstart for this repo."
+        )
+
     def test_non_prose_prompt_yields_none(self) -> None:
         evt = mock_tool_event("Task", tool_input={"prompt": "update the retry backoff config", "model": "opus"})
         assert ProseSpawn().content(evt) is None
