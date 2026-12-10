@@ -12,9 +12,13 @@ record a ruling and act on it.
 from __future__ import annotations
 
 import json
+import os
+import pwd
 import re
+import sqlite3
 import subprocess
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cache, cached_property
@@ -43,6 +47,8 @@ REPLIED_SHOWN = 400
 RULINGS_TIMEOUT = 5
 CCN_NOT_FOUND = 3
 PRESENT = "cc-present"
+PRESENT_DIR = ".cc-present"
+INTERACT_NAMESPACE = "cc-interact-v1"
 REPLACED = "an instruction the user typed while rejecting the agent's call"
 QUESTION_TOOL = "AskUserQuestion"
 CARD_SERVER = "plugin:cc-slack:cc-slack"
@@ -371,7 +377,28 @@ def card_answer(payload: dict[str, Any], at: datetime | None) -> Answer | None:
     )
 
 
+def present_state_db() -> Path:
+    base = reqenv.getenv("DAEMONKIT_HOME") or pwd.getpwuid(os.getuid()).pw_dir
+    return Path(base) / PRESENT_DIR / INTERACT_NAMESPACE / "state.db"
+
+
+def has_board(tree: str) -> bool:
+    if not (session := tree.strip()) or not (db := present_state_db()).is_file():
+        return False
+    try:
+        with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True, timeout=0.05)) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM subjects WHERE session_id = ? AND scope = ? LIMIT 1",
+                (session, PRESENT),
+            ).fetchone()
+            return row is not None
+    except sqlite3.OperationalError:
+        return True
+
+
 def board_state(tree: str, cwd: Path | None) -> dict[str, Any]:
+    if not has_board(tree):
+        return {}
     argv = [PRESENT, "outcomes", "--all", "--session", tree]
     try:
         done = subprocess.run(

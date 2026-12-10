@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from itertools import count
 from pathlib import Path
@@ -194,11 +194,16 @@ def stubbed_commands(commands: dict[str, str | tuple[int, str]] | None) -> Itera
             kwargs["checkpoint"] = None
         return real_cli(args, **kwargs)
 
-    with (
-        mock.patch.object(subprocess, "run", run),
-        mock.patch.object(proc, "run_cli", run_cli),
-        mock.patch.object(orca_socket, "call", side_effect=orca_socket.OrcaUnavailable),
-    ):
+    with ExitStack() as stack:
+        stack.enter_context(mock.patch.object(subprocess, "run", run))
+        stack.enter_context(mock.patch.object(proc, "run_cli", run_cli))
+        stack.enter_context(mock.patch.object(orca_socket, "call", side_effect=orca_socket.OrcaUnavailable))
+        board_probe = ("cc-present", "outcomes", "--all", "--session")
+        if any(
+            board_probe[: len(prefix)] == prefix or prefix[: len(board_probe)] == board_probe
+            for prefix, _ in prefixes
+        ):
+            stack.enter_context(mock.patch("captain_hook.tickets.context.has_board", return_value=True))
         yield
 
 
