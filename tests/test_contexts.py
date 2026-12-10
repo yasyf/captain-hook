@@ -474,14 +474,14 @@ class TestProseDeliverableSentences:
 
 
 class TestProseSpawn:
-    def test_prose_ask_renders_matched_sentences(self) -> None:
+    def test_prose_ask_renders_matched_paragraphs(self) -> None:
         evt = mock_tool_event(
             "Task", tool_input={"prompt": "Write the README quickstart for this repo", "model": "sonnet"}
         )
         content = ProseSpawn().content(evt)
         assert content is not None
         assert content.startswith("model: sonnet\n")
-        assert "sentences the prose prefilter matched:\n  write the README quickstart" in content
+        assert "paragraphs the prose prefilter matched:\nWrite the README quickstart" in content
 
     def test_omits_full_spawn_brief(self) -> None:
         brief = "Background context: " + ("detail " * 800) + "\n\nWrite the README quickstart for this repo."
@@ -493,8 +493,25 @@ class TestProseSpawn:
         assert content == (
             "model: sonnet\n"
             "agent_type: general\n"
-            "sentences the prose prefilter matched:\n"
-            "  write the README quickstart for this repo."
+            "paragraphs the prose prefilter matched:\n"
+            "Write the README quickstart for this repo."
+        )
+
+    def test_keeps_code_spans_and_handoff_context_verbatim_up_to_600_chars(self) -> None:
+        first = (
+            "Write the guide in `docs/guide.md` as rough notes only; "
+            "the main session owns the final prose and will send the message."
+        )
+        long_block = "Write the README section: " + ("x" * 700)
+        brief = f"Unmatched setup notes.\n\n{first}\n\n{long_block}"
+        evt = mock_tool_event("Task", tool_input={"prompt": brief, "model": "opus", "subagent_type": "general"})
+        content = ProseSpawn().content(evt)
+        assert content == (
+            "model: opus\n"
+            "agent_type: general\n"
+            "paragraphs the prose prefilter matched:\n"
+            f"{first}\n\n"
+            f"{long_block[:600]}"
         )
 
     def test_non_prose_prompt_yields_none(self) -> None:

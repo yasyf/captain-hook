@@ -59,6 +59,7 @@ WRITING_VERBS = (
 INLINE_EDIT_MIN_CHARS = 400
 SUSTAINED_BROWSER_CALLS = 5
 BROWSER_DRIVER = re.compile(r"(?i)\b(agent-browser|playwright)\b")
+PROSE_BLOCK_SPLIT = re.compile(r"\n{2,}|\n(?=\s*(?:[-*#]|\d+\.))")
 SOURCE_FILE_GLOBS = tuple(
     pattern for language, patterns in LANG_GLOBS.items() if language != "md" for pattern in patterns
 )
@@ -108,12 +109,21 @@ def prose_deliverable_sentences(text: str) -> list[str]:
     )
     writing = Phrase(*WRITING_VERBS)
     out: list[str] = []
-    for block in re.split(r"\n{2,}|\n(?=\s*(?:[-*#]|\d+\.))", text):
+    for block in PROSE_BLOCK_SPLIT.split(text):
         if not block.strip() or not (matched := nlp_scan([Clause(noun=artifact, verb=writing)], block)):
             continue
         negated = set(nlp_scan([Clause(noun=artifact, verb=writing, negated=True)], block))
         out.extend(s for s in matched if s not in negated)
     return out
+
+
+def prose_deliverable_blocks(text: str) -> list[str]:
+    """Raw paragraphs or list items matching a prose ask, keeping paths, code spans, and cues verbatim."""
+    return [
+        stripped
+        for block in PROSE_BLOCK_SPLIT.split(text)
+        if (stripped := block.strip()) and prose_deliverable_sentences(stripped)
+    ]
 
 
 def browser_calls(
@@ -179,21 +189,21 @@ class InlineEdit:
 
 @dataclass(frozen=True, slots=True)
 class ProseSpawn(DelegatedSpawn):
-    """Gating context: the pending spawn's route and matched prose sentences."""
+    """Gating context: the pending spawn's route and matched prose paragraphs."""
 
     unpinned_note: str = "(none — an unpinned subagent runs opus)"
 
     def content(self, evt: BaseHookEvent) -> str | None:
         if (call := evt.as_input(TaskCall)) is None or not call.prompt:
             return None
-        if not (sentences := prose_deliverable_sentences(call.prompt[:WORKFLOW_SCRIPT_CAP])):
+        if not (blocks := prose_deliverable_blocks(call.prompt[:WORKFLOW_SCRIPT_CAP])):
             return None
         model = call.model or self.unpinned_note
-        matched = "\n".join(f"  {s[:300]}" for s in sentences)
+        matched = "\n\n".join(block[:600] for block in blocks)
         return (
             f"model: {model}\n"
             f"agent_type: {call.agent_type or '(default)'}\n"
-            f"sentences the prose prefilter matched:\n{matched}"
+            f"paragraphs the prose prefilter matched:\n{matched}"
         )
 
 
