@@ -4,20 +4,10 @@ name: Documentation
 env:
   GD_BUILD_TIMEOUT: "360"
 
-# Push and PR take the same paths: a merge that touches none of what the site is built from
-# (Go, tests, CI) has nothing to rebuild or republish.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "docs/**"
-      - "captain_hook/**"
-      - "great-docs.yml"
-      - "pyproject.toml"
-      - "README.md"
-      - ".github/workflows/docs.yml"
   pull_request:
+    types: [opened, synchronize, reopened, closed]
     paths:
       - "docs/**"
       - "captain_hook/**"
@@ -27,11 +17,12 @@ on:
       - ".github/workflows/docs.yml"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   build-docs:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -102,7 +93,7 @@ jobs:
   publish-docs:
     needs: build-docs
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     permissions:
       pages: write
       id-token: write
