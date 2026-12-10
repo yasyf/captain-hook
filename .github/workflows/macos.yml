@@ -32,7 +32,7 @@ jobs:
     needs: first-monday
     if: >-
       ${{ !cancelled() && (needs.first-monday.outputs.due == 'true'
-      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
       || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos')
       && (github.event.action != 'labeled' || github.event.label.name == 'macos'))) }}
     runs-on: macos-15
@@ -51,7 +51,7 @@ jobs:
     needs: first-monday
     if: >-
       ${{ !cancelled() && (needs.first-monday.outputs.due == 'true'
-      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
       || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos')
       && (github.event.action != 'labeled' || github.event.label.name == 'macos'))) }}
     runs-on: macos-15-intel
@@ -82,7 +82,7 @@ jobs:
     needs: first-monday
     if: >-
       ${{ !cancelled() && (needs.first-monday.outputs.due == 'true'
-      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
       || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos')
       && (github.event.action != 'labeled' || github.event.label.name == 'macos'))) }}
     runs-on: macos-15-intel
