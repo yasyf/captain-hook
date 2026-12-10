@@ -1219,6 +1219,39 @@ class TestDiff:
         assert "README.md" in out
         assert "init" in out  # commit message from `git show`
 
+    def test_changed_only_uses_zero_context_and_drops_unchanged_lines(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from captain_hook.context import changed_diff_lines
+
+        captured: list[list[str]] = []
+        raw = (
+            "diff --git a/src/app.py b/src/app.py\n"
+            "index 1111111..2222222 100644\n"
+            "--- a/src/app.py\n"
+            "+++ b/src/app.py\n"
+            "@@ -1,5 +1,5 @@\n"
+            " unchanged_before\n"
+            "-old_line\n"
+            "+new_line\n"
+            " unchanged_after\n"
+        )
+
+        def fake(args: list[str], **kwargs: Any) -> str:
+            captured.append(args)
+            return raw
+
+        ctx = make_ctx_in(tmp_path, monkeypatch)
+        with patch("spawnllm.proc.run_cli", side_effect=fake):
+            out = ctx.diff(changed_only=True)
+
+        assert captured == [["git", "diff", "-U0", "--no-color", "--no-ext-diff"]]
+        assert out == changed_diff_lines(raw)
+        assert out is not None
+        assert "-old_line" in out and "+new_line" in out
+        assert "unchanged_before" not in out and "unchanged_after" not in out
+        assert "index 1111111" not in out
+
 
 class TestRepoRoot:
     def test_uses_configured_project_root(self, tmp_path: Path) -> None:

@@ -21,6 +21,7 @@ llm_nudge(
         "Run `git diff` and fix the issue."
     ),
     diff=True,
+    transcript=False,
     only_if=[EditedSource()],
     events=Event.Stop,
     max_fires=1,

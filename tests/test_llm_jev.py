@@ -265,6 +265,41 @@ def test_jev_state_sends_only_named_fields_while_escalated_llm_keeps_full_prompt
         assert kept in asked
 
 
+def test_jev_diff_sends_only_changed_lines_without_transcript_or_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = jev_calls(monkeypatch, decided({"fire": BinaryAnswer(0.9, 0.8)}))
+    ctx = jev_ctx(tmp_path, text="transcript chatter")
+    raw_diff = (
+        "diff --git a/src/app.py b/src/app.py\n"
+        "index 1111111..2222222 100644\n"
+        "--- a/src/app.py\n"
+        "+++ b/src/app.py\n"
+        "@@ -1,5 +1,5 @@\n"
+        " unchanged_before\n"
+        "-old_line\n"
+        "+new_line\n"
+        " unchanged_after\n"
+    )
+    monkeypatch.setattr(ctx, "diff", MagicMock(return_value=raw_diff))
+    llm_nudge("Review the diff.", message="Fix the diff.", events=Event.Stop, diff=True, transcript=False)
+
+    result = dispatch(Event.Stop, make_stop_event(ctx=ctx), session_dir=tmp_path)
+
+    assert result is not None
+    (call,) = calls
+    assert "-old_line" in call["state"] and "+new_line" in call["state"]
+    for dropped in (
+        "unchanged_before",
+        "unchanged_after",
+        "index 1111111",
+        "<transcript>",
+        "<context>",
+        "transcript chatter",
+    ):
+        assert dropped not in call["state"]
+
+
 def test_a_gate_allows_when_jev_says_no(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     jev_calls(monkeypatch, decided({"block": BinaryAnswer(0.08, 0.84)}))
     llm_gate("Is the agent blaming an external service?", message="Fix it yourself.", when=lambda evt: True)

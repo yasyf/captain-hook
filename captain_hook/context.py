@@ -166,6 +166,11 @@ def transcript_window(transcript: bool | int | Literal["recent", "full"]) -> int
             return events
 
 
+def changed_diff_lines(diff: str) -> str:
+    """Keep only file headers, hunk headers, and changed lines from a unified diff."""
+    return "\n".join(line for line in diff.splitlines() if not line.startswith((" ", "index ", "\\ No newline")))
+
+
 def render_window(
     transcript: Session | RemoteSession, *, window: int | None, tool_results: bool, budget: Budget | None
 ) -> str:
@@ -424,13 +429,15 @@ class HookContext:
         commit: str | None = None,
         scope: str | None = None,
         budget: int = 4000,
+        changed_only: bool = False,
     ) -> str | None:
         """A compact diff via ``ccx vcs diff`` when available, else plain ``git``.
 
         Prefers cc-context's token-budgeted ``ccx vcs diff`` and falls back to ``git`` when ``ccx``
         is absent or failing, so a hook gets a real diff in any repo. The git fallback is bounded to
         roughly ``budget`` tokens with a trailing marker when truncated, so a large diff can't blow
-        the caller's context.
+        the caller's context. When ``changed_only`` is true, runs ``git`` with ``-U0`` and strips
+        unchanged context and index metadata lines under the same budget.
 
         Args:
             source: ``"uncommitted"`` (the default), ``"staged"``, or any git ref. Ignored when
@@ -440,29 +447,37 @@ class HookContext:
                 header + diffstat ahead of the patch.
             scope: Restrict the diff to this path.
             budget: Token budget for both the ``ccx`` output and the bounded git fallback.
+            changed_only: When true, return only file/hunk headers and added/removed lines.
         """
         target = f"{commit}~1..{commit}" if commit is not None else source
-        if (out := self.ccx_diff(target, scope=scope, budget=budget)) is not None:
+        if not changed_only and (out := self.ccx_diff(target, scope=scope, budget=budget)) is not None:
             return out
         git_scope = ("--", scope) if scope else ()
+        flags = ("-U0", "--no-color", "--no-ext-diff") if changed_only else ()
         if commit is not None:
-            return self.bounded_git(budget, "show", "--stat", "-p", commit, *git_scope)
+            return self.bounded_git(
+                budget, "show", "--stat", "-p", *flags, commit, *git_scope, changed_only=changed_only
+            )
         match source:
             case "uncommitted":
-                args = ["diff"]
+                args = ["diff", *flags]
             case "staged":
-                args = ["diff", "--staged"]
+                args = ["diff", "--staged", *flags]
             case ref:
-                args = ["diff", ref]
-        return self.bounded_git(budget, *args, *git_scope)
+                args = ["diff", *flags, ref]
+        return self.bounded_git(budget, *args, *git_scope, changed_only=changed_only)
 
     def ccx_diff(self, target: str, *, scope: str | None, budget: int) -> str | None:
         cmd = ["ccx", "vcs", "diff", target, "--budget", str(budget), *(("--scope", scope) if scope else ())]
         out = self.call_cli(cmd, throw=False)
         return out if out is not None and ("@@" in out or "diff --git" in out) else None
 
-    def bounded_git(self, budget: int, *args: str) -> str | None:
-        if (out := self.git(*args)) is None or len(out) <= (limit := budget * 4):
+    def bounded_git(self, budget: int, *args: str, changed_only: bool = False) -> str | None:
+        if (out := self.git(*args)) is None:
+            return None
+        if changed_only:
+            out = changed_diff_lines(out)
+        if len(out) <= (limit := budget * 4):
             return out
         return out[:limit].rstrip() + f"\n... [diff truncated to ~{budget} tokens] ..."
 

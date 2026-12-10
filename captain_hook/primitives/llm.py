@@ -13,7 +13,7 @@ from loguru import logger
 from pydantic import BaseModel, ValidationError
 
 from captain_hook.app import on
-from captain_hook.context import decision_prompt, is_context_overflow, is_unsupported_model
+from captain_hook.context import changed_diff_lines, decision_prompt, is_context_overflow, is_unsupported_model
 from captain_hook.contexts import apply_contexts, attach_defaults, bind_budget
 from captain_hook.primitives.nudge import DEFAULT_FIRES
 from captain_hook.prompt import Prompt, render_template
@@ -282,12 +282,23 @@ def llm_evaluate[M: BaseModel](
     if (hook_blocks := apply_contexts(Prompt(), evt, bind_budget(contexts, budget), max_len=max_context)) is None:
         return None
 
-    diff_text = evt.ctx.diff("uncommitted" if diff is True else diff) if diff else None
-    if diff and not (diff_text or "").strip():
-        return None
-
     instructions = str(Prompt(system_text=prompt_obj.system_text, ask_text=prompt_obj.ask_text))
     excerpt = root_excerpt(evt) if root_excerpt else ()
+    use_jev = (
+        backend == "jev"
+        and response_model is not None
+        and verdict_questions(instructions, response_model, defaults=escalate is not None) is not None
+    )
+
+    def load_diff(*, changed_only: bool) -> str | None:
+        if not diff:
+            return None
+        raw = evt.ctx.diff("uncommitted" if diff is True else diff, changed_only=changed_only)
+        return changed_diff_lines(raw) if changed_only and raw is not None else raw
+
+    diff_text = load_diff(changed_only=use_jev)
+    if diff and not (diff_text or "").strip():
+        return None
 
     def llm_prompt(note: str | None = None) -> Prompt:
         if sig:
@@ -305,8 +316,9 @@ def llm_evaluate[M: BaseModel](
         return attach_defaults(with_hook, evt, contexts, budget, max_len=max_context).context("quick_verdict", note)
 
     def ask(note: str | None = None) -> M | str | None:
+        llm_diff = load_diff(changed_only=False) if use_jev and diff else diff_text
         dispatched = evt.ctx.assemble_prompt(
-            llm_prompt(note).context("diff", diff_text),
+            llm_prompt(note).context("diff", llm_diff),
             (),
             {},
             transcript=transcript,
@@ -345,11 +357,7 @@ def llm_evaluate[M: BaseModel](
                     raise
                 logger.bind(attempt=attempt).opt(exception=True).warning("llm call failed; retrying")
 
-    if (
-        backend == "jev"
-        and response_model is not None
-        and verdict_questions(instructions, response_model, defaults=escalate is not None) is not None
-    ):
+    if use_jev and response_model is not None:
         excerpt_block = evt.ctx.root_excerpt_block(excerpt, tool_results=tool_results, budget=budget) if excerpt else ""
         state = jev_state(
             prompt_obj.contexts,
