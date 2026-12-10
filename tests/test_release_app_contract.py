@@ -61,7 +61,9 @@ def test_release_stages_and_smokes_every_app_asset_before_github_publication() -
     publish = workflow_job(workflow, "publish")
     publish_github = publish[: publish.index("Consumer plugin caches")]
     sync = publish[publish.index("Consumer plugin caches") : publish.index("Drop the main checkout")]
-    formula = publish[publish.index("Drop the main checkout") :]
+    docs_marker = "      - name: Dispatch documentation build"
+    formula = publish[publish.index("Drop the main checkout") : publish.index(docs_marker)]
+    docs = publish[publish.index(docs_marker) :]
 
     assert "needs:" not in build
     assert "check-version: false" in build
@@ -139,6 +141,7 @@ def test_release_stages_and_smokes_every_app_asset_before_github_publication() -
     )
 
     assert "needs: [build, assets, helper, stage-release, smoke-draft, publish-pypi]" in publish_github
+    assert "actions: write" in publish_github
     assert "contents: write" in publish_github
     assert "id-token: write" not in publish
     assert "Publish the exact already-complete GitHub draft" in publish_github
@@ -149,6 +152,7 @@ def test_release_stages_and_smokes_every_app_asset_before_github_publication() -
     assert "path: plugin-sync" in sync
     assert "working-directory: plugin-sync" in sync
     assert formula.count("if: ${{ needs.assets.outputs.stable == 'true'") == formula.count("      - name: ") == 6
+    assert "gh workflow run docs.yml --ref main" in docs
     draft_flow = stage + smoke + publish_github
     assert "gh release view" not in draft_flow
     assert "gh release upload" not in draft_flow
@@ -281,7 +285,7 @@ def test_release_rerun_converges_the_unique_draft_by_release_id() -> None:
 def test_formula_publication_uses_verified_release_outputs() -> None:
     workflow = WORKFLOW.read_text()
     publish = workflow_job(workflow, "publish")
-    formula_job = publish[publish.index("Drop the main checkout") :]
+    formula_job = publish[publish.index("Drop the main checkout") : publish.index("Dispatch documentation build")]
 
     for required in (
         "needs.helper.outputs.asset_filename",
@@ -321,7 +325,7 @@ def test_formula_uses_authoritative_asset_and_bundled_application() -> None:
 def test_formula_release_guard_allows_only_user_scoped_applications() -> None:
     workflow = WORKFLOW.read_text()
     publish = workflow_job(workflow, "publish")
-    formula_job = publish[publish.index("Drop the main checkout") :]
+    formula_job = publish[publish.index("Drop the main checkout") : publish.index("Dispatch documentation build")]
 
     assert r"(^|[^$~[:alnum:]_])/Applications/Captain Hook\.app" in formula_job
     assert r"(^|[^$[:alnum:]_])/Applications/Captain Hook\.app" not in formula_job

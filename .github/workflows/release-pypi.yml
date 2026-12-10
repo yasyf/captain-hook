@@ -445,6 +445,7 @@ jobs:
       group: release-publish-${{ github.repository }}
       cancel-in-progress: false
     permissions:
+      actions: write
       contents: write
     steps:
       # The tag's tree: the formula template below reads it.
@@ -639,3 +640,8 @@ jobs:
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           dir: tap-staging
           message: "captain-hook ${{ github.ref_name }}"
+
+      - name: Dispatch documentation build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run docs.yml --ref main
