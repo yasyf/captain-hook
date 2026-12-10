@@ -8,12 +8,16 @@ import pytest
 from captain_hook.builtin_packs.general.hooks import rulings
 from captain_hook.builtin_packs.general.hooks.rulings import (
     LEDGER_RULING,
+    RULING_CHARS,
+    SHORTLIST,
     SLACK_RULING,
     Contradiction,
     Review,
     Ruling,
     RulingsVerdict,
+    Ship,
     acks,
+    binding_sentence,
     durable_rulings,
     nudge,
     shortlist,
@@ -34,8 +38,75 @@ def test_shortlist_ranks_rulings_sharing_rare_terms_with_the_diff() -> None:
 
 
 def test_shortlist_caps_the_list() -> None:
-    many = [Ruling(f"{n:07x}", f"ledger rule {n}", "the ledger records") for n in range(10)]
+    many = [Ruling(f"{n:07x}", f"ledger rule {n}", "the ledger records") for n in range(15)]
     assert len(shortlist([*many, SLACK], "ledger records", size=3)) == 3
+    assert len(shortlist([*many, SLACK], "ledger records")) == SHORTLIST == 8
+
+
+def test_binding_sentence_extracts_the_rule_and_drops_metadata() -> None:
+    assert (
+        binding_sentence("No. A stack's applied commit is read from Pulumi. Extra history follows.")
+        == "No. A stack's applied commit is read from Pulumi."
+    )
+    assert (
+        binding_sentence("Yes, now and as needed\nQuestion: May I restart the host?\nOptions: Yes | No")
+        == "Yes, now and as needed"
+    )
+    assert (
+        binding_sentence(
+            "Round 6 board (cc-present session abc), submitted Oct 22.\n\n"
+            "Resolution: sync is the durability barrier; park is async housekeeping. Background notes follow."
+        )
+        == "sync is the durability barrier; park is async housekeeping."
+    )
+    assert (
+        binding_sentence(
+            "PROVISIONAL by recommendation (owner awake): option 1. A workflow run is a session of its own. Later note."
+        )
+        == "A workflow run is a session of its own."
+    )
+    clipped = binding_sentence("word " * 120)
+    assert len(clipped) <= RULING_CHARS and clipped.endswith("…")
+
+
+def test_review_uses_zero_context_diff_and_strips_unchanged_lines(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: object
+) -> None:
+    from captain_hook.testing.helpers import mock_tool_event
+
+    seen: list[tuple[str, ...]] = []
+    raw_diff = (
+        "diff --git a/resolve.go b/resolve.go\n"
+        "index 1111111..2222222 100644\n"
+        "--- a/resolve.go\n"
+        "+++ b/resolve.go\n"
+        "@@ -10,3 +10,4 @@\n"
+        " unchanged_context\n"
+        "+\tapplied := ledger.LastApplied(stack)\n"
+    )
+
+    def fake_run(cwd: str, *argv: str) -> str | None:
+        seen.append(argv)
+        if argv[:2] == ("git", "symbolic-ref"):
+            return "origin/dev\n"
+        if argv[:2] == ("git", "merge-base"):
+            return "4b825dc\n"
+        if argv[:2] == ("git", "diff"):
+            return raw_diff
+        return ""
+
+    monkeypatch.setattr(rulings, "run", fake_run)
+    monkeypatch.setattr(rulings, "durable_rulings", lambda cwd: (LEDGER, SLACK))
+
+    evt = mock_tool_event("Bash", command="git push")
+    found = rulings.review(evt, Ship(str(tmp_path), uncommitted=False))
+
+    assert found is not None
+    assert ("git", "diff", "-U0", "--no-color", "--no-ext-diff", "4b825dc", "HEAD") in seen
+    assert "unchanged_context" not in found.diff
+    assert "index 1111111" not in found.diff
+    assert "+\tapplied := ledger.LastApplied(stack)" in found.diff
+    assert found.rulings == (LEDGER,)
 
 
 def test_acks_read_command_comments_and_message_lines() -> None:
