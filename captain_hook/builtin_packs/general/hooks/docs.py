@@ -16,6 +16,7 @@ from captain_hook import (
     nudge,
 )
 from captain_hook.builtin_packs.general.hooks._lib import SCRATCH_WORKFLOW_WRITE_FIXTURE
+from captain_hook.contexts import UserMessages
 
 nudge(
     "Documentation edits go through the `writing-docs` skill, which covers the voice rules and the "
@@ -53,6 +54,9 @@ llm_nudge(
     "Do not fire on internal refactors, test or tooling changes, or speculative staleness.",
     message="A user-facing change is missing from README.md or docs/. Run `/writing-docs` and update the page.",
     diff=True,
+    transcript=False,
+    lean_jev=True,
+    contexts=[UserMessages(last=0, required=False)],
     only_if=[EditedSource()],
     skip_if=[
         TouchedFile("**/*.md", "**/*.qmd"),

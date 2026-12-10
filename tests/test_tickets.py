@@ -398,9 +398,103 @@ class TestBoard:
             state = BOARD if "--all" in argv else since_submit
             return subprocess.CompletedProcess(argv, 0, json.dumps(state), "")
 
+        monkeypatch.setattr(sources, "has_board", lambda tree: True)
         monkeypatch.setattr(sources.subprocess, "run", present)
         by_id = {item.id: item for item in board_answers(sources.board_state(TREE, None))}
         assert approving(by_id["board:decision:gap-approval"])
+
+    def test_board_state_skips_spawn_when_db_is_missing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from captain_hook.tickets import context as sources
+
+        monkeypatch.setenv("DAEMONKIT_HOME", str(tmp_path))
+        called = False
+
+        def unexpected(*_: Any, **__: Any) -> Any:
+            nonlocal called
+            called = True
+            raise AssertionError("cc-present should not spawn when state.db is absent")
+
+        monkeypatch.setattr(sources.subprocess, "run", unexpected)
+        assert sources.board_state(TREE, None) == {}
+        assert not called
+
+    def test_board_state_checks_sqlite_subjects_before_spawning(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import json
+        import sqlite3
+        import subprocess
+        from contextlib import closing
+
+        from captain_hook.tickets import context as sources
+
+        db = tmp_path / ".cc-present" / "cc-interact-v1" / "state.db"
+        db.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("CREATE TABLE subjects (id TEXT PRIMARY KEY, session_id TEXT, scope TEXT)")
+            conn.execute("INSERT INTO subjects VALUES ('s1', 'other-tree', 'cc-present')")
+            conn.commit()
+
+        monkeypatch.setenv("DAEMONKIT_HOME", str(tmp_path))
+        calls: list[list[str]] = []
+
+        def fake(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, json.dumps(BOARD), "")
+
+        monkeypatch.setattr(sources.subprocess, "run", fake)
+        assert sources.board_state(TREE, None) == {}
+        assert calls == []
+
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute("INSERT INTO subjects VALUES ('s2', ?, 'cc-present')", (TREE,))
+            conn.commit()
+
+        assert sources.board_state(TREE, None) == BOARD
+        assert calls == [["cc-present", "outcomes", "--all", "--session", TREE]]
+
+    def test_has_board_filters_on_present_scope_independently_of_binary_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import sqlite3
+        from contextlib import closing
+
+        from captain_hook.tickets import context as sources
+
+        db = tmp_path / ".cc-present" / "cc-interact-v1" / "state.db"
+        db.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute("CREATE TABLE subjects (id TEXT PRIMARY KEY, session_id TEXT, scope TEXT)")
+            conn.execute("INSERT INTO subjects VALUES ('s1', ?, 'other-scope')", (TREE,))
+            conn.commit()
+
+        monkeypatch.setenv("DAEMONKIT_HOME", str(tmp_path))
+        monkeypatch.setattr(sources, "PRESENT", "/custom/bin/cc-present")
+        assert sources.PRESENT_SCOPE == "cc-present"
+        assert not sources.has_board(TREE)
+
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute("INSERT INTO subjects VALUES ('s2', ?, ?)", (TREE, sources.PRESENT_SCOPE))
+            conn.commit()
+
+        assert sources.has_board(TREE)
+
+    def test_board_state_stays_fakeable_via_stubbed_commands(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import json
+
+        from captain_hook.testing.helpers import stubbed_commands
+        from captain_hook.tickets import context as sources
+
+        monkeypatch.setenv("DAEMONKIT_HOME", str(tmp_path))
+        with stubbed_commands({"ccn answer search": "[]"}):
+            assert not sources.has_board(TREE)
+        with stubbed_commands({"cc-present outcomes": json.dumps(BOARD)}):
+            assert sources.board_state(TREE, None) == BOARD
 
     def test_answers_are_read_past_the_window_and_touches_within_it(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

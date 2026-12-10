@@ -523,6 +523,7 @@ class BaseHookEvent:
         budget: Budget | None = None,
         diff: bool | str = False,
         backend: TJudge = "jev",
+        lean_jev: bool = False,
     ) -> str | None: ...
     @overload
     def llm(
@@ -544,6 +545,7 @@ class BaseHookEvent:
         budget: Budget | None = None,
         diff: bool | str = False,
         backend: TJudge = "jev",
+        lean_jev: bool = False,
     ) -> bool | None: ...
     @overload
     def llm(
@@ -565,6 +567,7 @@ class BaseHookEvent:
         budget: Budget | None = None,
         diff: bool | str = False,
         backend: TJudge = "jev",
+        lean_jev: bool = False,
     ) -> int | None: ...
     @overload
     def llm[M: BaseModel](
@@ -587,6 +590,7 @@ class BaseHookEvent:
         diff: bool | str = False,
         backend: TJudge = "jev",
         escalate: Callable[[M], bool] | None = None,
+        lean_jev: bool = False,
     ) -> M | None: ...
     def llm(
         self,
@@ -608,6 +612,7 @@ class BaseHookEvent:
         diff: bool | str = False,
         backend: TJudge = "jev",
         escalate: Callable[[Any], bool] | None = None,
+        lean_jev: bool = False,
     ) -> BaseModel | str | bool | int | None:
         """Ask an LLM a question about this event and return a typed answer.
 
@@ -624,6 +629,8 @@ class BaseHookEvent:
         the LLM. ``escalate`` judges a model in two stages, as
         [`llm_evaluate`][captain_hook.llm_evaluate] does: Jev decides its categorical fields, and
         only a verdict ``escalate`` returns true for goes on to the LLM for the rest.
+        ``lean_jev=True`` opts into the lean Jev state (explicit ``contexts``, matched ``signals``,
+        changed-only ``diff`` lines, with ambient defaults only when ``contexts`` is empty).
 
         A skipped call — already fired this turn, or a ``required`` context came up empty — returns
         ``None``; a call that still fails after ``retries`` re-asks raises, and so does a Jev call
@@ -655,6 +662,7 @@ class BaseHookEvent:
             retries=retries,
             backend=backend,
             escalate=escalate,
+            lean_jev=lean_jev,
         )
         match result:
             case BoolAnswer(answer=answer) | IntAnswer(answer=answer):

@@ -57,6 +57,7 @@ WRITING_VERBS = (
 INLINE_EDIT_MIN_CHARS = 400
 SUSTAINED_BROWSER_CALLS = 5
 BROWSER_DRIVER = re.compile(r"(?i)\b(agent-browser|playwright)\b")
+PROSE_BLOCK_SPLIT = re.compile(r"\n{2,}|\n(?=\s*(?:[-*#]|\d+\.))")
 SOURCE_FILE_GLOBS = tuple(
     pattern for language, patterns in LANG_GLOBS.items() if language != "md" for pattern in patterns
 )
@@ -105,10 +106,22 @@ def prose_deliverable_sentences(text: str) -> list[str]:
         "slack post",
     )
     writing = Phrase(*WRITING_VERBS)
-    if not (matched := nlp_scan([Clause(noun=artifact, verb=writing)], text)):
-        return []
-    negated = set(nlp_scan([Clause(noun=artifact, verb=writing, negated=True)], text))
-    return [s for s in matched if s not in negated]
+    out: list[str] = []
+    for block in PROSE_BLOCK_SPLIT.split(text):
+        if not block.strip() or not (matched := nlp_scan([Clause(noun=artifact, verb=writing)], block)):
+            continue
+        negated = set(nlp_scan([Clause(noun=artifact, verb=writing, negated=True)], block))
+        out.extend(s for s in matched if s not in negated)
+    return out
+
+
+def prose_deliverable_blocks(text: str) -> list[str]:
+    """Raw paragraphs or list items matching a prose ask, keeping paths, code spans, and cues verbatim."""
+    return [
+        stripped
+        for block in PROSE_BLOCK_SPLIT.split(text)
+        if (stripped := block.strip()) and prose_deliverable_sentences(stripped)
+    ]
 
 
 def browser_calls(
@@ -160,18 +173,22 @@ class InlineEdit:
 
 @dataclass(frozen=True, slots=True)
 class ProseSpawn(DelegatedSpawn):
-    """Gating context: the pending spawn, present only when its prompt asks to produce a prose artifact."""
+    """Gating context: the pending spawn's route and matched prose paragraphs."""
 
     unpinned_note: str = "(none — an unpinned subagent runs opus)"
 
     def content(self, evt: BaseHookEvent) -> str | None:
-        # WORKAROUND: zero-arg super() breaks under @dataclass(slots=True), which rebuilds the class.
-        if (base := DelegatedSpawn.content(self, evt)) is None or (call := evt.as_input(TaskCall)) is None:
+        if (call := evt.as_input(TaskCall)) is None or not call.prompt:
             return None
-        if not (sentences := prose_deliverable_sentences((call.prompt or "")[:WORKFLOW_SCRIPT_CAP])):
+        if not (blocks := prose_deliverable_blocks(call.prompt[:WORKFLOW_SCRIPT_CAP])):
             return None
-        matched = "\n".join(f"  {s[:300]}" for s in sentences)
-        return f"{base}\n\nsentences the prose prefilter matched:\n{matched}"
+        model = call.model or self.unpinned_note
+        matched = "\n\n".join(block[:600] for block in blocks)
+        return (
+            f"model: {model}\n"
+            f"agent_type: {call.agent_type or '(default)'}\n"
+            f"paragraphs the prose prefilter matched:\n{matched}"
+        )
 
 
 hook(
@@ -220,7 +237,7 @@ llm_nudge(
     max_fires=1,
     agent=False,
     transcript=False,
-    max_context=16_000,
+    lean_jev=True,
     tests={
         Input(model="sonnet", prompt="Write the README quickstart for this repo"): Warn(pattern="gemini-4-argon"),
         Input(model="haiku", prompt="update the CHANGELOG entry for the fix"): Warn(),
@@ -309,6 +326,7 @@ llm_nudge(
     ],
     agent=False,
     transcript=False,
+    lean_jev=True,
     tests={
         Input(prompt="implement the pagination endpoint in api/users.py"): Warn(pattern="opus"),
         Input(model="fable", prompt="add a --json flag to the export command"): Warn(pattern="opus"),
@@ -439,6 +457,7 @@ llm_nudge(
     ],
     agent=False,
     transcript=False,
+    lean_jev=True,
     tests={
         Input(prompt="Review the diff for correctness and concurrency issues"): Warn(pattern="gpt-6.1-sol"),
         Input(model="fable", prompt="Adversarially refute this finding: the retry loop is wrong"): Warn(

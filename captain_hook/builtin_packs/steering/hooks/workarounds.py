@@ -15,6 +15,7 @@ from captain_hook import (
     Warn,
     llm_nudge,
 )
+from captain_hook.contexts import UserMessages
 
 SIBLING_DEPS = re.compile(
     r"\b(?:cc[-_](?:transcript|context|notes|pushback)|ccx|spawnllm|capt[-_]hook|captain_hook)\b",
@@ -109,6 +110,9 @@ tell is clearly present and no do-not-fire condition applies. Put your reasoning
     events=Event.Stop,
     max_fires=1,
     diff=True,
+    transcript=False,
+    lean_jev=True,
+    contexts=[UserMessages(last=1, required=False)],
     tests={
         Input(
             transcript=[

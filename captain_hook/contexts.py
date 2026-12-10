@@ -3,10 +3,11 @@
 A :class:`PromptContext` resolves one ``<tag>…</tag>`` block from the current event at
 evaluation time. Pass instances via ``contexts=[...]`` on ``llm_nudge``/``llm_gate``;
 a ``required`` context whose content is empty skips the LLM call entirely. The ambient
-defaults :class:`BeforeEdit` and :class:`AfterEdit` attach to every primitive, carrying
-the pending edit's before/after text on edit-shaped events and nothing elsewhere, and
-:class:`PendingToolCall` carries the call a ``PreToolUse`` or ``PermissionRequest`` event
-is deciding.
+defaults :class:`BeforeEdit`, :class:`AfterEdit`, and :class:`PendingToolCall` attach to
+every LLM primitive (and under ``lean_jev=True`` only when ``contexts`` is empty):
+``BeforeEdit`` and ``AfterEdit`` carry the pending edit's before/after text on edit-shaped
+events and nothing elsewhere, and ``PendingToolCall`` carries the call a ``PreToolUse`` or
+``PermissionRequest`` event is deciding.
 """
 
 from __future__ import annotations
@@ -155,9 +156,10 @@ class BeforeEdit:
     a MultiEdit's joined olds at any event, a Write's current on-disk content only at
     ``PreToolUse`` (after the Write lands, disk holds the new text). The block is
     omitted whenever the pre-image is unknowable: non-edit events, Writes off
-    ``PreToolUse``, unreadable paths. Attached to every LLM primitive as a default
-    context; ``required=False`` because it is ambient enrichment. Pass
-    ``BeforeEdit(required=True)`` explicitly to gate a hook on a non-empty pre-image.
+    ``PreToolUse``, unreadable paths. Attached by default to every LLM primitive (and under
+    ``lean_jev=True`` only when ``contexts`` is empty; pass ``BeforeEdit()`` alongside explicit
+    ``contexts`` when lean Jev needs the pre-image); ``required=False`` because it is ambient
+    enrichment. Pass ``BeforeEdit(required=True)`` explicitly to gate a hook on a non-empty pre-image.
     """
 
     tag: str = "before_edit"
@@ -172,9 +174,10 @@ class AfterEdit:
     """The pending edit's new text, as an ``<after_edit>`` block.
 
     Reads :attr:`~captain_hook.events.BaseHookEvent.content` — the text an Edit,
-    Write, MultiEdit, or NotebookEdit is about to land. Attached to every LLM
-    primitive as a default context; ``required=False`` because it is ambient
-    enrichment, empty (and omitted) on non-edit events.
+    Write, MultiEdit, or NotebookEdit is about to land. Attached by default to every LLM primitive
+    (and under ``lean_jev=True`` only when ``contexts`` is empty; pass ``AfterEdit()`` alongside
+    explicit ``contexts`` when lean Jev needs the new text); ``required=False`` because it is
+    ambient enrichment, empty (and omitted) on non-edit events.
     """
 
     tag: str = "after_edit"
@@ -193,9 +196,9 @@ class PendingToolCall:
     This block renders the call from the event itself, the way the transcript renders tool
     calls, under ``budget``: the primitive fills it with its own ``budget=`` when the hook
     leaves it ``None``, so a judge that widens its transcript budget sees the pending call
-    under the same one, and a hook that sets none gets cc-transcript's default. Attached to
-    every LLM primitive as a default context; ``required=False``, and omitted on every
-    other event.
+    under the same one, and a hook that sets none gets cc-transcript's default. Attached by
+    default to every LLM primitive (and under ``lean_jev=True`` only when ``contexts`` is empty);
+    ``required=False``, and omitted on every other event.
     """
 
     tag: str = "pending_tool_call"
@@ -423,12 +426,33 @@ def prose_before(events: Sequence[object], tool_use_id: str | None) -> str | Non
     return "\n\n".join(reversed(texts)).strip() or None
 
 
-def with_defaults(contexts: Sequence[PromptContext], budget: Budget | None = None) -> tuple[PromptContext, ...]:
-    defaults: tuple[PromptContext, ...] = (BeforeEdit(), AfterEdit(), PendingToolCall())
+def bind_budget(contexts: Sequence[PromptContext], budget: Budget | None = None) -> tuple[PromptContext, ...]:
     return tuple(
-        replace(c, budget=budget) if isinstance(c, PendingToolCall) and c.budget is None else c
-        for c in (*contexts, *(d for d in defaults if not any(isinstance(c, type(d)) for c in contexts)))
+        replace(c, budget=budget) if isinstance(c, PendingToolCall) and c.budget is None else c for c in contexts
     )
+
+
+def missing_defaults(contexts: Sequence[PromptContext], budget: Budget | None = None) -> tuple[PromptContext, ...]:
+    defaults: tuple[PromptContext, ...] = (BeforeEdit(), AfterEdit(), PendingToolCall(budget=budget))
+    return tuple(d for d in defaults if not any(isinstance(c, type(d)) for c in contexts))
+
+
+def with_defaults(contexts: Sequence[PromptContext], budget: Budget | None = None) -> tuple[PromptContext, ...]:
+    return (*bind_budget(contexts, budget), *missing_defaults(contexts, budget))
+
+
+def attach_defaults(
+    prompt: Prompt,
+    evt: BaseHookEvent,
+    contexts: Sequence[PromptContext],
+    budget: Budget | None = None,
+    *,
+    max_len: int = 2000,
+) -> Prompt:
+    for c in missing_defaults(contexts, budget):
+        text = c.content(evt)
+        prompt = prompt.context(c.tag, text and clip(text, max_len))
+    return prompt
 
 
 def apply_contexts(

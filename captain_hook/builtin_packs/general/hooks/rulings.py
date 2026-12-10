@@ -6,7 +6,7 @@ import re
 import subprocess
 from collections import Counter
 from dataclasses import dataclass
-from itertools import chain
+from itertools import chain, pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,6 +14,8 @@ from pydantic import BaseModel, Field
 
 from captain_hook import Allow, Event, HookResult, Input, SkillCall, Tool, Warn, on
 from captain_hook.annotations import comment_pairs, dispatch_pairs
+from captain_hook.cmd import git_location
+from captain_hook.context import changed_diff_lines
 from captain_hook.prompt import Prompt
 from captain_hook.types import Action
 from captain_hook.util import reqenv
@@ -34,12 +36,16 @@ RULINGS_LABEL = "scope:durable"
 RULINGS_TTL = 300.0
 CLI_TIMEOUT = 5
 JUDGE_DEADLINE = 25.0
-SHORTLIST = 40
+SHORTLIST = 8
 RULING_CHARS = 800
 DIFF_CHARS = 24_000
-CONTEXT_CHARS = 60_000
+CONTEXT_CHARS = 30_000
 CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 TERM = re.compile(r"[a-z][a-z0-9]{3,}")
+META_LINE = re.compile(r"(?m)^(?:Question|Options|Time):\s")
+BINDING_LINE = re.compile(r"(?im)^(?:Resolution|Decision|Ruling|Rule|Answer):\s*(.+)")
+PROVENANCE = re.compile(r"^(?:Round\s+\d+\s+board\b|PROVISIONAL\b[^.]*\boption\s+\w+\.?$)", re.IGNORECASE)
+SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 LEDGER_RULING = (
     "ec2881eeea7fb693a984b9bebadede555c540745",
     "Is the DynamoDB release ledger ever a source of truth for release-pipeline decisions?",
@@ -112,8 +118,12 @@ class Ruling:
         return self.id[:7]
 
     @property
+    def binding(self) -> str:
+        return binding_sentence(self.body)
+
+    @property
     def terms(self) -> frozenset[str]:
-        return terms(f"{self.title}\n{self.body}")
+        return terms(f"{self.title}\n{self.binding}")
 
     def render(self) -> str:
         return f'<ruling id="{self.short}">\n{self.title}\n{self.body[:RULING_CHARS]}\n</ruling>'
@@ -147,6 +157,26 @@ class Review:
         ]
 
 
+def binding_sentence(body: str, limit: int = 300) -> str:
+    head = META_LINE.split(body, maxsplit=1)[0].strip()
+    if match := BINDING_LINE.search(head):
+        text = match.group(1).strip()
+    else:
+        paragraphs = [
+            " ".join(line.strip() for line in p.splitlines() if line.strip() and not line.lstrip().startswith("#"))
+            for p in re.split(r"\n\s*\n", head)
+        ]
+        if not (paragraphs := [p for p in paragraphs if p]):
+            return ""
+        text = next((p for p in paragraphs if not PROVENANCE.match(p)), paragraphs[0])
+    parts = SENTENCE_BREAK.split(text)
+    if len(parts) > 1 and (len(parts[0]) < 24 or PROVENANCE.match(parts[0])):
+        chosen = f"{parts[0]} {parts[1]}" if len(parts[0]) < 24 else parts[1]
+    else:
+        chosen = parts[0]
+    return chosen if len(chosen) <= limit else chosen[: limit - 1].rstrip() + "…"
+
+
 def terms(text: str) -> frozenset[str]:
     return frozenset(TERM.findall(CAMEL.sub(" ", text).lower()))
 
@@ -166,9 +196,10 @@ def durable_rulings(cwd: str) -> tuple[Ruling, ...]:
 
 def shortlist(rulings: Sequence[Ruling], diff: str, size: int = SHORTLIST) -> tuple[Ruling, ...]:
     wanted = terms(diff)
-    frequency = Counter(term for r in rulings for term in r.terms)
+    by_ruling = [(r, r.terms) for r in rulings]
+    frequency = Counter(term for _, r_terms in by_ruling for term in r_terms)
     weight = {term: math.log(1 + len(rulings) / count) for term, count in frequency.items()}
-    scored = [(sum(weight[t] for t in r.terms & wanted), r) for r in rulings]
+    scored = [(sum(weight[t] for t in r_terms & wanted), r) for r, r_terms in by_ruling]
     return tuple(r for score, r in sorted(scored, key=lambda s: -s[0])[:size] if score > 0)
 
 
@@ -183,10 +214,26 @@ class Ship:
     uncommitted: bool
 
 
-def repo_dir(call: Call, cwd: str) -> str:
-    base = Path(cwd) / call.cwd if call.cwd else Path(cwd)
-    options = call.leading_options
-    return str(base / options[options.index("-C") + 1]) if "-C" in options[:-1] else str(base)
+def has_prior_cd(call: Call) -> bool:
+    host = call.occurrence.host.index if call.occurrence.host is not None else None
+    return any(
+        prior.name == "cd"
+        and not prior.occurrence.piped
+        and (prior.occurrence.host.index if prior.occurrence.host is not None else None) == host
+        for prior in call.cmd.calls()
+        if prior.occurrence.index < call.occurrence.index
+    )
+
+
+def repo_dir(call: Call, cwd: str) -> str | None:
+    leading = call.command.words[: 1 + len(call.leading_options)]
+    if any(
+        word.value is None and (flag.value == "-C" or word.raw.lstrip("\"'").startswith("-C"))
+        for flag, word in pairwise(leading)
+    ):
+        return None
+    target, _ = git_location(call, None if has_prior_cd(call) else Path(cwd))
+    return str(target) if target is not None else None
 
 
 def shipping(evt: BaseHookEvent) -> Ship | None:
@@ -197,7 +244,8 @@ def shipping(evt: BaseHookEvent) -> Ship | None:
     for call in evt.command.calls():
         for verb in SHIP_COMMANDS:
             if call.verb_argv[: len(verb)] == verb:
-                return Ship(repo_dir(call, cwd), uncommitted=verb == WORKING_TREE_SHIP)
+                if (target := repo_dir(call, cwd)) is not None:
+                    return Ship(target, uncommitted=verb == WORKING_TREE_SHIP)
     return None
 
 
@@ -208,7 +256,8 @@ def review(evt: BaseHookEvent, ship: Ship) -> Review | None:
     if not (base := run(cwd, "git", "merge-base", "HEAD", trunk.strip())):
         return None
     head = () if ship.uncommitted else ("HEAD",)
-    diff = run(cwd, "git", "diff", "--no-color", "--no-ext-diff", base.strip(), *head) or ""
+    raw_diff = run(cwd, "git", "diff", "-U0", "--no-color", "--no-ext-diff", base.strip(), *head) or ""
+    diff = changed_diff_lines(raw_diff)
     if not diff.strip() or not (rulings := durable_rulings(cwd)):
         return None
     messages = run(cwd, "git", "log", "--format=%B", f"{base.strip()}..HEAD") or ""
