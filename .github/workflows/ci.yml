@@ -293,27 +293,20 @@ jobs:
     if: ${{ !cancelled() && github.event.action != 'closed' && (needs.tested.result != 'success' || needs.tested.outputs.full == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.13"]
-        shard: [0, 1]
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-go@v6
-        if: matrix.shard == 0
         with:
           go-version: 1.26.5
 
       - uses: ./.github/actions/python-tests
         with:
-          python-version: ${{ matrix.python-version }}
-          shard-count: "2"
-          shard-index: ${{ matrix.shard }}
+          python-version: "3.13"
+          shard-count: "1"
+          workers: "auto"
 
       - name: Test review store with an empty offline model cache
-        if: matrix.shard == 0
         env:
           HF_HOME: ${{ runner.temp }}/review-store-hf
           HF_HUB_CACHE: ${{ runner.temp }}/review-store-hf/hub
@@ -323,7 +316,6 @@ jobs:
           uv run --no-sync pytest -n 0 tests/test_review_store.py -q
 
       - name: Build + smoke-test wheel in a fresh venv
-        if: matrix.shard == 0
         run: |
           uv build
           rm -rf .wheel-smoke
