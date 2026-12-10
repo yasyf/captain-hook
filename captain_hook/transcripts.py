@@ -41,6 +41,7 @@ REGISTERED_SOURCES: StampedCache[
     tuple[Path, Path, int | None, str | None], tuple[int, int, int, int, int], GraphSources | None
 ] = StampedCache(1)
 ROOT_EXCERPTS: StampedCache[tuple[Path, frozenset[bytes], int, int, int], tuple[int, int], Session] = StampedCache(8)
+TREE_LINES: StampedCache[tuple[Path, frozenset[frozenset[bytes]]], tuple[int, int], Session] = StampedCache(64)
 
 
 def user_classifier(events: Sequence[TranscriptEvent], *, path: Path | None = None) -> UserClassifier:
@@ -365,6 +366,16 @@ def root_transcript(path: str | Path, events: int) -> LazyTranscript:
     )
 
 
+def needle_forms(needle: str) -> frozenset[bytes]:
+    return frozenset(
+        (
+            needle.encode(),
+            json.dumps(needle)[1:-1].encode(),
+            json.dumps(needle, ensure_ascii=False)[1:-1].encode(),
+        )
+    )
+
+
 def root_excerpt(
     path: str | Path,
     needles: Sequence[str],
@@ -380,55 +391,97 @@ def root_excerpt(
     A needle matches as typed or JSON-escaped, with or without its non-ASCII escaped. A transcript unchanged
     since the last scan for the same needles and window is not scanned again.
     """
-    forms = frozenset(
-        form
-        for needle in needles
-        if needle
-        for form in (
-            needle.encode(),
-            json.dumps(needle)[1:-1].encode(),
-            json.dumps(needle, ensure_ascii=False)[1:-1].encode(),
-        )
-    )
+    forms = frozenset(form for needle in needles if needle for form in needle_forms(needle))
+    groups: frozenset[frozenset[bytes]] = frozenset((forms,)) if forms else frozenset()
     reqenv.checkpoint()
     stat = (source := Path(path)).stat()
     return ROOT_EXCERPTS.get(
         (source, forms, around, limit, tail_bytes),
         (stat.st_size, stat.st_mtime_ns),
         math.inf,
-        partial(scan_excerpt, source, forms, around=around, limit=limit, tail_bytes=tail_bytes),
+        partial(scan_excerpt, source, groups, around=around, limit=limit, tail_bytes=tail_bytes),
     )
 
 
-def scan_excerpt(source: Path, forms: frozenset[bytes], *, around: int, limit: int, tail_bytes: int) -> Session:
+def scan_excerpt(
+    source: Path,
+    groups: frozenset[frozenset[bytes]],
+    *,
+    around: int = 0,
+    limit: int | None = None,
+    tail_bytes: int | None = None,
+) -> Session:
     from cc_transcript.parser import parse_events_from_bytes
 
+    if not groups:
+        return lift_session((), path=source)
     earliest: list[list[bytes]] = []
     newest: deque[list[bytes]] = deque(maxlen=limit)
     before: deque[bytes] = deque(maxlen=around)
     window: list[bytes] = []
     after = 0
     with source.open("rb") as transcript:
-        if (start := transcript.seek(0, os.SEEK_END) - tail_bytes) > 0:
-            transcript.seek(start - 1)
-            transcript.readline()
-        else:
-            transcript.seek(0)
+        if tail_bytes is not None:
+            if (start := transcript.seek(0, os.SEEK_END) - tail_bytes) > 0:
+                transcript.seek(start - 1)
+                transcript.readline()
+            else:
+                transcript.seek(0)
         for line in transcript:
-            if any(form in line for form in forms):
+            if all(any(form in line for form in group) for group in groups):
                 window = [*before, line]
-                if len(earliest) < limit:
+                if limit is not None and len(earliest) < limit:
                     earliest.append(window)
                 newest.append(window)
-                before.clear()
-                after = around
+                if around:
+                    before.clear()
+                    after = around
             elif after:
                 window.append(line)
                 after -= 1
-            else:
+            elif around:
                 before.append(line)
     hits = {id(window): window for window in (*earliest, *newest)}.values()
     return lift_session(parse_events_from_bytes(b"".join(line for hit in hits for line in hit)), path=source)
+
+
+def tree_lines(evt: BaseHookEvent, *needles: str) -> Iterator[tuple[Path, Session]]:
+    """Scan the whole transcript history of a session — root and every lane — for lines holding every needle.
+
+    Unlike the default tail-bound ``evt.ctx.t`` (which reads only the newest ``HOOK_TAIL_BYTES`` of the
+    transcript), this streams each file from byte zero and parses only the matching lines. Keep
+    ``evt.ctx.t`` as the default for ordinary hooks; reserve ``tree_lines`` for async hooks and
+    one-time passes that must see events older than the tail.
+
+    Each needle matches as typed or JSON-escaped (with or without non-ASCII escaped), and a line matches
+    only when every needle appears on it. Results are cached per file by ``(size, mtime_ns)``, so repeat
+    calls on unchanged files cost only a ``stat``.
+
+    Args:
+        evt: The hook event whose ``transcript_path`` locates the session tree. Yields nothing when unset.
+        *needles: Substrings that must all appear on a raw transcript line for its event to be included.
+
+    Yields:
+        ``(path, session)`` pairs for the root transcript and each lane file under its ``subagents/``
+        directory, each ``session`` containing only the events whose raw lines matched every needle.
+    """
+    if (main := evt.transcript_path) is None:
+        return
+    groups: frozenset[frozenset[bytes]] = frozenset(needle_forms(needle) for needle in needles if needle)
+    for path in (main, *sorted(lanes_dir(main).glob("agent-*.jsonl"))):
+        if not path.is_file():
+            continue
+        reqenv.checkpoint()
+        stat = path.stat()
+        yield (
+            path,
+            TREE_LINES.get(
+                (path, groups),
+                (stat.st_size, stat.st_mtime_ns),
+                math.inf,
+                partial(scan_excerpt, path, groups),
+            ),
+        )
 
 
 def tree_calls_naming(evt: BaseHookEvent, needle: str, *, since: datetime) -> Iterator[tuple[Path, ToolUse]]:

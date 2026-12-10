@@ -1739,3 +1739,114 @@ def test_a_failed_allowance_write_fails_the_startup(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="No space left on device"):
         start_session(tmp_path, "startup")
     assert unborn_allowance() is None
+
+
+def tree_event(path: Path | None) -> Any:
+    from captain_hook.context import HookContext
+    from captain_hook.events import StopEvent
+    from captain_hook.session import SessionStore
+    from captain_hook.transcripts import load_transcript
+
+    return StopEvent(
+        _raw={} if path is None else {"transcript_path": str(path)},
+        ctx=HookContext(session=SessionStore(None), transcript=load_transcript(None), settings=None),
+    )
+
+
+class TestTreeLines:
+    def test_returns_only_lines_holding_every_needle_across_root_and_lanes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import captain_hook.transcripts as transcripts
+
+        monkeypatch.setattr(transcripts, "TREE_LINES", transcripts.StampedCache(64))
+        root = write_transcript(
+            tmp_path / "session.jsonl",
+            T.assistant(T.tool("Write", file_path="docs/root.md", content='say "hi" — ok')),
+            T.assistant(T.tool("Write", file_path="src/root.py", content="pass")),
+            T.user("check docs/root.md"),
+            T.user("unrelated"),
+        )
+        lane = write_transcript(
+            transcripts.lanes_dir(root) / "agent-a.jsonl",
+            T.assistant(T.tool("Edit", file_path="notes/lane.md", old_string="a", new_string="b")),
+            T.assistant(T.tool("Read", file_path="src/lane.py")),
+            T.user("read notes/lane.md"),
+            T.user("nothing here"),
+        )
+        (transcripts.lanes_dir(root) / "agent-dir.jsonl").mkdir()
+
+        found = list(transcripts.tree_lines(tree_event(root), '"tool_use"', ".md"))
+
+        assert [path for path, _ in found] == [root, lane]
+        assert [len(session.events) for _, session in found] == [1, 1]
+        assert [(path, [use.call.raw["file_path"] for use in session.tool_calls]) for path, session in found] == [
+            (root, ["docs/root.md"]),
+            (lane, ["notes/lane.md"]),
+        ]
+        escaped = dict(transcripts.tree_lines(tree_event(root), 'say "hi" — ok', ".md"))
+        assert [use.call.raw["file_path"] for use in escaped[root].tool_calls] == ["docs/root.md"]
+        assert len(escaped[lane].events) == 0
+        assert list(transcripts.tree_lines(tree_event(None), '"tool_use"', ".md")) == []
+
+    def test_cache_reuses_unchanged_file_and_rescans_on_append(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import captain_hook.transcripts as transcripts
+        from captain_hook.testing.helpers import fixture_line
+
+        root = write_transcript(
+            tmp_path / "session.jsonl",
+            T.assistant(T.tool("Write", file_path="a.md", content="1")),
+            T.user("chatter"),
+        )
+        scans: list[Path] = []
+        scan = transcripts.scan_excerpt
+        monkeypatch.setattr(transcripts, "TREE_LINES", transcripts.StampedCache(64))
+        monkeypatch.setattr(
+            transcripts, "scan_excerpt", lambda source, *a, **k: scans.append(source) or scan(source, *a, **k)
+        )
+
+        first = dict(transcripts.tree_lines(tree_event(root), '"tool_use"', ".md"))
+        assert [use.call.raw["file_path"] for use in first[root].tool_calls] == ["a.md"]
+        assert scans == [root]
+
+        second = dict(transcripts.tree_lines(tree_event(root), '"tool_use"', ".md"))
+        assert second[root] is first[root]
+        assert scans == [root]
+
+        with root.open("a") as transcript:
+            transcript.write(
+                json.dumps(fixture_line(2, T.assistant(T.tool("Write", file_path="b.md", content="2")))) + "\n"
+            )
+
+        third = dict(transcripts.tree_lines(tree_event(root), '"tool_use"', ".md"))
+        assert [use.call.raw["file_path"] for use in third[root].tool_calls] == ["a.md", "b.md"]
+        assert scans == [root, root]
+
+    def test_scans_whole_file_past_root_excerpt_tail(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import captain_hook.transcripts as transcripts
+        from captain_hook.testing.helpers import fixture_line
+
+        monkeypatch.setattr(transcripts, "TREE_LINES", transcripts.StampedCache(64))
+        monkeypatch.setattr(transcripts, "ROOT_EXCERPTS", transcripts.StampedCache(8))
+        root = tmp_path / "session.jsonl"
+        early = json.dumps(fixture_line(0, T.assistant(T.tool("Write", file_path="early.md", content="old")))) + "\n"
+        filler = json.dumps({"type": "queue-operation", "ignored": "x" * 1000}) + "\n"
+        root.write_text(early + filler * (transcripts.ROOT_EXCERPT_BYTES // len(filler) + 20))
+
+        assert root.stat().st_size > transcripts.ROOT_EXCERPT_BYTES
+        assert len(transcripts.root_excerpt(root, [".md"], around=0).events) == 0
+        found = dict(transcripts.tree_lines(tree_event(root), '"tool_use"', ".md"))
+        assert [use.call.raw["file_path"] for use in found[root].tool_calls] == ["early.md"]
+
+    def test_abandoned_request_unwinds_at_checkpoint(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import captain_hook.transcripts as transcripts
+        from captain_hook.util import reqenv
+
+        monkeypatch.setattr(transcripts, "TREE_LINES", transcripts.StampedCache(64))
+        root = write_transcript(tmp_path / "session.jsonl", T.assistant(T.tool("Write", file_path="a.md", content="1")))
+        flag = reqenv.Cutoff()
+        flag.set()
+        with reqenv.abandonable(flag), pytest.raises(reqenv.Abandoned):
+            list(transcripts.tree_lines(tree_event(root), '"tool_use"', ".md"))

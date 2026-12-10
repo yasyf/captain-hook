@@ -162,6 +162,7 @@ EXPORTS: dict[str, str] = {
     "workflow_state": "captain_hook.state",
     "register_transcript": "captain_hook.transcripts",
     "registered_paths": "captain_hook.transcripts",
+    "tree_lines": "captain_hook.transcripts",
     "Task": "captain_hook.tasks",
     "Tasks": "captain_hook.tasks",
     "T": "captain_hook.testing.fixtures",

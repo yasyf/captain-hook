@@ -255,6 +255,7 @@ PINNED_EXPORTS: tuple[str, ...] = (
     "subject_kind",
     "tap_command",
     "text_matches",
+    "tree_lines",
     "util",
     "warn_command",
     "workflow",
