@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -93,6 +94,12 @@ class Unsure(CustomTicketCondition):
         raise FailedOpen("Jev was not sure")
 
 
+@dataclass(frozen=True, slots=True)
+class SlowLookup(CustomTicketCondition):
+    def evidence(self, ctx: Context) -> list[Evidence] | None:
+        raise subprocess.TimeoutExpired(["ccn", "answer", "search", "com.example.svc", "--json"], 5)
+
+
 def declared(*rules: Rule, reach: Reach = Reach.PLACE, **fields: Any) -> Tickets:
     return Tickets("test.write", ("channel", "thread"), reach, rules=rules, deny=ASK, **fields)
 
@@ -183,6 +190,15 @@ class TestReach:
         assert ticket.expires is not None and ticket.expires - ticket.created == timedelta(minutes=10)
         again = tickets.decide(context("other words", call="toolu_2"))
         assert isinstance(again, Allow) and again.minted and again.ticket.id != ticket.id
+
+    def test_a_lookup_that_times_out_lets_this_one_action_go_ahead_unchecked(self) -> None:
+        allow = declared(Rule("order", SlowLookup())).decide(context("hi"))
+        assert isinstance(allow, Allow) and allow.minted
+        ticket = store.load(allow.ticket.id)
+        assert (ticket.reach, ticket.rule) == (Reach.ONCE, "unchecked")
+        assert [(item.source, item.quote) for item in ticket.evidence] == [
+            ("hook", "order: `ccn answer search` ran past 5 s, so the rule never read its evidence")
+        ]
 
     def test_a_later_rule_that_holds_wins_over_a_judge_that_failed_open(self) -> None:
         tickets = declared(Rule("ruling", Unsure()), Rule("said", UserSaid("post it")))

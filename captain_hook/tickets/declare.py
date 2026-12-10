@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
@@ -168,6 +169,11 @@ class Tickets:
                 continue
             except FailedOpen as exc:
                 failed_open.append(f"{rule.name}: {exc.cause}")
+                continue
+            except subprocess.TimeoutExpired as exc:
+                cause = f"`{' '.join(exc.cmd[:3])}` ran past {exc.timeout:g} s, so the rule never read its evidence"
+                decision_log().bind(kind=ctx.kind, rule=rule.name, reason=cause).warning("the judge failed open")
+                failed_open.append(f"{rule.name}: {cause}")
                 continue
             if evidence is None:
                 passed.append(f"{rule.name}: nothing found")
