@@ -456,6 +456,32 @@ class TestBoard:
         assert sources.board_state(TREE, None) == BOARD
         assert calls == [["cc-present", "outcomes", "--all", "--session", TREE]]
 
+    def test_has_board_filters_on_present_scope_independently_of_binary_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import sqlite3
+        from contextlib import closing
+
+        from captain_hook.tickets import context as sources
+
+        db = tmp_path / ".cc-present" / "cc-interact-v1" / "state.db"
+        db.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute("CREATE TABLE subjects (id TEXT PRIMARY KEY, session_id TEXT, scope TEXT)")
+            conn.execute("INSERT INTO subjects VALUES ('s1', ?, 'other-scope')", (TREE,))
+            conn.commit()
+
+        monkeypatch.setenv("DAEMONKIT_HOME", str(tmp_path))
+        monkeypatch.setattr(sources, "PRESENT", "/custom/bin/cc-present")
+        assert sources.PRESENT_SCOPE == "cc-present"
+        assert not sources.has_board(TREE)
+
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute("INSERT INTO subjects VALUES ('s2', ?, ?)", (TREE, sources.PRESENT_SCOPE))
+            conn.commit()
+
+        assert sources.has_board(TREE)
+
     def test_board_state_stays_fakeable_via_stubbed_commands(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

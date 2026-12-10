@@ -47,6 +47,7 @@ REPLIED_SHOWN = 400
 RULINGS_TIMEOUT = 5
 CCN_NOT_FOUND = 3
 PRESENT = "cc-present"
+PRESENT_SCOPE = "cc-present"
 PRESENT_DIR = ".cc-present"
 INTERACT_NAMESPACE = "cc-interact-v1"
 REPLACED = "an instruction the user typed while rejecting the agent's call"
@@ -389,7 +390,7 @@ def has_board(tree: str) -> bool:
         with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True, timeout=0.05)) as conn:
             row = conn.execute(
                 "SELECT 1 FROM subjects WHERE session_id = ? AND scope = ? LIMIT 1",
-                (session, PRESENT),
+                (session, PRESENT_SCOPE),
             ).fetchone()
             return row is not None
     except sqlite3.OperationalError:
