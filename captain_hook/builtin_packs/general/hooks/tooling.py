@@ -229,6 +229,8 @@ llm_nudge(
 
 
 def orca_refused_for_dialog(evt: PostToolUseEvent | PostToolUseFailureEvent) -> bool:
+    if evt.command.call("orca") is None:
+        return False
     output = evt.error if isinstance(evt, PostToolUseFailureEvent) else evt.tool_response
     return "agent_prompt_blocked" in str(output)
 
@@ -245,5 +247,6 @@ nudge(
         ),
         Input(command="orca terminal send --terminal t --text 1", output='{"ok":true}'): Allow(),
         Input(command="orca terminal send --terminal t --text hi --enter", output="terminal_handle_stale"): Allow(),
+        Input(command="git show tooling.py", output=ORCA_PROMPT_BLOCKED): Allow(),
     },
 )

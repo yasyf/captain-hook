@@ -6,15 +6,352 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from unittest.mock import MagicMock
 
 import pytest
+from cc_transcript.models import AttachmentEvent, UserEvent
+from cc_transcript.parser import parse_event
 
-from captain_hook import HarnessOrigin
+from captain_hook import HarnessOrigin, prompt_origin
 from captain_hook.events import UserPromptSubmitEvent, prompt_origin_marker_path
+from captain_hook.tickets.context import machine_written
+from captain_hook.turn import PromptOrigin
 from captain_hook.util import reqenv
 from captain_hook.util.paths import resolve_plugin_data_dir, sanitize_plugin_id
+
+FIXTURES_PATH = Path(__file__).parent / "fixtures" / "prompt_origin.json"
+CASES: list[dict[str, Any]] = json.loads(FIXTURES_PATH.read_text())
+ORIGIN_ENV_VARS = (
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_JOB_DIR",
+    "CLAUDE_LONG_RUNNING_LANE",
+)
+
+
+@pytest.fixture(autouse=True)
+def clean_origin_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for var in ORIGIN_ENV_VARS:
+        monkeypatch.delenv(var, raising=False)
+
+
+def test_fixtures_cover_every_origin_kind() -> None:
+    assert {case["expected"] for case in CASES} == set(get_args(PromptOrigin))
+
+
+@pytest.mark.parametrize(
+    "case",
+    [pytest.param(case, id=case["id"]) for case in CASES],
+)
+def test_prompt_origin(monkeypatch: pytest.MonkeyPatch, case: dict[str, Any]) -> None:
+    for key, value in case.get("env", {}).items():
+        monkeypatch.setenv(key, value)
+    if "payload" in case:
+        source: str | UserEvent | AttachmentEvent = case["payload"]["prompt"]
+    else:
+        event = parse_event(case["event"])
+        assert isinstance(event, UserEvent | AttachmentEvent)
+        source = event
+    actual = prompt_origin(
+        source,
+        first=case.get("first", False),
+        has_root=case.get("has_root", False),
+        harness=HarnessOrigin(**raw_harness) if (raw_harness := case.get("harness")) is not None else None,
+    )
+    assert actual == case["expected"]
+
+
+@pytest.mark.parametrize(
+    ("source", "harness", "expected"),
+    [
+        pytest.param(
+            "Check the build status.",
+            HarnessOrigin(kind="scheduled-trigger", via="marker"),
+            "scheduled",
+            id="scheduled-trigger",
+        ),
+        pytest.param(
+            "Background task finished.",
+            HarnessOrigin(kind="task-notification", via="marker"),
+            "task_notification",
+            id="task-notification",
+        ),
+        pytest.param(
+            "Status update from peer.",
+            HarnessOrigin(kind="peer", via="marker"),
+            "peer",
+            id="peer",
+        ),
+        pytest.param(
+            "Run the nightly check.",
+            HarnessOrigin(kind="sdk", via="payload"),
+            "sdk_brief",
+            id="sdk",
+        ),
+        pytest.param(
+            '<channel source="plugin:cc-slack:channel" subject_id="subj-1" type="slack.message">\n'
+            '{"type":"slack.message","operator":true,"from_claude":false,"text":"Go ahead."}\n'
+            "</channel>",
+            HarnessOrigin(kind="channel", via="marker", server="plugin:cc-slack:channel"),
+            "slack_dm",
+            id="channel-slack-dm",
+        ),
+        pytest.param(
+            '<channel source="plugin:cc-slack:channel" type="slack.action">\n'
+            '{"type":"slack.action","action_id":"approve"}\n'
+            "</channel>",
+            HarnessOrigin(kind="channel", via="marker", server="plugin:cc-slack:channel"),
+            "slack_tap",
+            id="channel-slack-tap",
+        ),
+        pytest.param(
+            '<channel source="plugin:cc-inbox:channel" kind="note">\nPlaceholder.\n</channel>',
+            HarnessOrigin(kind="channel", via="marker", server="plugin:cc-inbox:channel"),
+            "channel",
+            id="channel-inbox",
+        ),
+        pytest.param(
+            "Plain channel payload with no envelope.",
+            HarnessOrigin(kind="channel", via="marker", server="plugin:cc-inbox:channel"),
+            "channel",
+            id="channel-no-envelope",
+        ),
+        pytest.param(
+            "Ship the release.",
+            HarnessOrigin(kind="composer", via="marker"),
+            "typed",
+            id="composer-typed",
+        ),
+        pytest.param(
+            "<command-name>/help</command-name>",
+            HarnessOrigin(kind="composer", via="marker"),
+            "command",
+            id="composer-command",
+        ),
+        pytest.param(
+            "Ship the release.",
+            HarnessOrigin(kind="bridge", via="marker"),
+            "typed",
+            id="unmapped-kind",
+        ),
+    ],
+)
+def test_prompt_origin_harness_kind(
+    source: str,
+    harness: HarnessOrigin,
+    expected: PromptOrigin,
+) -> None:
+    assert prompt_origin(source, harness=harness) == expected
+
+
+def test_prompt_origin_user_prompt_submit_event() -> None:
+    payload_scheduled = make_prompt_event(prompt="check the build", session_id=None, source="schedule_wakeup")
+    assert prompt_origin(payload_scheduled) == "scheduled"
+
+    write_marker("sess-event-sched", [marker_entry("scheduled-trigger", "check the build")])
+    marker_scheduled = make_prompt_event(prompt="check the build", session_id="sess-event-sched")
+    assert prompt_origin(marker_scheduled) == "scheduled"
+
+    slack_tap = (
+        '<channel source="plugin:cc-slack:channel" type="slack.action">\n'
+        '{"type":"slack.action","action_id":"approve"}\n'
+        "</channel>"
+    )
+    write_marker("sess-event-tap", [marker_entry("channel", slack_tap, server="plugin:cc-slack:channel")])
+    assert prompt_origin(make_prompt_event(prompt=slack_tap, session_id="sess-event-tap")) == "slack_tap"
+
+    write_marker("sess-event-chan", [marker_entry("channel", "plain channel body", server="plugin:cc-inbox:channel")])
+    assert prompt_origin(make_prompt_event(prompt="plain channel body", session_id="sess-event-chan")) == "channel"
+
+    composer_command = make_prompt_event(prompt="<command-name>/help</command-name>", session_id=None, source="user")
+    assert prompt_origin(composer_command) == "command"
+
+    unmarked = make_prompt_event(prompt="Ship the release.", session_id="sess-event-none")
+    assert prompt_origin(unmarked) == "typed"
+
+
+@pytest.mark.parametrize(
+    ("text", "markers", "env", "expected"),
+    [
+        pytest.param("Ship the release.", (), {}, False, id="typed"),
+        pytest.param(
+            'Why did <channel source="plugin:cc-inbox:channel"> arrive?',
+            (),
+            {},
+            False,
+            id="typed-quoting-channel",
+        ),
+        pytest.param(
+            '<channel source="plugin:cc-slack:channel" subject_id="subj-1" type="slack.message">\n'
+            '{"type":"slack.message","operator":true,"from_claude":false,"text":"Go ahead."}\n'
+            "</channel>",
+            (),
+            {},
+            True,
+            id="slack-dm",
+        ),
+        pytest.param(
+            '<channel source="plugin:cc-slack:channel" subject_id="subj-2" type="slack.message">\n'
+            '{"type":"slack.message","operator":true,"from_claude":false,'
+            '"thread_owner":{"session_id":"sess-old","ended":true},"text":"Go ahead."}\n'
+            "</channel>",
+            (),
+            {},
+            True,
+            id="slack-dm-ended-thread-owner",
+        ),
+        pytest.param(
+            '<channel source="plugin:cc-slack:channel" subject_id="subj-3" type="slack.message">\n'
+            '{"type":"slack.message","operator":true,"from_claude":false,'
+            '"thread_owner":{"session_id":"sess-live","ended":false},"text":"Go ahead."}\n'
+            "</channel>",
+            (),
+            {},
+            True,
+            id="slack-dm-live-thread-owner",
+        ),
+        pytest.param(
+            '<channel source="plugin:cc-slack:channel" type="slack.action">\n'
+            '{"type":"slack.action","action_id":"approve"}\n'
+            "</channel>",
+            (),
+            {},
+            True,
+            id="slack-tap",
+        ),
+        pytest.param(
+            '<channel source="plugin:cc-inbox:channel" kind="note">\nPlaceholder.\n</channel>',
+            (),
+            {},
+            True,
+            id="inbox-channel",
+        ),
+        pytest.param(
+            "<task-notification>\n<task-id>task-1</task-id>\n</task-notification>",
+            (),
+            {},
+            True,
+            id="task-notification",
+        ),
+        pytest.param(
+            '<agent-message from="worker-1">\nPlaceholder.\n</agent-message>',
+            (),
+            {},
+            True,
+            id="agent-message",
+        ),
+        pytest.param(
+            '<cross-session-message from="uds:/tmp/example.sock" from-name="worker-b" from-mode="bypass">\n'
+            "Placeholder.\n"
+            "</cross-session-message>",
+            (),
+            {},
+            True,
+            id="cross-session-message",
+        ),
+        pytest.param(
+            '<teammate-message teammate_id="worker-2">\nPlaceholder.\n</teammate-message>',
+            (),
+            {},
+            True,
+            id="teammate-message",
+        ),
+        pytest.param(
+            "<system-reminder>Placeholder reminder.</system-reminder>",
+            (),
+            {},
+            True,
+            id="system-reminder",
+        ),
+        pytest.param(
+            "<local-command-stdout>ok</local-command-stdout>",
+            (),
+            {},
+            True,
+            id="local-command",
+        ),
+        pytest.param(
+            "<command-name>/help</command-name>",
+            (),
+            {},
+            True,
+            id="command-name",
+        ),
+        pytest.param(
+            "<command-message>help</command-message>",
+            (),
+            {},
+            True,
+            id="command-message",
+        ),
+        pytest.param(
+            "<user-prompt-submit-hook>Injected context.</user-prompt-submit-hook>",
+            (),
+            {},
+            True,
+            id="user-prompt-submit-hook",
+        ),
+        pytest.param(
+            "Caveat: The messages below were generated by the user while running local commands.",
+            (),
+            {},
+            True,
+            id="caveat-banner",
+        ),
+        pytest.param(
+            "Stop hook feedback:\nFix the remaining check.",
+            (),
+            {},
+            True,
+            id="stop-hook-feedback",
+        ),
+        pytest.param(
+            "Run the nightly job.",
+            (),
+            {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"},
+            False,
+            id="sdk-brief",
+        ),
+        pytest.param(
+            "Opened from shortcut marker.",
+            ("shortcut marker",),
+            {},
+            True,
+            id="custom-marker",
+        ),
+    ],
+)
+def test_machine_written(
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+    markers: tuple[str, ...],
+    env: dict[str, str],
+    expected: bool,
+) -> None:
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    assert machine_written(text, markers) is expected
+
+
+def test_machine_written_headless_judges_envelope_only() -> None:
+    overrides = reqenv.RequestOverrides(
+        env={"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"},
+        cwd="/work",
+        client_ppid=17,
+        session_id="sess",
+    )
+    with reqenv.use_request(overrides):
+        assert reqenv.is_headless()
+        assert machine_written("Ship the release.") is False
+        cross_session = (
+            '<cross-session-message from="uds:/tmp/example.sock" from-name="worker-b" from-mode="bypass">\n'
+            "Placeholder.\n"
+            "</cross-session-message>"
+        )
+        assert machine_written(cross_session) is True
+
 
 ROOT = Path(__file__).resolve().parents[1]
 MOD_SOURCE = ROOT / "captain_hook" / "hooks" / "prompt_origin.ts"

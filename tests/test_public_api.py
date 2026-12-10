@@ -243,6 +243,7 @@ PINNED_EXPORTS: tuple[str, ...] = (
     "nudge",
     "on",
     "prompt_check",
+    "prompt_origin",
     "read_json",
     "register_transcript",
     "registered_paths",
