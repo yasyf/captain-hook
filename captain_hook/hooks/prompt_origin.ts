@@ -1,7 +1,9 @@
-import type { EngineInterface, PromptOrigin, PromptSubmitInput, Register } from 'claude-code'
+import type { EngineInterface, FsStat, PromptOrigin, PromptSubmitInput, Register } from 'claude-code'
 
 const MARKER_SUBDIR = 'prompt-origin'
 const TEXT_PREFIX_CHARS = 200
+const MAX_MARKERS = 32
+const MAX_WRITE_ATTEMPTS = 2
 
 type PromptOriginMarker = {
   kind: PromptOrigin['kind']
@@ -9,6 +11,11 @@ type PromptOriginMarker = {
   isMeta: boolean
   text: string
   writtenAtMs: number
+}
+
+type MarkerFileState = {
+  markers: PromptOriginMarker[]
+  version: number
 }
 
 function textPrefix(text: string): string {
@@ -31,6 +38,70 @@ function buildMarker(e: PromptSubmitInput, writtenAtMs: number): PromptOriginMar
     marker.server = origin.server
   }
   return marker
+}
+
+function isMissingError(err: unknown): boolean {
+  if (typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOENT') {
+    return true
+  }
+  return err instanceof Error && /\bENOENT\b/.test(err.message)
+}
+
+function parseStoredMarkers(raw: string): PromptOriginMarker[] {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? (parsed as PromptOriginMarker[]) : []
+  } catch {
+    return []
+  }
+}
+
+async function readMarkerState(
+  $: EngineInterface,
+  path: string,
+): Promise<MarkerFileState | undefined> {
+  let stat: FsStat
+  try {
+    stat = await $.fs.stat(path)
+  } catch (err) {
+    if (isMissingError(err)) {
+      return { markers: [], version: 0 }
+    }
+    throw err
+  }
+  if (stat.version === undefined) {
+    return undefined
+  }
+  let text: string
+  try {
+    text = await $.fs.read(path)
+  } catch (err) {
+    if (isMissingError(err)) {
+      return { markers: [], version: 0 }
+    }
+    throw err
+  }
+  return { markers: parseStoredMarkers(text), version: stat.version }
+}
+
+async function appendMarker(
+  $: EngineInterface,
+  path: string,
+  marker: PromptOriginMarker,
+): Promise<void> {
+  for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
+    const state = await readMarkerState($, path)
+    if (state === undefined) {
+      return
+    }
+    const nextMarkers = [...state.markers, marker].slice(-MAX_MARKERS)
+    const { isSet } = await $.fs.write(path, JSON.stringify(nextMarkers), {
+      ifVersion: state.version,
+    })
+    if (isSet) {
+      return
+    }
+  }
 }
 
 export const register: Register = on => {
@@ -59,7 +130,7 @@ export const register: Register = on => {
       if (dataDir && sessionId) {
         const root = dataDir.endsWith('/') ? dataDir.slice(0, -1) : dataDir
         const path = `${root}/${MARKER_SUBDIR}/${sanitizeSessionId(sessionId)}.json`
-        await $.fs.write(path, JSON.stringify(buildMarker(e, writtenAtMs)))
+        await appendMarker($, path, buildMarker(e, writtenAtMs))
       }
     } catch {
     }

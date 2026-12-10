@@ -56,6 +56,7 @@ PAYLOAD_SOURCE_TO_KIND: Mapping[str, str] = {
     "loop_wakeup": "scheduled-trigger",
     "schedule_wakeup": "scheduled-trigger",
 }
+PROMPT_ORIGIN_MAX_AGE_SECONDS = 3600.0
 
 
 def disk_pre_image(path: Path) -> str | None:
@@ -89,12 +90,12 @@ def prompt_origin_marker_path(session_id: str) -> Path:
     return resolve_plugin_data_dir() / "prompt-origin" / f"{safe}.json"
 
 
-def parse_prompt_origin_marker(
+def parse_prompt_origin_entry(
     raw: object,
     prompt: str,
     *,
     now_ms: float,
-    max_age_seconds: float = 5.0,
+    max_age_seconds: float,
 ) -> HarnessOrigin | None:
     if not isinstance(raw, dict):
         return None
@@ -104,7 +105,7 @@ def parse_prompt_origin_marker(
             kind and not isinstance(written_at_ms, bool) and math.isfinite(written_at_ms)
         ):
             age_seconds = (now_ms - float(written_at_ms)) / 1000.0
-            if age_seconds < -1.0 or age_seconds > max_age_seconds:
+            if age_seconds < -1.0 or age_seconds >= max_age_seconds:
                 return None
             if not (prompt == "" if text == "" else prompt.startswith(text)):
                 return None
@@ -118,12 +119,33 @@ def parse_prompt_origin_marker(
             return None
 
 
+def parse_prompt_origin_markers(
+    raw: object,
+    prompt: str,
+    *,
+    now_ms: float,
+    max_age_seconds: float = PROMPT_ORIGIN_MAX_AGE_SECONDS,
+) -> HarnessOrigin | None:
+    if not isinstance(raw, list):
+        return None
+    entries = cast(list[object], raw)
+    return next(
+        (
+            origin
+            for entry in reversed(entries)
+            if (origin := parse_prompt_origin_entry(entry, prompt, now_ms=now_ms, max_age_seconds=max_age_seconds))
+            is not None
+        ),
+        None,
+    )
+
+
 def read_prompt_origin_marker(session_id: str, prompt: str) -> HarnessOrigin | None:
     try:
         raw: object = json.loads(prompt_origin_marker_path(session_id).read_bytes().decode("utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
-    return parse_prompt_origin_marker(raw, prompt, now_ms=time.time() * 1000.0)
+    return parse_prompt_origin_markers(raw, prompt, now_ms=time.time() * 1000.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1000,9 +1022,9 @@ class UserPromptSubmitEvent(BaseHookEvent):
 
         Reads the payload's native ``source`` field first (mapping ``loop_wakeup`` and
         ``schedule_wakeup`` to ``scheduled-trigger`` and ``user`` to ``composer``),
-        otherwise reads the session's marker file from the captain-hook plugin data
-        folder when its text is a prefix of this prompt and it was written within the
-        freshness window.
+        otherwise scans the session's recent markers in the captain-hook plugin data
+        folder newest-first for the first marker whose text is a prefix of this prompt
+        and that was written within the last hour.
         """
         if isinstance(raw_source := self._raw.get("source"), str) and raw_source:
             return HarnessOrigin(kind=PAYLOAD_SOURCE_TO_KIND.get(raw_source, raw_source), via="payload")

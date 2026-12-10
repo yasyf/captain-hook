@@ -58,9 +58,28 @@ def make_prompt_event(
     return UserPromptSubmitEvent(_raw=raw, ctx=MagicMock())
 
 
+def marker_entry(
+    kind: str,
+    text: str,
+    *,
+    written_at_ms: int | None = None,
+    is_meta: bool = True,
+    server: str | None = None,
+) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "kind": kind,
+        "isMeta": is_meta,
+        "text": text,
+        "writtenAtMs": int(time.time() * 1000) if written_at_ms is None else written_at_ms,
+    }
+    if server is not None:
+        entry["server"] = server
+    return entry
+
+
 def write_marker(
     session_id: str,
-    payload: dict[str, Any] | str | bytes,
+    payload: list[dict[str, Any]] | dict[str, Any] | str | bytes,
     *,
     plugin_data_dir: Path | None = None,
 ) -> Path:
@@ -75,7 +94,7 @@ def write_marker(
             path.write_bytes(payload)
         case str():
             path.write_text(payload, encoding="utf-8")
-        case dict():
+        case list() | dict():
             path.write_text(json.dumps(payload), encoding="utf-8")
     return path
 
@@ -131,53 +150,23 @@ class TestHarnessOrigin:
         other_plugin_data = tmp_path / "cc-notes-cc-notes"
         write_marker(
             "sess-1",
-            {
-                "kind": "composer",
-                "isMeta": False,
-                "text": "check the build",
-                "writtenAtMs": int(time.time() * 1000),
-            },
+            [marker_entry("composer", "check the build", is_meta=False)],
             plugin_data_dir=other_plugin_data,
         )
-        write_marker(
-            "sess-1",
-            {
-                "kind": "scheduled-trigger",
-                "isMeta": True,
-                "text": "check the build",
-                "writtenAtMs": int(time.time() * 1000),
-            },
-        )
+        write_marker("sess-1", [marker_entry("scheduled-trigger", "check the build")])
         monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(other_plugin_data))
         evt = make_prompt_event(prompt="check the build", session_id="sess-1")
         assert evt.harness_origin == HarnessOrigin(kind="scheduled-trigger", via="marker", server=None)
 
     def test_scheduled_trigger_marker_matches_prefix(self) -> None:
         prompt = "run the scheduled check" + "!" * 250
-        write_marker(
-            "sess-1",
-            {
-                "kind": "scheduled-trigger",
-                "isMeta": True,
-                "text": prompt[:200],
-                "writtenAtMs": int(time.time() * 1000),
-            },
-        )
+        write_marker("sess-1", [marker_entry("scheduled-trigger", prompt[:200])])
         evt = make_prompt_event(prompt=prompt, session_id="sess-1")
         assert evt.harness_origin == HarnessOrigin(kind="scheduled-trigger", via="marker", server=None)
 
     def test_channel_marker_preserves_server(self) -> None:
         prompt = '<channel source="plugin:cc-inbox:channel">hello</channel>'
-        write_marker(
-            "sess-chan",
-            {
-                "kind": "channel",
-                "server": "plugin:cc-inbox:channel",
-                "isMeta": True,
-                "text": prompt,
-                "writtenAtMs": int(time.time() * 1000),
-            },
-        )
+        write_marker("sess-chan", [marker_entry("channel", prompt, server="plugin:cc-inbox:channel")])
         evt = make_prompt_event(prompt=prompt, session_id="sess-chan")
         assert evt.harness_origin == HarnessOrigin(
             kind="channel",
@@ -185,40 +174,69 @@ class TestHarnessOrigin:
             server="plugin:cc-inbox:channel",
         )
 
-    def test_text_mismatch_returns_none(self) -> None:
+    def test_matches_older_marker_behind_newer_non_matching_marker(self) -> None:
+        now_ms = int(time.time() * 1000)
         write_marker(
             "sess-1",
-            {
-                "kind": "scheduled-trigger",
-                "isMeta": True,
-                "text": "some other prompt",
-                "writtenAtMs": int(time.time() * 1000),
-            },
+            [
+                marker_entry("scheduled-trigger", "check the build", written_at_ms=now_ms - 15_000),
+                marker_entry(
+                    "channel",
+                    '<channel source="plugin:cc-inbox:channel">ping</channel>',
+                    written_at_ms=now_ms - 1_000,
+                    server="plugin:cc-inbox:channel",
+                ),
+            ],
         )
+        evt = make_prompt_event(prompt="check the build", session_id="sess-1")
+        assert evt.harness_origin == HarnessOrigin(kind="scheduled-trigger", via="marker", server=None)
+
+    def test_newest_matching_marker_wins_when_owner_retypes_scheduled_prompt(self) -> None:
+        now_ms = int(time.time() * 1000)
+        write_marker(
+            "sess-1",
+            [
+                marker_entry("scheduled-trigger", "check the build", written_at_ms=now_ms - 60_000),
+                marker_entry("composer", "check the build", written_at_ms=now_ms - 1_000, is_meta=False),
+            ],
+        )
+        evt = make_prompt_event(prompt="check the build", session_id="sess-1")
+        assert evt.harness_origin == HarnessOrigin(kind="composer", via="marker", server=None)
+
+    def test_marker_within_one_hour_matches(self) -> None:
+        write_marker(
+            "sess-1",
+            [marker_entry("scheduled-trigger", "check the build", written_at_ms=int((time.time() - 3540.0) * 1000))],
+        )
+        evt = make_prompt_event(prompt="check the build", session_id="sess-1")
+        assert evt.harness_origin == HarnessOrigin(kind="scheduled-trigger", via="marker", server=None)
+
+    def test_marker_one_hour_old_returns_none(self) -> None:
+        write_marker(
+            "sess-1",
+            [marker_entry("scheduled-trigger", "check the build", written_at_ms=int((time.time() - 3600.0) * 1000))],
+        )
+        assert make_prompt_event(prompt="check the build", session_id="sess-1").harness_origin is None
+
+    def test_text_mismatch_returns_none(self) -> None:
+        write_marker("sess-1", [marker_entry("scheduled-trigger", "some other prompt")])
         assert make_prompt_event(prompt="user typed prompt", session_id="sess-1").harness_origin is None
 
     def test_empty_marker_text_does_not_match_nonempty_prompt(self) -> None:
-        write_marker(
-            "sess-1",
-            {
-                "kind": "scheduled-trigger",
-                "isMeta": True,
-                "text": "",
-                "writtenAtMs": int(time.time() * 1000),
-            },
-        )
+        write_marker("sess-1", [marker_entry("scheduled-trigger", "")])
         assert make_prompt_event(prompt="real prompt", session_id="sess-1").harness_origin is None
 
     @pytest.mark.parametrize(
         "corrupt",
         [
-            pytest.param('{"kind": "scheduled-tri', id="truncated-json"),
+            pytest.param('[{"kind": "scheduled-tri', id="truncated-json"),
             pytest.param("", id="empty-file"),
-            pytest.param(b'{"kind": "scheduled-trigger", "text": "\xc3', id="truncated-utf8"),
-            pytest.param("[]", id="non-object-json"),
-            pytest.param('{"kind": "scheduled-trigger", "text": "check"}', id="missing-timestamp"),
+            pytest.param(b'[{"kind": "scheduled-trigger", "text": "\xc3', id="truncated-utf8"),
+            pytest.param("{}", id="non-array-json"),
+            pytest.param("[]", id="empty-array"),
+            pytest.param('[{"kind": "scheduled-trigger", "text": "check"}]', id="missing-timestamp"),
             pytest.param(
-                '{"kind": "scheduled-trigger", "text": "check", "writtenAtMs": true}',
+                '[{"kind": "scheduled-trigger", "text": "check", "writtenAtMs": true}]',
                 id="boolean-timestamp",
             ),
         ],
@@ -227,27 +245,10 @@ class TestHarnessOrigin:
         write_marker("sess-1", corrupt)
         assert make_prompt_event(prompt="check", session_id="sess-1").harness_origin is None
 
-    def test_stale_marker_returns_none(self) -> None:
-        write_marker(
-            "sess-1",
-            {
-                "kind": "scheduled-trigger",
-                "isMeta": True,
-                "text": "check the build",
-                "writtenAtMs": int((time.time() - 30.0) * 1000),
-            },
-        )
-        assert make_prompt_event(prompt="check the build", session_id="sess-1").harness_origin is None
-
     def test_far_future_marker_returns_none(self) -> None:
         write_marker(
             "sess-1",
-            {
-                "kind": "scheduled-trigger",
-                "isMeta": True,
-                "text": "check the build",
-                "writtenAtMs": int((time.time() + 30.0) * 1000),
-            },
+            [marker_entry("scheduled-trigger", "check the build", written_at_ms=int((time.time() + 30.0) * 1000))],
         )
         assert make_prompt_event(prompt="check the build", session_id="sess-1").harness_origin is None
 
@@ -258,15 +259,7 @@ class TestHarnessOrigin:
         assert make_prompt_event(prompt="check the build", session_id=None).harness_origin is None
 
     def test_payload_schedule_wakeup_beats_contradicting_marker(self) -> None:
-        write_marker(
-            "sess-1",
-            {
-                "kind": "composer",
-                "isMeta": False,
-                "text": "check the build",
-                "writtenAtMs": int(time.time() * 1000),
-            },
-        )
+        write_marker("sess-1", [marker_entry("composer", "check the build", is_meta=False)])
         evt = make_prompt_event(prompt="check the build", session_id="sess-1", source="schedule_wakeup")
         assert evt.harness_origin == HarnessOrigin(kind="scheduled-trigger", via="payload", server=None)
 
@@ -311,6 +304,9 @@ class TestPromptOriginMod:
         long_prompt = f"{'p' * 199}🚀 scheduled prompt body"
         scheduled_evt = make_prompt_event(prompt=long_prompt, session_id="rt-scheduled")
         assert scheduled_evt.harness_origin == HarnessOrigin(kind="scheduled-trigger", via="marker", server=None)
+
+        retyped_evt = make_prompt_event(prompt="check deploy status", session_id="rt-retyped")
+        assert retyped_evt.harness_origin == HarnessOrigin(kind="composer", via="marker", server=None)
 
         channel_evt = make_prompt_event(
             prompt='<channel source="plugin:cc-inbox:channel">hello</channel>',
