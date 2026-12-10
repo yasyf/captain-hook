@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A ticket rule whose source lookup times out fails open instead of refusing.** A `ccn answer search`
+  that ran past its 5 s limit inside `OrderRecorded` raised `TimeoutExpired`, and `Tickets.check` denied
+  a `launchctl kickstart -k` the owner had granted. `Tickets.decide` now counts a rule's timed-out
+  subprocess as a judge that failed open: the later rules still run, and otherwise this one action goes
+  ahead on the unchecked once ticket, which records the command that timed out.
 - **The launchd guard judges `gui/$(id -u)/<label>` as `gui/<uid>/<label>`.** A `launchctl` service
   target spelled `gui/$(id -u)/`, `gui/$UID/` or `gui/${UID}/` names this user's domain, so the guard resolves it
   and asks the owner-ruling judge, as for the literal uid, instead of refusing before the judge runs. `runs_once`
