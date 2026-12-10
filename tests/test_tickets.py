@@ -97,7 +97,7 @@ class Unsure(CustomTicketCondition):
 @dataclass(frozen=True, slots=True)
 class SlowLookup(CustomTicketCondition):
     def evidence(self, ctx: Context) -> list[Evidence] | None:
-        raise subprocess.TimeoutExpired(["ccn", "answer", "search", "com.example.svc", "--json"], 5)
+        raise subprocess.TimeoutExpired(["ccn", "answer", "search", "com.example.svc", "--phrase", "--json"], 5)
 
 
 def declared(*rules: Rule, reach: Reach = Reach.PLACE, **fields: Any) -> Tickets:
@@ -679,6 +679,37 @@ class TestBoard:
             ctx=HookContext(session=SessionStore(tmp_path), transcript=fixture_session([]), settings=None),
         )
         assert abs((session_started(evt) - datetime.now(UTC)).total_seconds()) < 5
+
+    def test_ccn_answers_passes_phrase_to_search(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import json
+
+        from captain_hook.context import HookContext
+        from captain_hook.session import SessionStore
+        from captain_hook.testing.helpers import fixture_session
+        from captain_hook.tickets import context as sources
+
+        calls: list[list[str]] = []
+        rows = [{"id": "0207568", "body": "restart com.example.svc"}]
+
+        def fake(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, json.dumps(rows), "")
+
+        monkeypatch.setattr(sources.subprocess, "run", fake)
+        evt = PreToolUseEvent(
+            _raw={
+                "session_id": TREE,
+                "cwd": str(tmp_path),
+                "tool_name": "Bash",
+                "tool_use_id": "toolu_1",
+                "tool_input": {},
+            },
+            ctx=HookContext(session=SessionStore(tmp_path), transcript=fixture_session([]), settings=None),
+        )
+        assert sources.ccn_answers(evt, "com.example.svc") == rows
+        assert calls == [
+            ["ccn", "answer", "search", "com.example.svc", "--phrase", "--json", "--limit", "0", "-R", str(tmp_path)]
+        ]
 
 
 class TestStore:
