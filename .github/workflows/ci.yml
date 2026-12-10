@@ -43,7 +43,7 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           full() {
             echo "full=true" >> "$GITHUB_OUTPUT"
             echo "skew=false" >> "$GITHUB_OUTPUT"
