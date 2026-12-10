@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A finished language-marker renewal or registry rebuild leaves its pending slot before settling.**
+  `_settle_renewal` and `Registry._settle` previously settled the `Future` before clearing `RENEWALS[path]`
+  or `self._pending` in a `finally` block, letting a caller after a file change receive the finished future's
+  stale result. Both now clear the pending entry under their guard lock before calling `set_result` or
+  `set_exception`.
 - **A ticket rule whose source lookup times out fails open instead of refusing.** A `ccn answer search`
   that ran past its 5 s limit inside `OrderRecorded` raised `TimeoutExpired`, and `Tickets.check` denied
   a `launchctl kickstart -k` the owner had granted. `Tickets.decide` now counts a rule's timed-out
