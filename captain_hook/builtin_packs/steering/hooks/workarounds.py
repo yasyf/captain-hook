@@ -111,6 +111,7 @@ tell is clearly present and no do-not-fire condition applies. Put your reasoning
     max_fires=1,
     diff=True,
     transcript=False,
+    lean_jev=True,
     contexts=[UserMessages(last=1, required=False)],
     tests={
         Input(

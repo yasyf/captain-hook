@@ -1197,17 +1197,16 @@ class TestLlmContexts:
             message="WARNING",
             events=Event.PreToolUse,
             transcript=False,
-            backend="llm",
             contexts=[Introduced(pattern="print($$$)", tag="prints", required=False), Introduced(kind="comment")],
         )
 
         evt = self._edit(ctx, new="# note\nprint('hi')\nx = 2\n")
         assert dispatch(Event.PreToolUse, evt, session_dir=tmp_path) is not None
 
-        prompt = str(ctx.call_llm.call_args[0][0])
-        assert "<context>" not in prompt
-        assert "transcript evidence" not in prompt
-        positions = [prompt.index(tag) for tag in ("<prints>", "<introduced>", "<before_edit>", "<after_edit>")]
+        state = ctx.call_llm.call_args[0][1]
+        assert "<context>" not in state
+        assert "transcript evidence" not in state
+        positions = [state.index(tag) for tag in ("<prints>", "<introduced>", "<before_edit>", "<after_edit>")]
         assert positions == sorted(positions)
 
     def test_when_predicate_keeps_transcript_fallback(self, tmp_path: Path) -> None:
@@ -1219,15 +1218,14 @@ class TestLlmContexts:
             message="WARNING",
             events=Event.PreToolUse,
             when=lambda evt: True,
-            backend="llm",
             contexts=[Introduced(kind="comment")],
         )
 
         assert dispatch(Event.PreToolUse, self._edit(ctx, new="# note\nx = 2\n"), session_dir=tmp_path) is not None
 
-        prompt = str(ctx.call_llm.call_args[0][0])
-        assert "<context>" in prompt
-        assert "transcript evidence" in prompt
+        state = ctx.call_llm.call_args[0][1]
+        assert "<context>" in state
+        assert "transcript evidence" in state
 
     def test_signals_and_contexts_compose(self, tmp_path: Path) -> None:
         from captain_hook.contexts import Introduced
@@ -1249,14 +1247,14 @@ class TestLlmContexts:
 
     def test_default_contexts_attach_without_suppressing_fallback(self, tmp_path: Path) -> None:
         ctx = self._fire_ctx(tmp_path, texts=["transcript evidence"])
-        register_llm_nudge("Check", message="WARNING", events=Event.PreToolUse, when=lambda evt: True, backend="llm")
+        register_llm_nudge("Check", message="WARNING", events=Event.PreToolUse, when=lambda evt: True)
 
         assert dispatch(Event.PreToolUse, self._edit(ctx, new="x = 2\n"), session_dir=tmp_path) is not None
 
-        prompt = str(ctx.call_llm.call_args[0][0])
-        assert "<context>" in prompt
-        assert prompt.count("<before_edit>") == 1
-        assert prompt.count("<after_edit>") == 1
+        state = ctx.call_llm.call_args[0][1]
+        assert "<context>" in state
+        assert state.count("<before_edit>") == 1
+        assert state.count("<after_edit>") == 1
 
     def test_user_before_edit_gates_and_replaces_default(self, tmp_path: Path) -> None:
         from captain_hook.contexts import BeforeEdit
