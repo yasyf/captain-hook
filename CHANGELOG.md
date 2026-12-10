@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A transcript row from a scheduled timer fire classifies as `"scheduled"`.** `user_event_origin`
+  now returns `"scheduled"` when `UserEvent.is_scheduled_fire` is set, ahead of its `prompt_source`
+  and `is_meta` checks, so callers reading a landed transcript row recognize CronCreate and
+  ScheduleWakeup fires the same way `UserPromptSubmitEvent.harness_origin` does. Requires
+  `cc-transcript>=14.48.0`.
 - **A finished language-marker renewal or registry rebuild leaves its pending slot before settling.**
   `_settle_renewal` and `Registry._settle` previously settled the `Future` before clearing `RENEWALS[path]`
   or `self._pending` in a `finally` block, letting a caller after a file change receive the finished future's

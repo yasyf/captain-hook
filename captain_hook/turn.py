@@ -138,6 +138,8 @@ def non_owner_origin(envelope: EnvelopeOrigin | None, fallback: PromptOrigin = "
 
 
 def user_event_origin(event: UserEvent, *, first: bool, has_root: bool) -> PromptOrigin:
+    if event.is_scheduled_fire:
+        return "scheduled"
     envelope = text_envelope(event.text)
     if event.is_agent_injected:
         return "task_notification" if envelope == "task_notification" else "peer"
