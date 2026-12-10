@@ -25,7 +25,7 @@ jobs:
   # Only a push has anything to look up; a PR or dispatch run skips this job and runs everything.
   tested:
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 3
     permissions:
       actions: write
