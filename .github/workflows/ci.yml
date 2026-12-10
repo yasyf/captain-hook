@@ -9,6 +9,7 @@ on:
       - CLAUDE.md
       - .claude/fragments/cc-guides.lock
       - great-docs.yml
+      - .github/workflows/docs.yml
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, closed]
