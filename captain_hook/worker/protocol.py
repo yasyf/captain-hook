@@ -277,9 +277,6 @@ def decode_snapshot_reply(message: dict[str, Any]) -> SnapshotReply:
             snapshot = wire_numbers(snapshot)
         except ValueError as exc:
             raise ProtocolError(f"invalid snapshot response: {exc}") from exc
-        message = message | {"snapshot": snapshot}
-    if len(json.dumps(message, separators=(",", ":")).encode()) > MAX_SNAPSHOT_FRAME:
-        raise ProtocolError("snapshot reply exceeds frame bound")
     return SnapshotReply(message["id"], parent_id, snapshot, message.get("error"))
 
 
