@@ -13,6 +13,8 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, closed]
+  schedule:
+    - cron: "41 10 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -21,7 +23,7 @@ concurrency:
 
 jobs:
   tested:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'schedule'
     runs-on: ubuntu-slim
     timeout-minutes: 3
     permissions:
@@ -32,7 +34,7 @@ jobs:
       full: ${{ steps.tree.outputs.full }}
       skew: ${{ steps.tree.outputs.skew }}
     steps:
-      - name: Find a passing PR head with the pushed tree
+      - name: Check whether the tree already passed CI
         id: tree
         env:
           GH_TOKEN: ${{ github.token }}
@@ -67,6 +69,40 @@ jobs:
             return 1
           }
           tree="$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha)" || full
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            runs="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=10" --jq '.workflow_runs[] | "\(.id) \(.head_sha)"')" || full
+            while read -r run_id run_sha; do
+              [ -n "$run_id" ] || continue
+              if [ "$run_sha" != "$SHA" ]; then
+                run_tree="$(gh api "repos/$REPO/git/commits/$run_sha" --jq .tree.sha)" || full
+                [ "$run_tree" = "$tree" ] || continue
+              fi
+              full_run_passed "$run_id"
+              rc=$?
+              [ "$rc" -eq 2 ] && full
+              if [ "$rc" -eq 0 ]; then
+                echo "::notice::tree $tree already passed a full CI run ($run_id); skipping nightly"
+                echo "full=false" >> "$GITHUB_OUTPUT"
+                echo "skew=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done <<< "$runs"
+            heads="$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[] | select(.merged_at != null) | .head.sha')" || full
+            for head in $heads; do
+              head_tree="$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha)" || full
+              [ "$head_tree" = "$tree" ] || continue
+              pr_head_passed "$head"
+              rc=$?
+              [ "$rc" -eq 2 ] && full
+              if [ "$rc" -eq 0 ]; then
+                echo "::notice::tree $tree already passed full PR CI as $head; skipping nightly"
+                echo "full=false" >> "$GITHUB_OUTPUT"
+                echo "skew=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done
+            full
+          fi
           heads="$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[] | select(.merged_at != null) | .head.sha')" || full
           skew=false
           for head in $heads; do
@@ -92,7 +128,7 @@ jobs:
           full
       # A push to main that owes a release enables release-hourly.yml, whose next hourly run
       # releases it; it disables itself once it has, so an hour with nothing owed runs no job.
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && github.event_name == 'push' }}
         uses: yasyf/cc-skills/.github/actions/release-owed@14bae48af8f2c6c1cf2ebdb6ff039915eb5b2fe4
         with:
           enable: release-hourly.yml
