@@ -515,6 +515,8 @@ t.commands()            # every Bash command string, in order
 t.command_lines()       # the same commands, parsed into CommandLine objects
 ```
 
+`evt.ctx.t` reads only the tail of a long session (`HOOK_TAIL_BYTES`). For async hooks and one-time passes that must scan the whole history across the root transcript and every lane, call `tree_lines(evt, *needles)` from `captain_hook` to stream each file and parse only lines holding every needle.
+
 ### Read the live task list
 
 For a completion gate, such as a `Stop` hook that holds the agent until its work is done, read `evt.tasks` instead of replaying `TaskCreate` and `TaskUpdate` from the transcript.

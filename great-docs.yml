@@ -178,6 +178,7 @@ reference:
       - PostToolUseEvent
       - PostToolUseFailureEvent
       - UserPromptSubmitEvent
+      - HarnessOrigin
       - StopEvent
       - SubagentStartEvent
       - SubagentStopEvent
@@ -282,11 +283,12 @@ reference:
       - workflow
 
   - title: Transcripts
-    desc: Registering external transcripts into a session's deep view.
+    desc: Registering external transcripts and scanning full session history.
     contents:
       - register_transcript
       - RegisteredTranscript
       - RegisteredTranscripts
+      - tree_lines
 
   - title: Testing
     desc: Inline tests for hooks.

@@ -77,6 +77,7 @@ from captain_hook.durable import DurableState as DurableState
 from captain_hook.durable import DurableStore as DurableStore
 from captain_hook.events import BackgroundTask as BackgroundTask
 from captain_hook.events import BaseHookEvent as BaseHookEvent
+from captain_hook.events import HarnessOrigin as HarnessOrigin
 from captain_hook.events import MessageDisplayEvent as MessageDisplayEvent
 from captain_hook.events import NotificationEvent as NotificationEvent
 from captain_hook.events import PermissionRequestEvent as PermissionRequestEvent
@@ -170,6 +171,7 @@ from captain_hook.tickets import UserAnswered as UserAnswered
 from captain_hook.tickets import UserRuled as UserRuled
 from captain_hook.transcripts import register_transcript as register_transcript
 from captain_hook.transcripts import registered_paths as registered_paths
+from captain_hook.transcripts import tree_lines as tree_lines
 from captain_hook.turn import Turn as Turn
 from captain_hook.turn import prompt_origin as prompt_origin
 from captain_hook.types import CLAUDE_EVENTS as CLAUDE_EVENTS

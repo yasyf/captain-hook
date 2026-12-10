@@ -46,3 +46,10 @@ class TestPluginHooksJson:
             for entry in group["hooks"]
         ]
         assert not any("review run" in c or "review sweep" in c for c in commands)
+
+    def test_registers_packaged_prompt_origin_module(self) -> None:
+        modules: list[str] = load_plugin_hooks()["modules"]
+        assert modules == ["./prompt_origin.ts"]
+        hooks_dir = importlib.resources.files("captain_hook") / "hooks"
+        for rel in modules:
+            assert (hooks_dir / rel.removeprefix("./")).is_file()

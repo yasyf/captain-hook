@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import math
 import re
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeVar, overload
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeVar, cast, overload
 
 from cc_transcript.tools import (
     BashCall,
@@ -23,6 +25,7 @@ from cc_transcript.tools import (
 
 from captain_hook.file import File
 from captain_hook.types import Event
+from captain_hook.util.paths import resolve_plugin_data_dir
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -47,6 +50,13 @@ if TYPE_CHECKING:
     from captain_hook.types import HookResult, Signal, Signals
 
 T = TypeVar("T", bound=ToolCallBase)
+
+PAYLOAD_SOURCE_TO_KIND: Mapping[str, str] = {
+    "user": "composer",
+    "loop_wakeup": "scheduled-trigger",
+    "schedule_wakeup": "scheduled-trigger",
+}
+PROMPT_ORIGIN_MAX_AGE_SECONDS = 3600.0
 
 
 def disk_pre_image(path: Path) -> str | None:
@@ -73,6 +83,69 @@ def apply_edit(image: str | None, old: str, new: str, replace_all: bool) -> str 
     if count == 0 or (not replace_all and count != 1):
         return None
     return image.replace(old, new) if replace_all else image.replace(old, new, 1)
+
+
+def prompt_origin_marker_path(session_id: str) -> Path:
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", session_id)
+    return resolve_plugin_data_dir() / "prompt-origin" / f"{safe}.json"
+
+
+def parse_prompt_origin_entry(
+    raw: object,
+    prompt: str,
+    *,
+    now_ms: float,
+    max_age_seconds: float,
+) -> HarnessOrigin | None:
+    if not isinstance(raw, dict):
+        return None
+    mapping = cast(Mapping[str, object], raw)
+    match (mapping.get("kind"), mapping.get("text"), mapping.get("writtenAtMs")):
+        case (str() as kind, str() as text, int() | float() as written_at_ms) if (
+            kind and not isinstance(written_at_ms, bool) and math.isfinite(written_at_ms)
+        ):
+            age_seconds = (now_ms - float(written_at_ms)) / 1000.0
+            if age_seconds < -1.0 or age_seconds >= max_age_seconds:
+                return None
+            if not (prompt == "" if text == "" else prompt.startswith(text)):
+                return None
+            server = (
+                raw_server
+                if kind == "channel" and isinstance(raw_server := mapping.get("server"), str) and raw_server
+                else None
+            )
+            return HarnessOrigin(kind=kind, via="marker", server=server)
+        case _:
+            return None
+
+
+def parse_prompt_origin_markers(
+    raw: object,
+    prompt: str,
+    *,
+    now_ms: float,
+    max_age_seconds: float = PROMPT_ORIGIN_MAX_AGE_SECONDS,
+) -> HarnessOrigin | None:
+    if not isinstance(raw, list):
+        return None
+    entries = cast(list[object], raw)
+    return next(
+        (
+            origin
+            for entry in reversed(entries)
+            if (origin := parse_prompt_origin_entry(entry, prompt, now_ms=now_ms, max_age_seconds=max_age_seconds))
+            is not None
+        ),
+        None,
+    )
+
+
+def read_prompt_origin_marker(session_id: str, prompt: str) -> HarnessOrigin | None:
+    try:
+        raw: object = json.loads(prompt_origin_marker_path(session_id).read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return parse_prompt_origin_markers(raw, prompt, now_ms=time.time() * 1000.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +219,25 @@ class SessionCron:
             recurring=bool(raw.get("recurring", False)),
             prompt=str(raw.get("prompt", "")),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class HarnessOrigin:
+    """The harness-asserted origin of a ``UserPromptSubmit`` prompt.
+
+    Attributes:
+        kind: Claude Code's origin kind (for example ``composer``, ``scheduled-trigger``,
+            ``task-notification``, ``channel``, or ``sdk``). Native payload ``source``
+            values ``loop_wakeup`` and ``schedule_wakeup`` normalize to
+            ``scheduled-trigger``, and ``user`` normalizes to ``composer``.
+        via: How the origin reached the hook — directly in the hook ``payload``
+            (``source``) or through the plugin's per-session ``marker`` file.
+        server: Channel MCP server name when ``kind == "channel"``, ``None`` otherwise.
+    """
+
+    kind: str
+    via: Literal["payload", "marker"]
+    server: str | None = None
 
 
 @dataclass
@@ -931,6 +1023,24 @@ class UserPromptSubmitEvent(BaseHookEvent):
     """Fires when the user submits a prompt, before the agent processes it."""
 
     event_name: ClassVar[Event] = Event.UserPromptSubmit
+
+    @cached_property
+    def harness_origin(self) -> HarnessOrigin | None:
+        """The harness-asserted origin of this prompt, or ``None`` when unknown.
+
+        Reads the payload's native ``source`` field first (mapping ``loop_wakeup`` and
+        ``schedule_wakeup`` to ``scheduled-trigger`` and ``user`` to ``composer``),
+        otherwise scans the session's recent markers in the captain-hook plugin data
+        folder newest-first for the first marker whose text is a prefix of this prompt
+        and that was written within the last hour.
+        """
+        if isinstance(raw_source := self._raw.get("source"), str) and raw_source:
+            return HarnessOrigin(kind=PAYLOAD_SOURCE_TO_KIND.get(raw_source, raw_source), via="payload")
+        session_id = self._raw.get("session_id")
+        prompt = self._raw.get("prompt")
+        if not isinstance(session_id, str) or not session_id or not isinstance(prompt, str):
+            return None
+        return read_prompt_origin_marker(session_id, prompt)
 
 
 @dataclass
