@@ -55,8 +55,6 @@ def sanitize_plugin_id(plugin_id: str) -> str:
 
 
 def resolve_plugin_data_dir(plugin_id: str = "captain-hook@captain-hook") -> Path:
-    if explicit := reqenv.getenv("CLAUDE_PLUGIN_DATA"):
-        return Path(os.path.expanduser(explicit))
     plugins_dir = (
         Path(os.path.expanduser(cache_dir))
         if (cache_dir := reqenv.getenv("CLAUDE_CODE_PLUGIN_CACHE_DIR"))

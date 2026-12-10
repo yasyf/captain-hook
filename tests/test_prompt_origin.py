@@ -85,10 +85,12 @@ class TestPluginDataDirDerivation:
         assert sanitize_plugin_id("captain-hook@captain-hook") == "captain-hook-captain-hook"
         assert sanitize_plugin_id("0.1.0@inline") == "0-1-0-inline"
 
-    def test_prefers_claude_plugin_data_env(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        explicit = tmp_path / "explicit-data"
-        monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(explicit))
-        assert resolve_plugin_data_dir() == explicit
+    def test_ignores_claude_plugin_data_env(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        config_dir = tmp_path / "claude-config"
+        other_plugin_data = tmp_path / "other-plugin-data"
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_dir))
+        monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(other_plugin_data))
+        assert resolve_plugin_data_dir() == config_dir / "plugins" / "data" / "captain-hook-captain-hook"
 
     def test_uses_claude_code_plugin_cache_dir_when_set(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         cache = tmp_path / "plugin-cache"
@@ -104,19 +106,52 @@ class TestPluginDataDirDerivation:
         monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
         assert resolve_plugin_data_dir() == Path.home() / ".claude" / "plugins" / "data" / "captain-hook-captain-hook"
 
-    def test_reads_claude_plugin_data_from_request_overrides(self, tmp_path: Path) -> None:
-        override_dir = tmp_path / "req-data"
+    def test_ignores_claude_plugin_data_in_request_overrides(self, tmp_path: Path) -> None:
+        config_dir = tmp_path / "req-claude"
+        other_plugin_data = tmp_path / "cc-notes-data"
         overrides = reqenv.RequestOverrides(
-            env={"CLAUDE_PLUGIN_DATA": str(override_dir)},
+            env={
+                "CLAUDE_CONFIG_DIR": str(config_dir),
+                "CLAUDE_PLUGIN_DATA": str(other_plugin_data),
+            },
             cwd=str(tmp_path),
             client_ppid=1,
             session_id="sess-req",
         )
         with reqenv.use_request(overrides):
-            assert resolve_plugin_data_dir() == override_dir
+            assert resolve_plugin_data_dir() == config_dir / "plugins" / "data" / "captain-hook-captain-hook"
 
 
 class TestHarnessOrigin:
+    def test_reads_captain_hook_marker_when_claude_plugin_data_points_to_other_plugin(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        other_plugin_data = tmp_path / "cc-notes-cc-notes"
+        write_marker(
+            "sess-1",
+            {
+                "kind": "composer",
+                "isMeta": False,
+                "text": "check the build",
+                "writtenAtMs": int(time.time() * 1000),
+            },
+            plugin_data_dir=other_plugin_data,
+        )
+        write_marker(
+            "sess-1",
+            {
+                "kind": "scheduled-trigger",
+                "isMeta": True,
+                "text": "check the build",
+                "writtenAtMs": int(time.time() * 1000),
+            },
+        )
+        monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(other_plugin_data))
+        evt = make_prompt_event(prompt="check the build", session_id="sess-1")
+        assert evt.harness_origin == HarnessOrigin(kind="scheduled-trigger", via="marker", server=None)
+
     def test_scheduled_trigger_marker_matches_prefix(self) -> None:
         prompt = "run the scheduled check" + "!" * 250
         write_marker(
@@ -259,7 +294,7 @@ class TestPromptOriginMod:
         (mod_dir / "package.json").write_text('{"type": "module"}\n', encoding="utf-8")
         mod_copy = mod_dir / "prompt_origin.ts"
         shutil.copyfile(MOD_SOURCE, mod_copy)
-        roundtrip_dir = tmp_path / "plugin-data"
+        roundtrip_dir = resolve_plugin_data_dir()
         env = os.environ | {
             "CAPTAIN_HOOK_MOD_URL": mod_copy.as_uri(),
             "CAPTAIN_HOOK_ROUNDTRIP_DIR": str(roundtrip_dir),
@@ -272,7 +307,7 @@ class TestPromptOriginMod:
         )
         assert proc.returncode == 0, proc.stdout + proc.stderr
 
-        monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(roundtrip_dir))
+        monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(tmp_path / "other-plugin-data"))
         long_prompt = f"{'p' * 199}🚀 scheduled prompt body"
         scheduled_evt = make_prompt_event(prompt=long_prompt, session_id="rt-scheduled")
         assert scheduled_evt.harness_origin == HarnessOrigin(kind="scheduled-trigger", via="marker", server=None)
