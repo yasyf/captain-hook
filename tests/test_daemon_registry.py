@@ -40,6 +40,14 @@ def make_plugin_pack(pack_root: Path, *, hook_body: str = PLUGIN_HOOK, descripto
     return guard
 
 
+def make_session_pack(
+    pack_root: Path, *, name: str = "probe", hook_body: str = PLUGIN_HOOK, descriptor: str = "resources = []\n"
+) -> Path:
+    (manifest := pack_root / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+    (manifest / "plugin.json").write_text(json.dumps({"name": name}))
+    return make_plugin_pack(pack_root, hook_body=hook_body, descriptor=descriptor)
+
+
 @pytest.fixture(autouse=True)
 def isolate_cache(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, isolate_modules: None
@@ -788,6 +796,43 @@ def test_local_hook_edit_reaches_the_next_snapshot(project: CliState, tmp_path: 
     reg.get()
     (Path(project.hooks) / "h.py").write_text(HOOK.replace("message='m'", "message='edited'"))
     assert any(h.spec.message == "edited" for h in reg.get().state.hooks)
+
+
+def test_path_named_session_pack_reloads_on_edit_and_reuses_cache_when_unchanged(
+    project: CliState, tmp_path: Path
+) -> None:
+    pack_root = tmp_path / "probe-pack"
+    hook_file = make_session_pack(pack_root, hook_body=PLUGIN_HOOK.replace("message='pp'", "message='probe-three'"))
+    state = CliState(root=project.root, hooks=project.hooks, packs=(str(pack_root),))
+    reg = Registry(state)
+
+    first = reg.get()
+    assert any(h.spec.message == "probe-three" for h in first.state.hooks)
+    assert reg.get() is first
+
+    hook_file.write_text(PLUGIN_HOOK.replace("message='pp'", "message='probe-four-updated'"))
+    reloaded = reg.get()
+    assert reloaded is not first
+    assert reloaded.fingerprint != first.fingerprint
+    assert any(h.spec.message == "probe-four-updated" for h in reloaded.state.hooks)
+    assert not any(h.spec.message == "probe-three" for h in reloaded.state.hooks)
+    assert reg.get() is reloaded
+
+    (pack_root / manager.PLUGIN_PACK_DIRNAME / manager.PACK_DESCRIPTOR).write_text(
+        'resources = []\n\n[tools.probe_read]\nbehaves_like = "Read"\n'
+    )
+    after_descriptor = reg.get()
+    assert after_descriptor is not reloaded
+    assert after_descriptor.fingerprint != reloaded.fingerprint
+    assert "probe_read" in after_descriptor.tools
+    assert reg.get() is after_descriptor
+
+    (nested := pack_root / manager.PLUGIN_PACK_DIRNAME / manager.HOOKS_DIRNAME / "sub").mkdir()
+    (nested / "helper.py").write_text("VALUE = 1\n")
+    after_nested = reg.get()
+    assert after_nested is not after_descriptor
+    assert after_nested.fingerprint != after_descriptor.fingerprint
+    assert reg.get() is after_nested
 
 
 def test_concurrent_fingerprints_walk_each_input_once(project: CliState, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -232,6 +232,16 @@ def _inline_plugin_inputs(dirs: tuple[Path, ...], *, fresh: bool) -> tuple[tuple
     return dirs, _plugin_tree_entries(plugins.inline_plugins(dirs), fresh=fresh)
 
 
+def session_pack_trees(packs: tuple[str, ...] | None, *, fresh: bool) -> tuple[tuple[str, tuple[HookEntry, ...]], ...]:
+    if not packs:
+        return ()
+    return tuple(
+        (entry, _hooks_tree(str(path / manager.PLUGIN_PACK_DIRNAME), fresh=fresh))
+        for entry in packs
+        if (path := Path(entry)).is_absolute()
+    )
+
+
 def _roster_entry(path: Path) -> RosterEntry:
     try:
         return _stat_entry(path)
@@ -269,6 +279,7 @@ class Fingerprint:
             _stat_entry(root / ".gitignore"),
             _plugin_inputs(root, fresh=fresh),
             _inline_plugin_inputs(inline_dirs, fresh=fresh),
+            session_pack_trees(cli_state.packs, fresh=fresh),
         )
         return cls(digest=hashlib.sha256(repr(inputs).encode()).hexdigest())
 
