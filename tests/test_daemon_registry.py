@@ -130,6 +130,24 @@ def generation(cli_state: CliState) -> registry.LanguageGeneration:
     return registry.LanguageGeneration.model_validate_json(registry.marker_path(cli_state.root).read_text())
 
 
+class HoldAfterSettle:
+    def __init__(
+        self, inner: threading.Lock, thread_name: str, settled: Callable[[], bool], release: threading.Event
+    ) -> None:
+        self._inner = inner
+        self._thread_name = thread_name
+        self._settled = settled
+        self._release = release
+
+    def __enter__(self) -> bool:
+        if threading.current_thread().name == self._thread_name and self._settled():
+            self._release.wait(timeout=60)
+        return self._inner.acquire()
+
+    def __exit__(self, *args: object) -> None:
+        self._inner.release()
+
+
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     now = [1_000.0]
@@ -457,6 +475,60 @@ def test_shared_generation_matches_the_detector_across_creation_and_deletion(
     clock[0] += registry.MARKER_TTL
     served = registry._language_markers(project.root, since=registry.ANY_AGE)
     assert served == tuple(sorted(manager.detect_languages(project.root))) == ()
+
+
+def test_a_finished_renewal_leaves_renewals_before_settling(
+    project: CliState, clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (marker := project.root / "services" / "api" / "go.mod").parent.mkdir(parents=True)
+    assert registry._language_markers(project.root, since=registry.ANY_AGE) == ()
+    path = registry.marker_path(project.root)
+    release = threading.Event()
+    monkeypatch.setattr(
+        registry,
+        "RENEWALS_GUARD",
+        HoldAfterSettle(
+            registry.RENEWALS_GUARD,
+            "language-markers",
+            lambda: (pending := registry.RENEWALS.get(path)) is not None and pending.done(),
+            release,
+        ),
+    )
+    try:
+        marker.write_text("module x\n")
+        clock[0] += registry.MARKER_TTL
+        assert registry._language_markers(project.root, since=registry.ANY_AGE) == ("go",)
+        marker.unlink()
+        clock[0] += registry.MARKER_TTL
+        assert registry._language_markers(project.root, since=registry.ANY_AGE) == ()
+    finally:
+        release.set()
+
+
+def test_a_finished_rebuild_clears_pending_before_settling(project: CliState, monkeypatch: pytest.MonkeyPatch) -> None:
+    reg = Registry(project)
+    reg.get()
+    hook_file = Path(project.hooks) / "h.py"
+    release = threading.Event()
+    monkeypatch.setattr(
+        reg,
+        "_pending_guard",
+        HoldAfterSettle(
+            reg._pending_guard,
+            "registry-rebuild",
+            lambda: reg._pending is not None and reg._pending.done(),
+            release,
+        ),
+    )
+    try:
+        hook_file.write_text(HOOK.replace("message='m'", "message='edited'"))
+        rebuilt = reg.get(stale_after=60.0)
+        assert any(h.spec.message == "edited" for h in rebuilt.state.hooks)
+        hook_file.write_text(HOOK.replace("message='m'", "message='re-edited'"))
+        latest = reg.get(stale_after=60.0)
+        assert any(h.spec.message == "re-edited" for h in latest.state.hooks)
+    finally:
+        release.set()
 
 
 def test_roots_and_builds_keep_separate_generations(
