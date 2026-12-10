@@ -105,6 +105,11 @@ Notes:
   start of that window. A windowed `evt.ctx.t` is a `cc_transcript.query.Session` over those events, so
   snapshot-only methods (`prompts`, `signal_texts`, `render`, `matches`) are absent.
 
+- `tree_lines(evt, *needles)` streams the whole history of the root transcript and every lane file,
+  parsing only lines holding every needle and caching per file by `(size, mtime_ns)`. Keep
+  tail-bound `evt.ctx.t` as the default; reach for `tree_lines` only in async hooks or one-time passes
+  that must look past `HOOK_TAIL_BYTES`.
+
 - `advisory_on_deny=True` keeps a warning after another matching hook denies the event, whether the
   warning was registered before or after the denying hook. Use it only when the message stays true
   even though the denied action did not run.
