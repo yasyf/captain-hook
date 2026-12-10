@@ -36,7 +36,7 @@ RULINGS_TTL = 300.0
 CLI_TIMEOUT = 5
 JUDGE_DEADLINE = 25.0
 SHORTLIST = 8
-RULING_CHARS = 300
+RULING_CHARS = 800
 DIFF_CHARS = 24_000
 CONTEXT_CHARS = 30_000
 CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
@@ -125,7 +125,7 @@ class Ruling:
         return terms(f"{self.title}\n{self.binding}")
 
     def render(self) -> str:
-        return f'<ruling id="{self.short}">\n{self.title}\n{self.binding}\n</ruling>'
+        return f'<ruling id="{self.short}">\n{self.title}\n{self.body[:RULING_CHARS]}\n</ruling>'
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,7 +156,7 @@ class Review:
         ]
 
 
-def binding_sentence(body: str, limit: int = RULING_CHARS) -> str:
+def binding_sentence(body: str, limit: int = 300) -> str:
     head = META_LINE.split(body, maxsplit=1)[0].strip()
     if match := BINDING_LINE.search(head):
         text = match.group(1).strip()

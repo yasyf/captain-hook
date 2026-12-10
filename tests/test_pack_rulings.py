@@ -66,7 +66,20 @@ def test_binding_sentence_extracts_the_rule_and_drops_metadata() -> None:
         == "A workflow run is a session of its own."
     )
     clipped = binding_sentence("word " * 120)
-    assert len(clipped) <= RULING_CHARS and clipped.endswith("…")
+    assert len(clipped) <= 300 and clipped.endswith("…")
+
+
+def test_ruling_render_keeps_body_up_to_ruling_chars() -> None:
+    body = "Yes, switch it.\n\nSecond paragraph names the forbidden flag `--legacy` and must survive render."
+    rendered = Ruling("ec2881eeea", "Drop legacy flag?", body).render()
+    assert rendered == f'<ruling id="ec2881e">\nDrop legacy flag?\n{body}\n</ruling>'
+
+    long_body = "rule " * 300
+    assert RULING_CHARS == 800
+    assert (
+        Ruling("ec2881eeea", "Long rule?", long_body).render()
+        == f'<ruling id="ec2881e">\nLong rule?\n{long_body[:RULING_CHARS]}\n</ruling>'
+    )
 
 
 def test_review_uses_zero_context_diff_and_strips_unchanged_lines(
