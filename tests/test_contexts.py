@@ -12,6 +12,7 @@ from cc_transcript.render import Budget, clip
 from captain_hook import T
 from captain_hook.ast_grep import COMMENT_TYPES
 from captain_hook.builtin_packs.general.hooks.models import (
+    BrowserRun,
     ProseSpawn,
     prose_deliverable_sentences,
 )
@@ -430,6 +431,26 @@ class TestUserMessages:
     def test_required_empty_skips_llm_call(self) -> None:
         empty = mock_event("Stop", transcript=fixture_session([]))
         assert apply_contexts(Prompt().system("s"), empty, [UserMessages()]) is None
+
+
+class TestBrowserRun:
+    def test_renders_count_and_current_call_without_prior_commands(self) -> None:
+        evt = mock_tool_event(
+            "Bash",
+            command="agent-browser screenshot /tmp/after.png",
+            transcript=fixture_session(
+                [
+                    T.user("check the page"),
+                    T.assistant(T.tool("Bash", command="agent-browser open https://example.com")),
+                    T.assistant(T.tool("Bash", command="agent-browser snapshot -i")),
+                ]
+            ),
+        )
+        content = BrowserRun().content(evt)
+        assert content == (
+            "browser calls this turn: 2\n"
+            "current call: agent-browser screenshot /tmp/after.png"
+        )
 
 
 class TestProseDeliverableSentences:

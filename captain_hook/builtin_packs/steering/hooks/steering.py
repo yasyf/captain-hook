@@ -28,7 +28,7 @@ from captain_hook import (
     nudge,
 )
 from captain_hook.builtin_packs.general.hooks._sessions import drive_states
-from captain_hook.contexts import UserMessages
+from captain_hook.contexts import AssistantMessage, UserMessages
 
 THINKING_MISFIRES = (
     "Thinking it through more, the deploy applies the stack at the dev commit, so this addon update is likely just "
@@ -446,7 +446,7 @@ decided it) in `reasoning`.""",
         "failure impossible instead of catching, retrying, or suppressing it."
     ),
     only_if=[Tool("ExitPlanMode")],
-    contexts=[UserMessages(last=0, required=False), SubmittedPlan()],
+    contexts=[UserMessages(last=3, required=False), SubmittedPlan()],
     events=Event.PostToolUse,
     max_fires=1,
 )
@@ -654,6 +654,7 @@ tell that decided it) in `reasoning`.""",
         ],
     ),
     events=Event.Stop,
+    contexts=[UserMessages(last=2, required=False), AssistantMessage(required=False)],
     skip_if=[
         InPlanMode(),
         UsedTool(*HANDOFF_TOOLS),

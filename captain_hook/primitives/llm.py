@@ -14,7 +14,7 @@ from pydantic import BaseModel, ValidationError
 
 from captain_hook.app import on
 from captain_hook.context import changed_diff_lines, decision_prompt, is_context_overflow, is_unsupported_model
-from captain_hook.contexts import apply_contexts, attach_defaults, bind_budget
+from captain_hook.contexts import apply_contexts, attach_defaults, bind_budget, with_defaults
 from captain_hook.primitives.nudge import DEFAULT_FIRES
 from captain_hook.prompt import Prompt, render_template
 from captain_hook.signals import extract_signal_context, resolve_signals, transcript_texts
@@ -242,8 +242,10 @@ def llm_evaluate[M: BaseModel](
     :func:`verdict_questions`) to TypeSafe Jev instead: the prompt becomes each question's
     instructions and only the fields the hook names — explicit ``contexts``, matched ``signals``,
     ``diff``, and ``root_excerpt`` — become its state, with no transcript window, no implicit
-    5-text ``<context>``, no ambient default contexts, no tools, no validation retries, and
-    ``specialty``/``model``/``agent`` unused. Jev's timeout, rejection, or missing key raises like
+    5-text ``<context>``, no tools, no validation retries, and ``specialty``/``model``/``agent``
+    unused. Ambient default contexts (``BeforeEdit``, ``AfterEdit``, ``PendingToolCall``) attach
+    to Jev only when ``contexts`` is empty; hooks naming explicit ``contexts`` list any defaults
+    they need. Jev's timeout, rejection, or missing key raises like
     a failed LLM call, and a question Jev refuses returns ``None`` like a skip. ``backend="llm"``
     always asks the LLM, as does any ``response_model`` Jev cannot answer.
     ``escalate`` judges in two stages: Jev decides every categorical field first (see
@@ -254,11 +256,13 @@ def llm_evaluate[M: BaseModel](
     field its default. A Jev timeout, error, or refusal goes on to the LLM without a quick verdict.
     ``evidence=False`` keeps the event's transcripts open after the call, for a caller that judges
     again within the same event.
-    ``root_transcript`` takes a window like ``transcript`` and, when the event fires inside a subagent
-    or teammate lane, adds that window of the root session that spawned the lane as
-    ``<root_transcript>``, so a judge can read the user's words a lane never saw. ``root_excerpt``
+    ``root_transcript`` takes a window like ``transcript`` and, on the LLM path when the event fires
+    inside a subagent or teammate lane, adds that window of the root session that spawned the lane
+    as ``<root_transcript>``, so a judge can read the user's words a lane never saw; Jev ignores
+    ``root_transcript``. ``root_excerpt``
     maps the event to needles (a quote, a thread, the text being judged) and adds every event
-    in the last 16 MiB of the root transcript that mentions one as ``<root_excerpt>``.
+    in the last 16 MiB of the root transcript that mentions one as ``<root_excerpt>`` on both
+    backends.
     """
     from cc_transcript.render import clip
 
@@ -279,7 +283,8 @@ def llm_evaluate[M: BaseModel](
         signal_context = ""
 
     prompt_obj = prompt if isinstance(prompt, Prompt) else Prompt().system(prompt)
-    if (hook_blocks := apply_contexts(Prompt(), evt, bind_budget(contexts, budget), max_len=max_context)) is None:
+    selected = bind_budget(contexts, budget) if contexts else with_defaults(contexts, budget)
+    if (hook_blocks := apply_contexts(Prompt(), evt, selected, max_len=max_context)) is None:
         return None
 
     instructions = str(Prompt(system_text=prompt_obj.system_text, ask_text=prompt_obj.ask_text))
@@ -313,7 +318,7 @@ def llm_evaluate[M: BaseModel](
             contexts=(*llm_base.contexts, *hook_blocks.contexts),
             ask_text=llm_base.ask_text,
         )
-        return attach_defaults(with_hook, evt, contexts, budget, max_len=max_context).context("quick_verdict", note)
+        return attach_defaults(with_hook, evt, selected, budget, max_len=max_context).context("quick_verdict", note)
 
     def ask(note: str | None = None) -> M | str | None:
         llm_diff = load_diff(changed_only=False) if use_jev and diff else diff_text
@@ -602,7 +607,8 @@ def llm_gate(
     TypeSafe Jev answers by default, in about a tenth of a second and without tools: the prompt
     becomes the instructions of one question per verdict field, and only the fields the hook names
     — explicit ``contexts``, matched ``signals``, and ``diff`` — become its state, with no
-    transcript window, no implicit 5-text ``<context>``, and no ambient default contexts.
+    transcript window and no implicit 5-text ``<context>``; ambient default contexts attach under
+    Jev only when ``contexts`` is empty.
     ``agent``, ``specialty``, and ``model`` apply only to the LLM. Under Jev, ``reasoning`` holds
     a one-line summary of the answer, so a ``message`` that shows the model's own words needs the
     LLM. A ``{reasoning}`` template judges in two stages on its own: Jev decides, and only a
@@ -625,9 +631,10 @@ def llm_gate(
     skips the LLM call entirely, consuming no fire. Passing your own ``contexts``
     with no ``signals``/``when`` suppresses the implicit transcript ``<context>``
     block — you own context assembly. The ambient defaults
-    (:class:`~captain_hook.contexts.BeforeEdit`/:class:`~captain_hook.contexts.AfterEdit`)
-    attach to every gate without suppressing it, carrying the pending edit's
-    before/after text on edit-shaped events and nothing elsewhere. A Write's
+    (:class:`~captain_hook.contexts.BeforeEdit`/:class:`~captain_hook.contexts.AfterEdit`/
+    :class:`~captain_hook.contexts.PendingToolCall`) attach to every gate on the LLM path and to
+    Jev calls that pass no ``contexts``, without suppressing the implicit transcript fallback,
+    carrying the pending edit's before/after text on edit-shaped events and nothing elsewhere. A Write's
     pre-image is only knowable at ``PreToolUse``, so contexts reading it over Writes
     (``Introduced``, ``BeforeEdit(required=True)``) need ``events=Event.PreToolUse``.
 
@@ -740,7 +747,8 @@ def llm_nudge(
     TypeSafe Jev answers by default, in about a tenth of a second and without tools: the prompt
     becomes the instructions of one question per verdict field, and only the fields the hook names
     — explicit ``contexts``, matched ``signals``, and ``diff`` — become its state, with no
-    transcript window, no implicit 5-text ``<context>``, and no ambient default contexts.
+    transcript window and no implicit 5-text ``<context>``; ambient default contexts attach under
+    Jev only when ``contexts`` is empty.
     ``agent``, ``specialty``, and ``model`` apply only to the LLM. Under Jev, ``reasoning`` holds
     a one-line summary of the answer, so a ``message`` that shows the model's own words needs the
     LLM. A ``{reasoning}`` template judges in two stages on its own: Jev decides, and only a
@@ -763,9 +771,10 @@ def llm_nudge(
     skips the LLM call entirely, consuming no fire. Passing your own ``contexts``
     with no ``signals``/``when`` suppresses the implicit transcript ``<context>``
     block — you own context assembly. The ambient defaults
-    (:class:`~captain_hook.contexts.BeforeEdit`/:class:`~captain_hook.contexts.AfterEdit`)
-    attach to every nudge without suppressing it, carrying the pending edit's
-    before/after text on edit-shaped events and nothing elsewhere. A Write's
+    (:class:`~captain_hook.contexts.BeforeEdit`/:class:`~captain_hook.contexts.AfterEdit`/
+    :class:`~captain_hook.contexts.PendingToolCall`) attach to every nudge on the LLM path and to
+    Jev calls that pass no ``contexts``, without suppressing the implicit transcript fallback,
+    carrying the pending edit's before/after text on edit-shaped events and nothing elsewhere. A Write's
     pre-image is only knowable at ``PreToolUse``, so contexts reading it over Writes
     (``Introduced``, ``BeforeEdit(required=True)``) need ``events=Event.PreToolUse``
     — the nudge default of ``PostToolUse`` leaves them empty on Writes.

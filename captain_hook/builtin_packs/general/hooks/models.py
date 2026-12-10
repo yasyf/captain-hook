@@ -32,7 +32,7 @@ from captain_hook import (
     set_tool_input,
 )
 from captain_hook.builtin_packs.general.hooks._sessions import LANE_VAR
-from captain_hook.contexts import WORKFLOW_SCRIPT_CAP
+from captain_hook.contexts import WORKFLOW_SCRIPT_CAP, AfterEdit, BeforeEdit
 from captain_hook.langs import LANG_GLOBS
 from captain_hook.signals.nlp import nlp_scan
 from captain_hook.util import reqenv
@@ -355,7 +355,7 @@ llm_nudge(
         "Spawn an `Agent` with `model='opus'`, or a typed `model='fable'` subagent for the most sensitive code, "
         "and hand it this change."
     ),
-    contexts=[InlineEdit()],
+    contexts=[InlineEdit(), BeforeEdit(), AfterEdit()],
     events=Event.PreToolUse,
     only_if=[
         Tool("Edit|Write|MultiEdit"),
