@@ -6,7 +6,7 @@ import re
 import subprocess
 from collections import Counter
 from dataclasses import dataclass
-from itertools import chain
+from itertools import chain, pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from captain_hook import Allow, Event, HookResult, Input, SkillCall, Tool, Warn, on
 from captain_hook.annotations import comment_pairs, dispatch_pairs
+from captain_hook.cmd import git_location
 from captain_hook.context import changed_diff_lines
 from captain_hook.prompt import Prompt
 from captain_hook.types import Action
@@ -213,10 +214,26 @@ class Ship:
     uncommitted: bool
 
 
-def repo_dir(call: Call, cwd: str) -> str:
-    base = Path(cwd) / call.cwd if call.cwd else Path(cwd)
-    options = call.leading_options
-    return str(base / options[options.index("-C") + 1]) if "-C" in options[:-1] else str(base)
+def has_prior_cd(call: Call) -> bool:
+    host = call.occurrence.host.index if call.occurrence.host is not None else None
+    return any(
+        prior.name == "cd"
+        and not prior.occurrence.piped
+        and (prior.occurrence.host.index if prior.occurrence.host is not None else None) == host
+        for prior in call.cmd.calls()
+        if prior.occurrence.index < call.occurrence.index
+    )
+
+
+def repo_dir(call: Call, cwd: str) -> str | None:
+    leading = call.command.words[: 1 + len(call.leading_options)]
+    if any(
+        word.value is None and (flag.value == "-C" or word.raw.lstrip("\"'").startswith("-C"))
+        for flag, word in pairwise(leading)
+    ):
+        return None
+    target, _ = git_location(call, None if has_prior_cd(call) else Path(cwd))
+    return str(target) if target is not None else None
 
 
 def shipping(evt: BaseHookEvent) -> Ship | None:
@@ -227,7 +244,8 @@ def shipping(evt: BaseHookEvent) -> Ship | None:
     for call in evt.command.calls():
         for verb in SHIP_COMMANDS:
             if call.verb_argv[: len(verb)] == verb:
-                return Ship(repo_dir(call, cwd), uncommitted=verb == WORKING_TREE_SHIP)
+                if (target := repo_dir(call, cwd)) is not None:
+                    return Ship(target, uncommitted=verb == WORKING_TREE_SHIP)
     return None
 
 

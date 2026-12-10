@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 import subprocess
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -24,6 +25,9 @@ from captain_hook.builtin_packs.general.hooks.rulings import (
 )
 from captain_hook.results import format_output
 from captain_hook.types import Event
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 LEDGER = Ruling(*LEDGER_RULING)
 SLACK = Ruling(*SLACK_RULING)
@@ -191,3 +195,34 @@ def test_judge_failure_fails_open() -> None:
     ):
         assert run_handler(entry, input_to_event(Event.PreToolUse, key, "Bash")) is None
     durable_rulings.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'cd "$w" && ccx vcs ship',
+        'cd "$w" && git push',
+        'git -C "$w" push',
+        'git -C"$w" push',
+        'git -C "$(pwd)" push',
+    ],
+)
+def test_shipping_skips_non_literal_cd_and_git_c_targets(tmp_path: Path, command: str) -> None:
+    from captain_hook.testing.helpers import mock_tool_event
+
+    assert rulings.shipping(mock_tool_event("Bash", command=command, cwd=str(tmp_path))) is None
+    assert rulings.shipping(mock_tool_event("Bash", command=command)) is None
+
+
+def test_shipping_keeps_literal_cd_and_git_c_targets(tmp_path: Path) -> None:
+    from captain_hook.testing.helpers import mock_tool_event
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    assert rulings.shipping(
+        mock_tool_event("Bash", command=f"cd '{repo}' && ccx vcs ship", cwd=str(tmp_path))
+    ) == Ship(str(repo.resolve()), uncommitted=True)
+    assert rulings.shipping(
+        mock_tool_event("Bash", command="git -C repo push", cwd=str(tmp_path))
+    ) == Ship(str(repo), uncommitted=False)
