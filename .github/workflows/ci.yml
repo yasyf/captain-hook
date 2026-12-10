@@ -11,10 +11,11 @@ on:
       - great-docs.yml
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, closed]
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -41,17 +42,30 @@ jobs:
         run: |
           set -uo pipefail
           full() { echo "full=true" >> "$GITHUB_OUTPUT"; exit 0; }
-          # Any API failure falls through to a full run rather than a skipped one.
+          full_run_passed() {
+            local run_id="$1"
+            local ok
+            ok="$(gh api "repos/$REPO/actions/runs/$run_id/jobs?filter=latest&per_page=100" --jq '
+              ([.jobs[] | select(.name == "checks" and .conclusion == "success")] | length) > 0
+              and ([.jobs[] | select(.name == "test" or (.name | startswith("test (")))] as $t | ($t | length) > 0 and ([$t[] | select(.conclusion != "success")] | length) == 0)
+            ')" || return 2
+            [ "$ok" = true ]
+          }
           tree="$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha)" || full
           heads="$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[] | select(.merged_at != null) | .head.sha')" || full
           for head in $heads; do
             [ "$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha)" = "$tree" ] || continue
-            passed="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=pull_request&status=success&head_sha=$head" --jq .total_count)" || full
-            if [ "${passed:-0}" -gt 0 ]; then
-              echo "::notice::tree $tree passed CI as PR head $head; not re-running it"
-              echo "full=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
+            runs="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=pull_request&status=success&head_sha=$head&per_page=10" --jq '.workflow_runs[].id')" || full
+            for run_id in $runs; do
+              full_run_passed "$run_id"
+              rc=$?
+              [ "$rc" -eq 2 ] && full
+              if [ "$rc" -eq 0 ]; then
+                echo "::notice::tree $tree passed CI as PR head $head; not re-running it"
+                echo "full=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done
           done
           full
       # A push to main that owes a release enables release-hourly.yml, whose next hourly run
@@ -66,7 +80,7 @@ jobs:
   # steps, so a red section still lets the others run and report.
   checks:
     needs: tested
-    if: ${{ !cancelled() && (needs.tested.result != 'success' || needs.tested.outputs.full == 'true') }}
+    if: ${{ !cancelled() && github.event.action != 'closed' && (needs.tested.result != 'success' || needs.tested.outputs.full == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -276,7 +290,7 @@ jobs:
 
   test:
     needs: tested
-    if: ${{ !cancelled() && (needs.tested.result != 'success' || needs.tested.outputs.full == 'true') }}
+    if: ${{ !cancelled() && github.event.action != 'closed' && (needs.tested.result != 'success' || needs.tested.outputs.full == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:

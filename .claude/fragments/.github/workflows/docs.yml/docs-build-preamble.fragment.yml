@@ -17,6 +17,7 @@ on:
       - "README.md"
       - ".github/workflows/docs.yml"
   pull_request:
+    types: [opened, synchronize, reopened, closed]
     paths:
       - "docs/**"
       - "captain_hook/**"
@@ -26,5 +27,5 @@ on:
       - ".github/workflows/docs.yml"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
