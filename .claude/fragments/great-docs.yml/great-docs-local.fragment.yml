@@ -177,6 +177,7 @@ reference:
       - PostToolUseEvent
       - PostToolUseFailureEvent
       - UserPromptSubmitEvent
+      - HarnessOrigin
       - StopEvent
       - SubagentStartEvent
       - SubagentStopEvent

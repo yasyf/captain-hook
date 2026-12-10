@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from functools import cache
 from pathlib import Path
@@ -47,6 +48,21 @@ def adopted_state_dir(target: Path) -> Path:
 
 def resolve_claude_config_dir() -> Path:
     return Path(reqenv.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def sanitize_plugin_id(plugin_id: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]", "-", plugin_id)
+
+
+def resolve_plugin_data_dir(plugin_id: str = "captain-hook@captain-hook") -> Path:
+    if explicit := reqenv.getenv("CLAUDE_PLUGIN_DATA"):
+        return Path(os.path.expanduser(explicit))
+    plugins_dir = (
+        Path(os.path.expanduser(cache_dir))
+        if (cache_dir := reqenv.getenv("CLAUDE_CODE_PLUGIN_CACHE_DIR"))
+        else resolve_claude_config_dir() / "plugins"
+    )
+    return plugins_dir / "data" / sanitize_plugin_id(plugin_id)
 
 
 def resolve_long_running_state() -> Path:
