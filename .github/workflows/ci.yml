@@ -9,21 +9,24 @@ on:
       - CLAUDE.md
       - .claude/fragments/cc-guides.lock
       - great-docs.yml
+      - .github/workflows/docs.yml
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, closed]
+  schedule:
+    - cron: "41 10 * * *"
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
-  # A pull_request run already tested the merge, so a push to main re-runs nothing whose tree
-  # a passing PR head already had. Direct pushes and merges of stale or red heads still run in full.
-  # Only a push has anything to look up; a PR or dispatch run skips this job and runs everything.
+  # Passed PR head, same tree: skip all; other tree: checks only. Nightly: skip a fully passed tree.
+  # Anything else, API errors included, runs in full.
   tested:
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event_name == 'schedule'
+    runs-on: ubuntu-slim
     timeout-minutes: 3
     permissions:
       actions: write
@@ -31,8 +34,9 @@ jobs:
       pull-requests: read
     outputs:
       full: ${{ steps.tree.outputs.full }}
+      skew: ${{ steps.tree.outputs.skew }}
     steps:
-      - name: Find a passing PR head with the pushed tree
+      - name: Check whether the tree already passed CI
         id: tree
         env:
           GH_TOKEN: ${{ github.token }}
@@ -40,23 +44,93 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -uo pipefail
-          full() { echo "full=true" >> "$GITHUB_OUTPUT"; exit 0; }
-          # Any API failure falls through to a full run rather than a skipped one.
+          full() {
+            echo "full=true" >> "$GITHUB_OUTPUT"
+            echo "skew=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          full_run_passed() {
+            local run_id="$1"
+            local ok
+            ok="$(gh api "repos/$REPO/actions/runs/$run_id/jobs?filter=latest&per_page=100" --jq '
+              ([.jobs[] | select(.name == "checks" and .conclusion == "success")] | length) > 0
+              and ([.jobs[] | select(.name == "test" or (.name | startswith("test (")))] as $t | ($t | length) > 0 and ([$t[] | select(.conclusion != "success")] | length) == 0)
+            ')" || return 2
+            [ "$ok" = true ]
+          }
+          pr_head_passed() {
+            local head="$1"
+            local runs run_id rc
+            runs="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=pull_request&status=success&head_sha=$head&per_page=10" --jq '.workflow_runs[].id')" || return 2
+            for run_id in $runs; do
+              full_run_passed "$run_id"
+              rc=$?
+              [ "$rc" -eq 0 ] && return 0
+              [ "$rc" -eq 2 ] && return 2
+            done
+            return 1
+          }
           tree="$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha)" || full
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            runs="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=10" --jq '.workflow_runs[] | "\(.id) \(.head_sha)"')" || full
+            while read -r run_id run_sha; do
+              [ -n "$run_id" ] || continue
+              if [ "$run_sha" != "$SHA" ]; then
+                run_tree="$(gh api "repos/$REPO/git/commits/$run_sha" --jq .tree.sha)" || full
+                [ "$run_tree" = "$tree" ] || continue
+              fi
+              full_run_passed "$run_id"
+              rc=$?
+              [ "$rc" -eq 2 ] && full
+              if [ "$rc" -eq 0 ]; then
+                echo "::notice::tree $tree already passed a full CI run ($run_id); skipping nightly"
+                echo "full=false" >> "$GITHUB_OUTPUT"
+                echo "skew=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done <<< "$runs"
+            heads="$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[] | select(.merged_at != null) | .head.sha')" || full
+            for head in $heads; do
+              head_tree="$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha)" || full
+              [ "$head_tree" = "$tree" ] || continue
+              pr_head_passed "$head"
+              rc=$?
+              [ "$rc" -eq 2 ] && full
+              if [ "$rc" -eq 0 ]; then
+                echo "::notice::tree $tree already passed full PR CI as $head; skipping nightly"
+                echo "full=false" >> "$GITHUB_OUTPUT"
+                echo "skew=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done
+            full
+          fi
           heads="$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[] | select(.merged_at != null) | .head.sha')" || full
+          skew=false
           for head in $heads; do
-            [ "$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha)" = "$tree" ] || continue
-            passed="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=pull_request&status=success&head_sha=$head" --jq .total_count)" || full
-            if [ "${passed:-0}" -gt 0 ]; then
+            pr_head_passed "$head"
+            rc=$?
+            [ "$rc" -eq 2 ] && full
+            [ "$rc" -eq 0 ] || continue
+            head_tree="$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha)" || full
+            if [ "$head_tree" = "$tree" ]; then
               echo "::notice::tree $tree passed CI as PR head $head; not re-running it"
               echo "full=false" >> "$GITHUB_OUTPUT"
+              echo "skew=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
+            skew=true
           done
+          if [ "$skew" = true ]; then
+            echo "::notice::PR head passed CI but tree $tree differs; running merge-skew checks"
+            echo "full=false" >> "$GITHUB_OUTPUT"
+            echo "skew=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           full
       # A push to main that owes a release enables release-hourly.yml, whose next hourly run
       # releases it; it disables itself once it has, so an hour with nothing owed runs no job.
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && github.event_name == 'push' }}
         uses: yasyf/cc-skills/.github/actions/release-owed@14bae48af8f2c6c1cf2ebdb6ff039915eb5b2fe4
         with:
           enable: release-hourly.yml
@@ -66,7 +140,7 @@ jobs:
   # steps, so a red section still lets the others run and report.
   checks:
     needs: tested
-    if: ${{ !cancelled() && (needs.tested.result == 'skipped' || needs.tested.outputs.full == 'true') }}
+    if: ${{ !cancelled() && github.event.action != 'closed' && (needs.tested.result != 'success' || needs.tested.outputs.full == 'true' || needs.tested.outputs.skew == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -274,32 +348,31 @@ jobs:
           cat "$RUNNER_TEMP/supervisor.out" || true
           cat ~/.cache/captain-hook/host-v1/capt-hookd.log || true
 
+      - name: Collect Python test suite
+        if: ${{ !cancelled() && needs.tested.outputs.skew == 'true' }}
+        run: |
+          uv sync --locked --extra dev
+          uv run --no-sync pytest --collect-only -q
+
   test:
     needs: tested
-    if: ${{ !cancelled() && (needs.tested.result == 'skipped' || needs.tested.outputs.full == 'true') }}
+    if: ${{ !cancelled() && github.event.action != 'closed' && (needs.tested.result != 'success' || needs.tested.outputs.full == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.13"]
-        shard: [0, 1]
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-go@v6
-        if: matrix.shard == 0
         with:
           go-version: 1.26.5
 
       - uses: ./.github/actions/python-tests
         with:
-          python-version: ${{ matrix.python-version }}
-          shard-count: "2"
-          shard-index: ${{ matrix.shard }}
+          python-version: "3.13"
+          shard-count: "1"
+          workers: "auto"
 
       - name: Test review store with an empty offline model cache
-        if: matrix.shard == 0
         env:
           HF_HOME: ${{ runner.temp }}/review-store-hf
           HF_HUB_CACHE: ${{ runner.temp }}/review-store-hf/hub
@@ -309,7 +382,6 @@ jobs:
           uv run --no-sync pytest -n 0 tests/test_review_store.py -q
 
       - name: Build + smoke-test wheel in a fresh venv
-        if: matrix.shard == 0
         run: |
           uv build
           rm -rf .wheel-smoke

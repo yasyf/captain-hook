@@ -2,8 +2,9 @@ name: macOS
 
 # macOS is a third of these tests' surface and two thirds of their bill, so it runs on demand
 # and once a month rather than per PR or push. Linux CI runs the same suite on every PR.
-# On demand: Run workflow, or the `macos` label on a PR (it runs again on each push while the
-# label stays). Monthly: the Monday cron below; `first-monday` lets only the month's first through.
+# On demand: Run workflow from main or a v* tag, or the `macos` label on a PR (it runs again on
+# each push while the label stays). Monthly: the Monday cron below; `first-monday` lets only the
+# month's first through.
 on:
   schedule:
     - cron: "17 9 * * 1"
@@ -32,7 +33,7 @@ jobs:
     needs: first-monday
     if: >-
       ${{ !cancelled() && (needs.first-monday.outputs.due == 'true'
-      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
       || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos')
       && (github.event.action != 'labeled' || github.event.label.name == 'macos'))) }}
     runs-on: macos-15
@@ -51,7 +52,7 @@ jobs:
     needs: first-monday
     if: >-
       ${{ !cancelled() && (needs.first-monday.outputs.due == 'true'
-      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
       || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos')
       && (github.event.action != 'labeled' || github.event.label.name == 'macos'))) }}
     runs-on: macos-15-intel
@@ -82,7 +83,7 @@ jobs:
     needs: first-monday
     if: >-
       ${{ !cancelled() && (needs.first-monday.outputs.due == 'true'
-      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
       || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos')
       && (github.event.action != 'labeled' || github.event.label.name == 'macos'))) }}
     runs-on: macos-15-intel

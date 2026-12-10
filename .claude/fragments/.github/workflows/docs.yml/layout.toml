@@ -1,11 +1,11 @@
 fragments = [
   "docs-build-preamble",
-  "cc-skills:docs-build-head",
+  "docs-build-head",
   "docs-build-middle-1",
   "cc-skills:docs-build-sync",
   "docs-build-middle-2",
   "docs-build-tail",
-  "cc-skills:docs-publish",
+  "docs-publish",
 ]
 
 [sources.cc-skills]

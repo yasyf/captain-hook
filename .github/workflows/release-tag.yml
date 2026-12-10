@@ -30,7 +30,7 @@ jobs:
   # branch, which the squash body carries. A dispatch, by hand or by the hourly run, always asks.
   gate:
     if: github.event_name != 'push' || contains(github.event.head_commit.message, '[release]')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 2
     permissions:
       contents: read

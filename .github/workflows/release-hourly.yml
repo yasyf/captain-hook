@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   tick:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 2
     steps:
       - env:
