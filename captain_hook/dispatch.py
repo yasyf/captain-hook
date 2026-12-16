@@ -803,6 +803,8 @@ def denies(envelope: Envelope | None) -> bool:
         or envelope.get("decision") in ("block", "deny")
         or envelope.get("permission") == "deny"
         or envelope.get("continue") is False
+        or envelope.get("block") is True
+        or envelope.get("cancel") is True
     )
 
 

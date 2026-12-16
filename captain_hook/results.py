@@ -66,9 +66,9 @@ def settled(future: Future[HookResult | None], margin: float) -> bool:
 def format_output(event: Event, result: HookResult, *, context: NormalizedEvent | None = None) -> Envelope | None:
     """Render a ``HookResult`` as the stdout the active harness expects for *event*.
 
-    Delegates to the active harness adapter (``claude``, ``codex``, ``cursor``, or
-    ``cursor_cloud``). Claude Code remains the default when no provider override or
-    Cursor environment markers are present.
+    Delegates to the active harness adapter (``claude``, ``codex``, ``cursor``, ``cursor_cloud``, or
+    ``pi``). Claude Code remains the default when no provider override or harness environment
+    markers are present.
     """
     resolved_context = current_dispatch() if context is None else context
     return current_adapter().format_output(event, result, context=resolved_context)

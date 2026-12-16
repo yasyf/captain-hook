@@ -293,7 +293,7 @@ class Headless(CustomCondition):
 class Harness(CustomCondition):
     """Matches when the active hook provider belongs to one of *names*.
 
-    Supported provider names are ``"claude"``, ``"codex"``, ``"cursor"``, and ``"cursor_cloud"``.
+    Supported provider names are ``"claude"``, ``"codex"``, ``"cursor"``, ``"cursor_cloud"``, and ``"pi"``.
     Passing ``"cursor"`` matches every Cursor surface (both ``"cursor"`` and ``"cursor_cloud"``);
     passing ``"cursor_cloud"`` matches Cloud Agents specifically.
 

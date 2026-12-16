@@ -70,12 +70,14 @@ def _registry() -> dict[Provider, HarnessAdapter]:
         from captain_hook.harness.codex import CodexAdapter
         from captain_hook.harness.cursor.cloud import CursorCloudAdapter
         from captain_hook.harness.cursor.ide import CursorIdeAdapter
+        from captain_hook.harness.pi import PiAdapter
 
         _ADAPTERS = {
             "claude": ClaudeCodeAdapter(),
             "codex": CodexAdapter(),
             "cursor": CursorIdeAdapter(),
             "cursor_cloud": CursorCloudAdapter(),
+            "pi": PiAdapter(),
         }
     return _ADAPTERS
 
@@ -86,10 +88,15 @@ def adapter_for(provider: Provider) -> HarnessAdapter:
 
 def detect_provider(event_name: str | None = None, raw: Mapping[str, Any] | None = None) -> Provider:
     detected = reqenv.provider()
-    if reqenv.is_explicit_provider() or detected != "claude":
+    if reqenv.is_explicit_provider():
         return detected
     from captain_hook.harness.cursor.common import is_cursor_event
+    from captain_hook.harness.pi import is_pi_event
 
+    if event_name is not None and is_pi_event(event_name):
+        return "pi"
+    if detected != "claude":
+        return detected
     if (event_name is not None and is_cursor_event(event_name)) or (
         isinstance(raw, Mapping) and "cursor_version" in raw
     ):
@@ -124,8 +131,11 @@ def resolve_event_name(event_name: str) -> Event:
         return Event[event_name]
     except KeyError:
         from captain_hook.harness.cursor.common import CURSOR_EVENT_MAP
+        from captain_hook.harness.pi import PI_EVENT_MAP
 
         if (mapped := CURSOR_EVENT_MAP.get(event_name)) is not None:
+            return mapped
+        if (mapped := PI_EVENT_MAP.get(event_name)) is not None:
             return mapped
         raise
 

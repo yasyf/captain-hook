@@ -922,9 +922,36 @@ def validate_cursor_envelope(event: Event, result: HookResult, envelope: Any, ho
         assert "followup_message" in envelope, f"[{hook_name}] Cursor stop block must emit followup_message"
 
 
+def validate_pi_envelope(event: Event, result: HookResult, envelope: Any, hook_name: str) -> None:
+    if envelope is None:
+        return
+    assert isinstance(envelope, dict), (
+        f"[{hook_name}] Pi envelope must be a JSON object, got {type(envelope).__name__}"
+    )
+    assert "hookSpecificOutput" not in envelope, f"[{hook_name}] Pi envelope leaked Claude hookSpecificOutput"
+    json.dumps(envelope)
+    if event is Event.PreToolUse:
+        match result.action:
+            case Action.block:
+                assert envelope.get("block") is True, f"[{hook_name}] Pi PreToolUse block must set block=True"
+            case Action.rewrite:
+                assert isinstance(envelope.get("updatedInput"), dict), (
+                    f"[{hook_name}] Pi PreToolUse rewrite must emit updatedInput"
+                )
+    elif event is Event.UserPromptSubmit and result.action is Action.block:
+        assert envelope.get("block") is True, f"[{hook_name}] Pi input block must set block=True"
+    elif event in (Event.Stop | Event.SubagentStop) and result.action is not Action.allow:
+        assert envelope.get("continue") is True and envelope.get("block") is True, (
+            f"[{hook_name}] Pi stop block must set block=True and continue=True"
+        )
+    elif event is Event.PreCompact and result.action is Action.block:
+        assert envelope.get("cancel") is True, f"[{hook_name}] Pi PreCompact block must set cancel=True"
+
+
 def run_inline_tests(*, provider: reqenv.Provider = "claude") -> list[tuple[str, str, bool, str]]:
     from captain_hook.app import _state, is_planning_agent_skip
     from captain_hook.harness.cursor.common import to_cursor_wire
+    from captain_hook.harness.pi import to_pi_wire
     from captain_hook.harness.registry import adapter_for, use_dispatch
 
     results: list[tuple[str, str, bool, str]] = []
@@ -938,9 +965,6 @@ def run_inline_tests(*, provider: reqenv.Provider = "claude") -> list[tuple[str,
                 test_name = f"{entry.name}:{key!r}"
                 try:
                     if isinstance(key, Input):
-                        # A Tool condition honors infer_tool's shape derivation when it lands on a
-                        # named tool, else pins the first named tool (families infer_tool can't
-                        # shape, e.g. WebFetch/WebSearch). No Tool condition => pure inference.
                         spec_tools = [p for c in entry.spec.only_if if isinstance(c, Tool) for p in c.names]
                         fresh_tickets(key.tickets)
                         effective_env = ({"CAPT_HOOK_PROVIDER": provider} if provider != "claude" else {}) | (
@@ -956,10 +980,17 @@ def run_inline_tests(*, provider: reqenv.Provider = "claude") -> list[tuple[str,
                             )
                             active_provider = reqenv.provider()
                             normalized = None
+                            home_dir = evt.__dict__.get("_home_dir")
                             if active_provider in ("cursor", "cursor_cloud"):
                                 cursor_event_name, wire_raw = to_cursor_wire(evt.event, evt._raw)
                                 normalized = adapter_for(active_provider).normalize(cursor_event_name, wire_raw)
                                 evt = evt.event.event_class(_raw=normalized.raw, ctx=evt.ctx)
+                            elif active_provider == "pi":
+                                pi_event_name, wire_raw = to_pi_wire(evt.event, evt._raw)
+                                normalized = adapter_for("pi").normalize(pi_event_name, wire_raw)
+                                evt = evt.event.event_class(_raw=normalized.raw, ctx=evt.ctx)
+                            if home_dir is not None:
+                                evt.__dict__["_home_dir"] = home_dir
                             with (
                                 home_env(evt.__dict__.get("_home_dir") or str(scratch_home)),
                                 stubbed_commands(key.commands),
@@ -973,12 +1004,11 @@ def run_inline_tests(*, provider: reqenv.Provider = "claude") -> list[tuple[str,
                                             else None
                                         )
                                         if hook_result is not None:
-                                            validate_cursor_envelope(
-                                                evt.event,
-                                                hook_result,
-                                                format_output(evt.event, hook_result, context=normalized),
-                                                entry.name,
-                                            )
+                                            envelope = format_output(evt.event, hook_result, context=normalized)
+                                            if active_provider == "pi":
+                                                validate_pi_envelope(evt.event, hook_result, envelope, entry.name)
+                                            else:
+                                                validate_cursor_envelope(evt.event, hook_result, envelope, entry.name)
                                 else:
                                     hook_result = (
                                         execute_hook(entry, evt)

@@ -51,7 +51,7 @@ from captain_hook.types import HOST_EVENTS, TOOL_EVENTS, Event
 from captain_hook.update.cli import update
 from captain_hook.update.launchers import dispatch_launcher_check
 from captain_hook.update.updater import dispatch_update
-from captain_hook.util import proc
+from captain_hook.util import proc, reqenv
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -343,7 +343,7 @@ def dispatch_event(
     parent = raw.get("transcript_path")
     in_lane = bool(parent) and resolved_path != parent
     lane_root = (coordinator_transcript() if provider == "claude" else None) or (Path(parent) if in_lane else None)
-    root_session = bool(parent) and not in_lane and not raw.get("agent_id") and provider == "claude"
+    root_session = bool(parent) and not in_lane and not raw.get("agent_id") and provider in ("claude", "pi")
     if root_session and event is Event.SessionStart and raw.get("source") == "startup":
         record_unborn(session_dir, parent)
     unborn = threading.Event()
@@ -480,14 +480,18 @@ def run_event(state: CliState, event_name: str) -> None:
     setup_logging(session_id)
 
     session_dir = ensure_session(SessionId(session_id)) if session_id else None
+    from contextlib import nullcontext
+
     from captain_hook.daemon import decision_writer
     from captain_hook.snapshots.client import client_scope
 
     tools = pack_tool_specs(state.discover())
     writer = decision_writer.install()
+    snapshot_ctx = nullcontext(None) if normalized.provider == "pi" else client_scope()
     try:
-        with use_dispatch(normalized), client_scope() as client:
-            client.bind_tool_registry(tools)
+        with use_dispatch(normalized), snapshot_ctx as client:
+            if client is not None:
+                client.bind_tool_registry(tools)
             output, background = dispatch_event(state.root, normalized.event, normalized.raw, session_dir=session_dir)
             output = attributed(normalized.event, normalized.raw, output)
             if output:
@@ -599,7 +603,7 @@ def hook_message_first_line(hook: RegisteredHook) -> str:
 
 
 def run_tests(
-    json_output: bool = False, *, provider: Literal["claude", "codex", "cursor", "cursor_cloud"] = "claude"
+    json_output: bool = False, *, provider: reqenv.Provider = "claude"
 ) -> None:
     from captain_hook.app import _state
     from captain_hook.testing.helpers import run_inline_tests
@@ -741,7 +745,7 @@ def search_guard() -> None:
 @click.option("--json", "json_output", is_flag=True, default=False, help="Emit one JSON record per test (CI mode)")
 @click.option(
     "--provider",
-    type=click.Choice(["claude", "codex", "cursor", "cursor_cloud"]),
+    type=click.Choice(["claude", "codex", "cursor", "cursor_cloud", "pi"]),
     default="claude",
     show_default=True,
     help="Harness provider to simulate when running inline tests",
@@ -750,7 +754,7 @@ def search_guard() -> None:
 def test(
     state: CliState,
     json_output: bool,
-    provider: Literal["claude", "codex", "cursor", "cursor_cloud"],
+    provider: reqenv.Provider,
 ) -> None:
     """Run inline tests from the project's own hooks in .claude/hooks (or --hooks).
 
@@ -953,7 +957,14 @@ def plugin_dependency_reason(plugin_root: Path) -> str | None:
 @pack.command(name="test")
 @click.argument("plugin_root", default=".")
 @click.option("--json", "json_output", is_flag=True, default=False, help="Emit one JSON record per test (CI mode)")
-def pack_test(plugin_root: str, json_output: bool) -> None:
+@click.option(
+    "--provider",
+    type=click.Choice(["claude", "codex", "cursor", "cursor_cloud", "pi"]),
+    default="claude",
+    show_default=True,
+    help="Harness provider to simulate when running inline tests",
+)
+def pack_test(plugin_root: str, json_output: bool, provider: reqenv.Provider) -> None:
     """Validate and test a plugin's capt-hook pack from its working tree.
 
     Pass the plugin root — the dir holding ``.claude-plugin/plugin.json`` and
@@ -986,7 +997,7 @@ def pack_test(plugin_root: str, json_output: bool) -> None:
     discover_pack(root.name, hooks_dir)
     if not _state.hooks and not _state.load_errors:
         raise click.ClickException(f"no hooks loaded from {hooks_dir} — a pack ships at least one hook")
-    run_tests(json_output=json_output)
+    run_tests(json_output=json_output, provider=provider)
 
 
 def hook_count(path: Path) -> int:

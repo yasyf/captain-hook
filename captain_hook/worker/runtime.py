@@ -141,8 +141,10 @@ class ProductRuntime:
             parse_error = exc
         raw_dict = cast(dict[str, Any], raw) if isinstance(raw, dict) else None
         initial_session_id = (
-            (raw_dict.get("session_id") or raw_dict.get("conversation_id")) if raw_dict is not None else None
-        ) or request.env.get("CURSOR_CONVERSATION_ID")
+            (raw_dict.get("session_id") or raw_dict.get("conversation_id") or raw_dict.get("sessionId"))
+            if raw_dict is not None
+            else None
+        ) or request.env.get("CURSOR_CONVERSATION_ID") or request.env.get("PI_SESSION_ID")
         initial_session_id = initial_session_id if isinstance(initial_session_id, str) and initial_session_id else None
         scoped = _ScopedRequest(
             env=request.env,
@@ -223,7 +225,7 @@ class ProductRuntime:
 
         def get_snapshot() -> Any:
             packs = plugins.session_packs()
-            dirs = () if packs is not None else proc.claude_plugin_dirs()
+            dirs = () if packs is not None or reqenv.provider() == "pi" else proc.claude_plugin_dirs()
             plugin_dirs = tuple(path for path in dirs if (path / manager.PLUGIN_PACK_DIRNAME).is_dir())
             return self._registry(request.root, packs, plugin_dirs).get(stale_after=stale_after)
 
