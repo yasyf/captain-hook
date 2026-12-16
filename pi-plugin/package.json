@@ -1,0 +1,19 @@
+{
+  "name": "@yasyf/pi-capt-hook",
+  "version": "0.1.0",
+  "description": "Captain Hook adapter extension for pi: runs capt-hook guardrails, input rewrites, context nudges, stop gates, and pre-compact checks under pi.",
+  "keywords": [
+    "pi-package",
+    "hooks",
+    "guardrails",
+    "capt-hook"
+  ],
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/capt-hook.ts"
+    ]
+  }
+}
