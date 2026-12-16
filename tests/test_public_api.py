@@ -390,6 +390,8 @@ WRONG_TYPED: tuple[tuple[str, dict[str, Any]], ...] = (
     ("llm_list", {"llm": ["x"]}),
     ("tasks_dict", {"tasks": {"a": 1}}),
     ("tasks_str", {"tasks": "nope"}),
+    ("session_crons_dict", {"session_crons": {"a": 1}}),
+    ("session_crons_str", {"session_crons": "nope"}),
     ("file_int", {"file": 5}),
     ("model_int", {"model": 7}),
     ("agent_id_int", {"agent_id": 9}),
@@ -399,6 +401,7 @@ WRONG_TYPED: tuple[tuple[str, dict[str, Any]], ...] = (
     # Element/key checks: baseline pydantic rejected these; a plain dataclass whose
     # __post_init__ only checked the container type would silently accept them.
     ("tasks_bad_element", {"tasks": ["bad"]}),
+    ("session_crons_bad_element", {"session_crons": ["bad"]}),
     ("tool_input_int_key", {"tool_input": {1: "x"}}),
     ("llm_int_key", {"llm": {1: "x"}}),
     ("cwd_int", {"cwd": 5}),
@@ -412,6 +415,10 @@ VALID_FIELDS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("file_str", {"file": "x.py"}),
     ("file_fixture", {"file": FileFixture(size=10)}),
     ("tasks_list", {"tasks": [{"id": "1"}]}),
+    (
+        "session_crons_list",
+        {"session_crons": [{"id": "c1", "schedule": "*/15 * * * *", "recurring": True, "prompt": "check"}]},
+    ),
     ("llm_dict", {"llm": {"fire": False}}),
     ("cwd", {"cwd": "/x"}),
 )
