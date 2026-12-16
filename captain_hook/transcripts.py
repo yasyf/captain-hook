@@ -105,10 +105,14 @@ def load_transcript(path: None) -> Session: ...
 def load_transcript(path: str | Path | None) -> Session | RemoteSession:
     from cc_transcript.query import Session
 
+    from captain_hook.harness.pi_transcript import is_pi_transcript_path, load_pi_transcript
     from captain_hook.snapshots.client import CURRENT_CLIENT, HOOK_TAIL_BYTES, NATIVE_CLASSIFIER, EvidenceIncomplete
 
     if not path:
         return Session(())
+    source = Path(path)
+    if reqenv.provider() == "pi" or (CURRENT_CLIENT.get() is None and is_pi_transcript_path(source)):
+        return load_pi_transcript(source)
     if (client := CURRENT_CLIENT.get()) is None:
         raise EvidenceIncomplete("invalid_request", "transcript loading requires an admitted snapshot client")
     from captain_hook.app import _state
@@ -150,8 +154,12 @@ def tail_transcript(path: str | Path, count: int) -> Session:
     """The newest *count* events of the transcript at *path*, read backwards from its end without a lease."""
     from cc_transcript.snapshots import SnapshotIncomplete, decode_projection
 
+    from captain_hook.harness.pi_transcript import is_pi_transcript_path, load_pi_transcript
     from captain_hook.snapshots.client import CURRENT_CLIENT, EvidenceIncomplete, SnapshotProtocolError
 
+    source = Path(path)
+    if reqenv.provider() == "pi" or is_pi_transcript_path(source):
+        return load_pi_transcript(source, tail=count)
     if (client := CURRENT_CLIENT.get()) is None:
         raise EvidenceIncomplete("invalid_request", "transcript loading requires an admitted snapshot client")
     result = client.call("tail", path=str(Path(path).absolute()), count=count)
@@ -442,7 +450,12 @@ def scan_excerpt(
             elif around:
                 before.append(line)
     hits = {id(window): window for window in (*earliest, *newest)}.values()
-    return lift_session(parse_events_from_bytes(b"".join(line for hit in hits for line in hit)), path=source)
+    raw_hits = b"".join(line for hit in hits for line in hit)
+    from captain_hook.harness.pi_transcript import is_pi_transcript_path, parse_pi_transcript_bytes
+
+    if is_pi_transcript_path(source):
+        return lift_session(parse_pi_transcript_bytes(raw_hits, session_id=source.stem, walk_tree=False), path=source)
+    return lift_session(parse_events_from_bytes(raw_hits), path=source)
 
 
 def tree_lines(evt: BaseHookEvent, *needles: str) -> Iterator[tuple[Path, Session]]:
