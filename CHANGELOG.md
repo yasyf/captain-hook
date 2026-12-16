@@ -50,6 +50,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and asks the owner-ruling judge, as for the literal uid, instead of refusing before the judge runs. `runs_once`
   lets that `id -u` substitution through. Any other run-time spelling is still refused.
 - **`Runs` matches a program called by its path.** `Runs("git", "stash")` now fires on `/usr/bin/git stash` and `Runs("ccu", "steer")` on `~/bin/ccu steer`, as the wrapper-stripped call form already did.
+- **The kill guard lets the owner's typed word end a leftover process it does not name by pid.** A `kill <pid>`
+  of a process with no agent ancestor stayed refused after the owner answered the agent's question about those
+  processes with a cleanup request, because the owner lift read only words naming the pid. The new
+  `sessions.kill.asked` lift serves the spawning root when the whole command is `kill <pid>` or `kill -<SIGNAL> <pid>`,
+  no agent session holds the process, it hosts no session, and the session has already run
+  `ps -o pid,ppid,pgid,lstart,command -p <pid>` as a command of its own. Jev reads the owner's own words from the
+  last hour against the process record, with quoted lines as context and messages carrying pasted or injected
+  spans left out. It judges each pid on its own and keeps the block when it is unsure, fails, or times out. One
+  message lifts one signal to one process once, and the guard rereads the process table after the judge answers.
+  Outside a long-running drive the refusal names the step still owed.
 
 ### Added
 

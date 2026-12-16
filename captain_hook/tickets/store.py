@@ -261,6 +261,13 @@ def claim(key: str, holder: str) -> bool:
         return db.execute("SELECT holder FROM claims WHERE key = ?", (key,)).fetchone()[0] == holder
 
 
+def holder(key: str) -> str | None:
+    """Who holds *key*, or ``None`` while nobody has claimed it."""
+    with connect() as db:
+        row = db.execute("SELECT holder FROM claims WHERE key = ?", (key,)).fetchone()
+    return None if row is None else row[0]
+
+
 def record_terminal(handle: str, tree: str) -> bool:
     """Record that session tree *tree* runs in the Orca terminal *handle*; ``False`` when already recorded."""
     with connect() as db:
