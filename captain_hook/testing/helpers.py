@@ -200,8 +200,7 @@ def stubbed_commands(commands: dict[str, str | tuple[int, str]] | None) -> Itera
         stack.enter_context(mock.patch.object(orca_socket, "call", side_effect=orca_socket.OrcaUnavailable))
         board_probe = ("cc-present", "outcomes", "--all", "--session")
         if any(
-            board_probe[: len(prefix)] == prefix or prefix[: len(board_probe)] == board_probe
-            for prefix, _ in prefixes
+            board_probe[: len(prefix)] == prefix or prefix[: len(board_probe)] == board_probe for prefix, _ in prefixes
         ):
             stack.enter_context(mock.patch("captain_hook.tickets.context.has_board", return_value=True))
         yield
@@ -382,6 +381,7 @@ def mock_stop_event(
     permission_mode: str | None = None,
     cwd: str | None = None,
     background_tasks: list[dict[str, Any]] | None = None,
+    session_crons: list[dict[str, Any]] | None = None,
     transcript: Session | RemoteSession | None = None,
     transcript_path: str | Path | None = None,
     session_dir: Path | None = None,
@@ -390,7 +390,8 @@ def mock_stop_event(
         _raw={"stop_hook_active": stop_hook_active}
         | ({"permission_mode": permission_mode} if permission_mode else {})
         | ({"cwd": cwd} if cwd else {})
-        | ({"background_tasks": background_tasks} if background_tasks else {}),
+        | ({"background_tasks": background_tasks} if background_tasks else {})
+        | ({"session_crons": session_crons} if session_crons is not None else {}),
         ctx=build_context(transcript, transcript_path, session_dir),
     )
 
@@ -457,6 +458,7 @@ def mock_subagent_stop_event(
     permission_mode: str | None = None,
     cwd: str | None = None,
     background_tasks: list[dict[str, Any]] | None = None,
+    session_crons: list[dict[str, Any]] | None = None,
     transcript: Session | RemoteSession | None = None,
     transcript_path: str | Path | None = None,
     session_dir: Path | None = None,
@@ -470,7 +472,8 @@ def mock_subagent_stop_event(
         }
         | ({"permission_mode": permission_mode} if permission_mode else {})
         | ({"cwd": cwd} if cwd else {})
-        | ({"background_tasks": background_tasks} if background_tasks else {}),
+        | ({"background_tasks": background_tasks} if background_tasks else {})
+        | ({"session_crons": session_crons} if session_crons is not None else {}),
         ctx=build_context(transcript, transcript_path, session_dir),
     )
 
@@ -595,6 +598,7 @@ def input_to_event(
                 agent_type=inp.agent_type or "",
                 agent_id=inp.agent_id or "",
                 background_tasks=inp.background_tasks,
+                session_crons=inp.session_crons,
                 **ctx_kw,
             )
         case Event.SubagentStart:
@@ -602,7 +606,11 @@ def input_to_event(
         case Event.UserPromptSubmit:
             evt = mock_user_prompt_event(prompt=inp.prompt or "", **ctx_kw)
         case Event.Stop:
-            evt = mock_stop_event(background_tasks=inp.background_tasks, **ctx_kw)
+            evt = mock_stop_event(
+                background_tasks=inp.background_tasks,
+                session_crons=inp.session_crons,
+                **ctx_kw,
+            )
         case Event.SessionStart:
             evt = mock_session_start_event(source=inp.source or "startup", agent_id=inp.agent_id, **ctx_kw)
         case Event.SessionEnd:

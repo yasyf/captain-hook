@@ -294,6 +294,35 @@ class TestInputToEvent:
 
         evt = input_to_event(Event.Stop, Input())
         assert isinstance(evt, StopEvent)
+        assert evt.session_crons == ()
+        assert "session_crons" not in evt._raw
+
+    @pytest.mark.parametrize("event", [Event.Stop, Event.SubagentStop], ids=["stop", "subagent_stop"])
+    def test_input_to_event_injects_session_crons(self, event: Event):
+        from captain_hook.events import SessionCron
+        from captain_hook.testing.types import Input
+        from tests.helpers import input_to_event
+
+        crons = [
+            {"id": "c1", "schedule": "*/15 * * * *", "recurring": True, "prompt": "check progress"},
+            {"id": "c2", "schedule": "0 9 16 12 *", "recurring": False, "prompt": "one-shot"},
+        ]
+        evt = input_to_event(event, Input(session_crons=crons))
+        assert evt.session_crons == (
+            SessionCron(id="c1", schedule="*/15 * * * *", recurring=True, prompt="check progress"),
+            SessionCron(id="c2", schedule="0 9 16 12 *", recurring=False, prompt="one-shot"),
+        )
+        assert evt.has_background_work is True
+
+    @pytest.mark.parametrize("event", [Event.Stop, Event.SubagentStop], ids=["stop", "subagent_stop"])
+    def test_input_to_event_empty_session_crons(self, event: Event):
+        from captain_hook.testing.types import Input
+        from tests.helpers import input_to_event
+
+        evt = input_to_event(event, Input(session_crons=[]))
+        assert evt._raw["session_crons"] == []
+        assert evt.session_crons == ()
+        assert evt.has_background_work is False
 
     def test_input_to_event_session_end(self):
         from captain_hook.testing.types import Input

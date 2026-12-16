@@ -36,6 +36,7 @@ FIELD_TYPES: dict[str, tuple[type, ...]] = {
     "decide": (dict,),
     "tasks": (list,),
     "background_tasks": (list,),
+    "session_crons": (list,),
     "seen": (dict,),
     "state": (list,),
     "commands": (dict,),
@@ -194,6 +195,9 @@ class Input:
         background_tasks: Background-task mappings for the ``Stop``/``SubagentStop``
             payload, surfaced as ``evt.background_tasks`` — the shape that makes a
             session :class:`~captain_hook.types.Waiting`.
+        session_crons: Scheduled-prompt mappings for the ``Stop``/``SubagentStop``
+            payload, surfaced as ``evt.session_crons`` (each carrying ``id``,
+            ``schedule``, ``recurring``, and ``prompt``).
         llm: Per-test LLM stub overrides merged over the default stub verdict
             (``fire``/``block``/``action``/``reasoning``), e.g. ``llm={"fire": False}``
             to exercise an LLM hook's judge-declines path, whether Jev or the LLM judges; an
@@ -249,6 +253,7 @@ class Input:
     root_transcript: Path | TranscriptFixture | list[dict[str, Any]] | None = None
     tasks: list[dict[str, Any]] | None = None
     background_tasks: list[dict[str, Any]] | None = None
+    session_crons: list[dict[str, Any]] | None = None
     llm: dict[str, Any] | None = None
     decide: dict[str, Any] | None = None
     seen: dict[str, list[str]] | None = None
@@ -275,10 +280,10 @@ class Input:
                     f"Input field {name!r} must be {' or '.join(t.__name__ for t in types)} or None, "
                     f"got {type(value).__name__}"
                 )
-        for name in ("tasks", "background_tasks"):
-            for task in getattr(self, name) or ():
-                if not isinstance(task, dict):
-                    raise TypeError(f"Input field {name!r} must contain dict elements, got {type(task).__name__}")
+        for name in ("tasks", "background_tasks", "session_crons"):
+            for item in getattr(self, name) or ():
+                if not isinstance(item, dict):
+                    raise TypeError(f"Input field {name!r} must contain dict elements, got {type(item).__name__}")
         for name in ("tool_input", "llm", "seen", "commands", "env"):
             for key in getattr(self, name) or ():
                 if not isinstance(key, str):
