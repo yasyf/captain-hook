@@ -153,6 +153,28 @@ NAMED_WAITS = (
     "- Your review verdict on the memory stack, which only you can give."
 )
 
+READY_FOR_YOUR_APPROVE = (
+    "#412 is ready for your Approve: https://github.com/acme/app/pull/412. CI is green on head `963937dd7` and both "
+    "review bots approved it.\n"
+    "\n"
+    "**What happens after you Approve, as you picked:** I merge it, cut a staging release, and run these against a "
+    "test team on staging:\n"
+    "- a direct download returns 200\n"
+    "- a duplicate upload counts as stored\n"
+    "\n"
+    "I report each result to you before anything ships to production.\n"
+    "\n"
+    "The inbox connection that announces CI and review events dropped. A check now runs every 15 minutes instead, so "
+    "your Approve can take up to 15 minutes to be picked up."
+)
+
+LAND_ASK = T.assistant(
+    T.tool(
+        "AskUserQuestion",
+        questions=[{"question": "#412 is green and needs your own Approve. How do you want to land it?"}],
+    )
+)
+
 DESK_WAKE = (
     'Another Claude session sent a message: <agent-message from="landing-desk"> Two PRs landed '
     "as squashes on dev. </agent-message>"
@@ -167,10 +189,14 @@ NARRATE_SIGNALS = Signals(
         Signal(pattern=r"(?i)\bheld (?:for|on|until) (?:your|you)\b", weight=2),
         Signal(pattern=rf"(?i)\b(?:needs?|awaits?|awaiting|requires?) (?:your|you)\b{NO_COMMAND_FOR_YOU}", weight=2),
         Signal(
-            pattern=r"(?i)\byour (?:\w+ ){0,2}(?:reads?|reviews?|approvals?|sign-?offs?|clicks?|hand[- ]?steps?)\b",
+            pattern=(
+                r"(?i)\byour (?:\w+ ){0,2}"
+                r"(?:reads?|reviews?|approv(?:es?|als?)|sign-?offs?|clicks?|hand[- ]?steps?)\b"
+            ),
             weight=2,
         ),
         Signal(pattern=r"(?i)\byour (?:go|go-?ahead|word|nod|ok|okay)\b(?!-to)", weight=2),
+        Signal(pattern=r"(?i)\b(?:after|once|when|until) you approve\b", weight=2),
         Signal(pattern=r"(?i)\bbring (?:it|them|this|that|these|those) (?:back )?to you\b", weight=2),
         Signal(
             pattern=r"(?i)\b(?:comes?|goes) (?:back )?to you for (?:an? )?(?:approval|review|read|sign-?off)\b",
@@ -548,6 +574,24 @@ def narration(evt: BaseHookEvent) -> dict[str, object]:
             decide=BLOCKING,
             transcript=[T.assistant("Holding for your pick: merge now or wait for the follow-up?")],
         ): Warn(pattern=r"board \(cc-present\)"),
+        Input(
+            decide=BLOCKING,
+            transcript=[
+                T.user("land it"),
+                LAND_ASK,
+                T.assistant(T.tool("Bash", command="gh pr view 412")),
+                T.assistant(READY_FOR_YOUR_APPROVE),
+            ],
+        ): Warn(pattern="AskUserQuestion"),
+        Input(
+            transcript=[
+                T.user("land it"),
+                LAND_ASK,
+                T.assistant(READY_FOR_YOUR_APPROVE),
+                T.assistant(T.tool("AskUserQuestion", questions=[{"question": "Merge #412?"}])),
+            ]
+        ): Allow(),
+        Input(transcript=[T.assistant("I approve only an update-only plan; anything else comes to you.")]): Allow(),
     },
 )
 def narrate_then_wait(evt: BaseHookEvent) -> HookResult | None:
