@@ -101,13 +101,17 @@ def current_dispatch() -> NormalizedEvent | None:
     return _CURRENT_DISPATCH.get()
 
 
-def current_adapter() -> HarnessAdapter:
+def current_provider() -> Provider:
     detected = reqenv.provider()
     if reqenv.is_explicit_provider() or detected != "claude":
-        return adapter_for(detected)
+        return detected
     if (dispatch := _CURRENT_DISPATCH.get()) is not None:
-        return adapter_for(dispatch.provider)
-    return adapter_for("claude")
+        return dispatch.provider
+    return "claude"
+
+
+def current_adapter() -> HarnessAdapter:
+    return adapter_for(current_provider())
 
 
 @contextmanager

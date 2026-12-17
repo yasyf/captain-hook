@@ -25,6 +25,9 @@ from captain_hook.results import (
     ADVISORY_SEPARATOR as ADVISORY_SEPARATOR,
 )
 from captain_hook.results import (
+    CombinedVerdict as CombinedVerdict,
+)
+from captain_hook.results import (
     Envelope as Envelope,
 )
 from captain_hook.results import (
@@ -40,10 +43,16 @@ from captain_hook.results import (
     envelope_text as envelope_text,
 )
 from captain_hook.results import (
+    fold_results as fold_results,
+)
+from captain_hook.results import (
     format_output as format_output,
 )
 from captain_hook.results import (
     format_permission_decision as format_permission_decision,
+)
+from captain_hook.results import (
+    format_verdict as format_verdict,
 )
 from captain_hook.results import (
     run_declarative as run_declarative,
@@ -791,6 +800,18 @@ def dispatch(
         return dispatch_hooks(event, evt, session_dir, advisory=advisory)
 
 
+def dispatch_verdict(
+    event: Event,
+    evt: BaseHookEvent,
+    session_dir: Path | None = None,
+    *,
+    advisory: bool = True,
+) -> CombinedVerdict:
+    """Dispatch an event to all matching hooks and return the neutral :class:`CombinedVerdict`."""
+    with batched_state():
+        return dispatch_hooks_verdict(event, evt, session_dir, advisory=advisory)
+
+
 def denies(envelope: Envelope | None) -> bool:
     """Whether *envelope* stops the call: a deny, a denied permission, or a blocked stop."""
     if not isinstance(envelope, dict):
@@ -803,6 +824,8 @@ def denies(envelope: Envelope | None) -> bool:
         or envelope.get("decision") in ("block", "deny")
         or envelope.get("permission") == "deny"
         or envelope.get("continue") is False
+        or envelope.get("block") is True
+        or envelope.get("cancel") is True
     )
 
 
@@ -826,13 +849,13 @@ def attributed(event: Event, raw: dict[str, Any], envelope: Envelope | None) -> 
     return rendered | {"hookSpecificOutput": specific | {"updatedInput": tool_input | {"command": command}}}
 
 
-def dispatch_hooks(
+def dispatch_hooks_verdict(
     event: Event,
     evt: BaseHookEvent,
     session_dir: Path | None,
     *,
     advisory: bool,
-) -> Envelope | None:
+) -> CombinedVerdict:
     from captain_hook.transcripts import release_transcript
 
     try:
@@ -849,12 +872,12 @@ def dispatch_hooks(
         unstarted: list[Future[HookResult | None]] = [Future() for _ in closed]
         for future in unstarted:
             future.cancel()
-        return combine(
-            event, *in_registration_order(entries + closed, futures + unstarted), SYNC_DEADLINE_MARGIN_SECONDS
+        return fold_results(
+            *in_registration_order(entries + closed, futures + unstarted), SYNC_DEADLINE_MARGIN_SECONDS
         )
     matching, events = measured_call("prepare", "", prepare_hook_events, evt, async_=False, mandatory=False)
     if not matching:
-        return combine(event, entries, futures, SYNC_DEADLINE_MARGIN_SECONDS)
+        return fold_results(entries, futures, SYNC_DEADLINE_MARGIN_SECONDS)
     ranks = registration_ranks()
     blocked = FirstBlock()
     for entry, future in zip(entries, futures, strict=True):
@@ -865,11 +888,21 @@ def dispatch_hooks(
     fanout = Fanout(len(groups))
     try:
         started = start_hooks(matching, groups, events, session_dir, SYNC_DEADLINE_MARGIN_SECONDS, fanout, blocked)
-        return combine(
-            event, *in_registration_order(entries + matching, futures + started), SYNC_DEADLINE_MARGIN_SECONDS
+        return fold_results(
+            *in_registration_order(entries + matching, futures + started), SYNC_DEADLINE_MARGIN_SECONDS
         )
     finally:
         fanout.close()
+
+
+def dispatch_hooks(
+    event: Event,
+    evt: BaseHookEvent,
+    session_dir: Path | None,
+    *,
+    advisory: bool,
+) -> Envelope | None:
+    return format_verdict(event, dispatch_hooks_verdict(event, evt, session_dir, advisory=advisory))
 
 
 def dispatch_async(evt: BaseHookEvent, session_dir: Path | None = None) -> None:
