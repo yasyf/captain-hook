@@ -4,6 +4,43 @@ export const MAX_EVENT_RESPONSE_BYTES = 1024 * 1024;
 export const MAX_CONTROL_FRAME_BYTES = 64 * 1024;
 export const DEFAULT_TIMEOUT_MS = 30_000;
 
+export const EVENT_TIMEOUT_MS: Readonly<Record<string, number>> = {
+	hello: 5_000,
+	"health.ping": 5_000,
+	"tools.list": 5_000,
+	"session.start": 10_000,
+	"prompt.submit": 10_000,
+	"tool.after": 10_000,
+	"subagent.start": 10_000,
+	"subagent.stop": 10_000,
+	"session.end": 2_000,
+	notification: 2_000,
+	"tool.before": 30_000,
+	"turn.stop": 30_000,
+	"compact.before": 30_000,
+	"permission.request": 300_000,
+	"message.deliver": 10_000,
+	"tools.call": 120_000,
+};
+
+const PI_EVENT_TO_V1_TYPE: Readonly<Record<string, string>> = {
+	session_start: "session.start",
+	session_shutdown: "session.end",
+	input: "prompt.submit",
+	before_agent_start: "prompt.submit",
+	tool_call: "tool.before",
+	tool_result: "tool.after",
+	tool_result_error: "tool.after",
+	agent_before_settle: "turn.stop",
+	agent_end: "turn.stop",
+	session_before_compact: "compact.before",
+};
+
+export function defaultTimeoutMs(eventOrType: string): number {
+	const v1Type = PI_EVENT_TO_V1_TYPE[eventOrType] ?? eventOrType;
+	return EVENT_TIMEOUT_MS[v1Type] ?? DEFAULT_TIMEOUT_MS;
+}
+
 export type ContentBlock =
 	| { type: "text"; text: string }
 	| { type: "image"; data: string; mime_type: string };

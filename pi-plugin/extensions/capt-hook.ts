@@ -5,13 +5,13 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
-	DEFAULT_TIMEOUT_MS,
 	MAX_CONTROL_FRAME_BYTES,
 	NdjsonDecoder,
 	applyToolAfterResponse,
 	applyToolBeforeResponse,
 	buildHelloRequest,
 	buildV1EventRequest,
+	defaultTimeoutMs,
 	encodeNdjsonFrame,
 	validateHelloOk,
 	verifyMandatoryGuard,
@@ -214,7 +214,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
 					buildHelloRequest(helloId) as unknown as Record<string, unknown>,
 					MAX_CONTROL_FRAME_BYTES,
 				);
-				sendRaw(created, helloId, helloBuf, 5_000)
+				sendRaw(created, helloId, helloBuf, defaultTimeoutMs("hello"))
 					.then((reply) => {
 						validateHelloOk(reply);
 						readyResolve();
@@ -272,7 +272,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
 				buildHelloRequest(helloId) as unknown as Record<string, unknown>,
 				MAX_CONTROL_FRAME_BYTES,
 			);
-			sendRaw(created, helloId, helloBuf, 10_000)
+			sendRaw(created, helloId, helloBuf, defaultTimeoutMs("hello"))
 				.then((reply) => {
 					validateHelloOk(reply);
 					readyResolve();
@@ -305,7 +305,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
 		const id = `pi-${nextSeq++}`;
 		const sessionId = ctx.sessionManager.getSessionId() || `ephemeral-${id}`;
 		const sessionFile = ctx.sessionManager.getSessionFile();
-		const timeoutMs = DEFAULT_TIMEOUT_MS;
+		const timeoutMs = defaultTimeoutMs(eventName);
 		const request = buildV1EventRequest(eventName, payload, {
 			id,
 			cwd: ctx.cwd,

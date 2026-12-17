@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import jsonschema
@@ -23,7 +24,12 @@ from captain_hook.conditions import is_waiting
 from captain_hook.events import SubagentStopEvent
 from captain_hook.harness.pi import reverse_map_pi_tool_input
 from captain_hook.harness.registry import NormalizedEvent, adapter_for, use_dispatch
-from captain_hook.protocol.v1 import v1_request_to_dsl_raw
+from captain_hook.protocol.v1 import (
+    EVENT_TIMEOUT_MS,
+    default_timeout_ms,
+    resolve_deadline_unix_ms,
+    v1_request_to_dsl_raw,
+)
 from captain_hook.snapshots.client import CURRENT_CLIENT, EvidenceIncomplete
 from captain_hook.tasks import Tasks
 from captain_hook.testing.snapshots import FixtureOwner
@@ -561,7 +567,7 @@ await handlers.get("session_shutdown")({{}}, mockCtx);
         )
         env = {
             **os.environ,
-            "CAPT_HOOK_V1_PYTHON": sys.executable,
+            "CAPT_HOOK_PI_PYTHON": sys.executable,
             "CLAUDE_CONFIG_DIR": str(claude_cfg),
             "PYTHONPATH": str(REPO_ROOT),
         }
@@ -708,4 +714,230 @@ assert.deepEqual(outcome, {{
         )
         proc = subprocess.run([node, str(script)], capture_output=True, text=True, timeout=15, check=False)
         assert proc.returncode == 0, f"stderr={proc.stderr}\nstdout={proc.stdout}"
+
+
+class TestProtocolV1DefaultDeadlines:
+    @pytest.mark.parametrize(
+        ("msg_type", "expected_ms", "event", "extra"),
+        [
+            ("session.end", 2_000, Event.SessionEnd, {"reason": "logout"}),
+            ("notification", 2_000, Event.Notification, {"message": "ping"}),
+            ("session.start", 10_000, Event.SessionStart, {"source": "startup"}),
+            ("prompt.submit", 10_000, Event.UserPromptSubmit, {"prompt": "hi"}),
+            ("tool.after", 10_000, Event.PostToolUse, {"tool_name": "Bash", "tool_input": {"command": "ls"}, "is_error": False}),
+            ("subagent.start", 10_000, Event.SubagentStart, {"agent_id": "a1", "subagent_type": "worker"}),
+            ("subagent.stop", 10_000, Event.SubagentStop, {"agent_id": "a1", "stop_hook_active": False}),
+            ("tool.before", 30_000, Event.PreToolUse, {"tool_name": "Bash", "tool_input": {"command": "ls"}}),
+            ("turn.stop", 30_000, Event.Stop, {"stop_hook_active": False}),
+            ("compact.before", 30_000, Event.PreCompact, {"trigger": "auto"}),
+            ("permission.request", 300_000, Event.PermissionRequest, {"tool_name": "Bash", "tool_input": {"command": "ls"}}),
+        ],
+    )
+    @pytest.mark.parametrize("wire_deadline", [None, 0])
+    def test_runtime_applies_event_default_deadline_when_omitted_or_zero(
+        self,
+        tmp_path: Path,
+        msg_type: str,
+        expected_ms: int,
+        event: Event,
+        extra: dict[str, Any],
+        wire_deadline: int | None,
+    ) -> None:
+        assert EVENT_TIMEOUT_MS[msg_type] == expected_ms
+        assert default_timeout_ms(msg_type) == expected_ms
+        seen_left: list[float | None] = []
+
+        def record_deadline(evt: Any) -> HookResult:
+            seen_left.append(reqenv.seconds_left())
+            return HookResult(action=Action.allow)
+
+        state = State(
+            hooks=[RegisteredHook(spec=HookSpec(events=event), handler=record_deadline, name="deadline-probe")]
+        )
+        registry = SimpleNamespace(
+            get=lambda **_: SimpleNamespace(state=state, tools={}, discovery_stdout="", discovery_stderr="")
+        )
+        runtime = ProductRuntime(
+            registry_factory=lambda *_: registry,
+            transcript_loader=lambda _path: None,
+            install_writer=False,
+        )
+        context: dict[str, Any] = {
+            "harness": "claude-code",
+            "session_id": "s-deadline",
+            "cwd": str(tmp_path),
+            "root": str(tmp_path),
+            "timestamp_ms": int(time.time() * 1000),
+        }
+        if wire_deadline is not None:
+            context["deadline_unix_ms"] = wire_deadline
+        request = {
+            "v": 1,
+            "type": msg_type,
+            "id": f"dl-{msg_type}-{wire_deadline}",
+            "context": context,
+            **extra,
+        }
+        try:
+            resp, _ = runtime.dispatch_v1(request)
+        finally:
+            runtime.close()
+        validate_v1(resp)
+        assert len(seen_left) == 1
+        left = seen_left[0]
+        assert left is not None
+        expected_s = expected_ms / 1000.0
+        assert expected_s - 1.0 <= left <= expected_s + 0.5
+
+    def test_runtime_honors_explicit_positive_deadline(self, tmp_path: Path) -> None:
+        explicit = int((time.time() + 45.0) * 1000)
+        assert resolve_deadline_unix_ms("session.end", explicit, now_ms=1000) == explicit
+        seen_left: list[float | None] = []
+
+        def record_deadline(evt: Any) -> HookResult:
+            seen_left.append(reqenv.seconds_left())
+            return HookResult(action=Action.allow)
+
+        state = State(
+            hooks=[RegisteredHook(spec=HookSpec(events=Event.SessionEnd), handler=record_deadline, name="explicit")]
+        )
+        registry = SimpleNamespace(
+            get=lambda **_: SimpleNamespace(state=state, tools={}, discovery_stdout="", discovery_stderr="")
+        )
+        runtime = ProductRuntime(
+            registry_factory=lambda *_: registry,
+            transcript_loader=lambda _path: None,
+            install_writer=False,
+        )
+        try:
+            resp, _ = runtime.dispatch_v1(
+                {
+                    "v": 1,
+                    "type": "session.end",
+                    "id": "dl-explicit",
+                    "context": {
+                        "harness": "claude-code",
+                        "session_id": "s-deadline",
+                        "cwd": str(tmp_path),
+                        "root": str(tmp_path),
+                        "timestamp_ms": int(time.time() * 1000),
+                        "deadline_unix_ms": explicit,
+                    },
+                    "reason": "logout",
+                }
+            )
+        finally:
+            runtime.close()
+        validate_v1(resp)
+        assert seen_left[0] is not None
+        assert 43.5 <= seen_left[0] <= 45.5
+
+    def test_pi_plugin_sender_uses_per_event_default_timeouts(self, tmp_path: Path) -> None:
+        node = shutil.which("node")
+        assert node is not None
+        short_dir = Path(tempfile.mkdtemp(prefix="ch-pi-dl-"))
+        sock_path = short_dir / "v1.sock"
+        script = tmp_path / "run_pi_deadlines.mjs"
+        script.write_text(
+            f"""
+import assert from "node:assert/strict";
+import {{ createServer }} from "node:net";
+import {{
+  EVENT_TIMEOUT_MS,
+  NdjsonDecoder,
+  defaultTimeoutMs,
+  encodeNdjsonFrame,
+}} from {json.dumps(str(REPO_ROOT / "pi-plugin" / "extensions" / "protocol-v1.ts"))};
+import captHookExtension from {json.dumps(str(REPO_ROOT / "pi-plugin" / "extensions" / "capt-hook.ts"))};
+
+assert.equal(EVENT_TIMEOUT_MS["hello"], 5_000);
+assert.equal(EVENT_TIMEOUT_MS["session.end"], 2_000);
+assert.equal(EVENT_TIMEOUT_MS["notification"], 2_000);
+assert.equal(EVENT_TIMEOUT_MS["session.start"], 10_000);
+assert.equal(EVENT_TIMEOUT_MS["prompt.submit"], 10_000);
+assert.equal(EVENT_TIMEOUT_MS["tool.after"], 10_000);
+assert.equal(EVENT_TIMEOUT_MS["tool.before"], 30_000);
+assert.equal(EVENT_TIMEOUT_MS["turn.stop"], 30_000);
+assert.equal(EVENT_TIMEOUT_MS["compact.before"], 30_000);
+assert.equal(EVENT_TIMEOUT_MS["permission.request"], 300_000);
+assert.equal(EVENT_TIMEOUT_MS["tools.call"], 120_000);
+assert.equal(defaultTimeoutMs("session_shutdown"), 2_000);
+assert.equal(defaultTimeoutMs("session_start"), 10_000);
+assert.equal(defaultTimeoutMs("input"), 10_000);
+assert.equal(defaultTimeoutMs("tool_result"), 10_000);
+assert.equal(defaultTimeoutMs("tool_call"), 30_000);
+assert.equal(defaultTimeoutMs("agent_end"), 30_000);
+assert.equal(defaultTimeoutMs("session_before_compact"), 30_000);
+
+const seenBudgets = new Map();
+const server = createServer((sock) => {{
+  const dec = new NdjsonDecoder();
+  sock.on("data", (chunk) => {{
+    for (const msg of dec.push(chunk)) {{
+      if (msg.type === "hello") {{
+        sock.write(encodeNdjsonFrame({{
+          v: 1,
+          type: "hello.ok",
+          id: msg.id,
+          selected_v: 1,
+          server: {{ name: "test", version: "1", pid: process.pid }},
+          capabilities: [],
+        }}));
+      }} else {{
+        const budgetMs = msg.context.deadline_unix_ms - msg.context.timestamp_ms;
+        seenBudgets.set(msg.type, budgetMs);
+        const ok = msg.type === "tool.before" || msg.type === "tool.after"
+          ? {{ v: 1, type: `${{msg.type}}.ok`, id: msg.id, action: "allow" }}
+          : {{ v: 1, type: `${{msg.type}}.ok`, id: msg.id }};
+        sock.write(encodeNdjsonFrame(ok));
+      }}
+    }}
+  }});
+}});
+
+await new Promise((resolve) => server.listen({json.dumps(str(sock_path))}, resolve));
+process.env.CAPT_HOOK_V1_SOCKET = {json.dumps(str(sock_path))};
+
+const handlers = new Map();
+const mockPi = {{
+  on(event, fn) {{
+    handlers.set(event, fn);
+  }},
+  sendMessage() {{}},
+}};
+const mockCtx = {{
+  cwd: {json.dumps(str(tmp_path))},
+  hasUI: false,
+  isIdle: () => true,
+  sessionManager: {{
+    getSessionId: () => "pi-dl-sess",
+    getSessionFile: () => undefined,
+  }},
+  ui: {{ notify() {{}} }},
+}};
+captHookExtension(mockPi);
+await handlers.get("session_start")({{}}, mockCtx);
+await handlers.get("tool_call")({{ toolCallId: "t1", toolName: "bash", input: {{ command: "ls" }} }}, mockCtx);
+await handlers.get("tool_result")({{ toolCallId: "t1", toolName: "bash", input: {{ command: "ls" }}, content: [], isError: false }}, mockCtx);
+await handlers.get("session_shutdown")({{ reason: "exit" }}, mockCtx);
+await new Promise((resolve) => server.close(resolve));
+
+for (const [type, expected] of [
+  ["session.start", 10_000],
+  ["tool.before", 30_000],
+  ["tool.after", 10_000],
+  ["session.end", 2_000],
+]) {{
+  const actual = seenBudgets.get(type);
+  assert.ok(actual !== undefined, `missing budget for ${{type}}`);
+  assert.ok(Math.abs(actual - expected) <= 500, `budget for ${{type}} was ${{actual}}, expected ~${{expected}}`);
+}}
+""",
+            encoding="utf-8",
+        )
+        try:
+            proc = subprocess.run([node, str(script)], capture_output=True, text=True, timeout=15, check=False)
+            assert proc.returncode == 0, f"stderr={proc.stderr}\nstdout={proc.stdout}"
+        finally:
+            shutil.rmtree(short_dir, ignore_errors=True)
 

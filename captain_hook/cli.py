@@ -22,7 +22,7 @@ from captain_hook import faults, hook_lint
 from captain_hook.app import LoadError, _state, load_gitignore, reset
 from captain_hook.desktop.cli import helper
 from captain_hook.dispatch import (
-    SYNC_DEADLINE_MARGIN_SECONDS,
+    sync_deadline_margin,
     CombinedVerdict,
     attributed,
     dispatch,
@@ -396,7 +396,7 @@ def _prepare_event_dispatch(
         finally:
             init_transcript.release()
     evt = event.event_class(_raw=raw, ctx=ctx)
-    within_margin = reqenv.deadline_within(SYNC_DEADLINE_MARGIN_SECONDS)
+    within_margin = reqenv.deadline_within(sync_deadline_margin(event))
 
     def background() -> None:
         background_transcript = evidence()

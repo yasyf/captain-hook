@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, cast
 
@@ -17,6 +18,41 @@ MAX_EVENT_RESPONSE_BYTES = 1 * 1024 * 1024
 MAX_CONTROL_FRAME_BYTES = 64 * 1024
 MAX_UDS_PATH_BYTES = 103
 DEFAULT_TIMEOUT_MS = 30_000
+
+EVENT_TIMEOUT_MS: dict[str, int] = {
+    "hello": 5_000,
+    "health.ping": 5_000,
+    "tools.list": 5_000,
+    "session.start": 10_000,
+    "prompt.submit": 10_000,
+    "tool.after": 10_000,
+    "subagent.start": 10_000,
+    "subagent.stop": 10_000,
+    "session.end": 2_000,
+    "notification": 2_000,
+    "tool.before": 30_000,
+    "turn.stop": 30_000,
+    "compact.before": 30_000,
+    "permission.request": 300_000,
+    "message.deliver": 10_000,
+    "tools.call": 120_000,
+}
+
+
+def default_timeout_ms(msg_type: str) -> int:
+    return EVENT_TIMEOUT_MS.get(msg_type, DEFAULT_TIMEOUT_MS)
+
+
+def resolve_deadline_unix_ms(
+    msg_type: str,
+    deadline_unix_ms: int | None,
+    *,
+    now_ms: int | None = None,
+) -> int:
+    if deadline_unix_ms and deadline_unix_ms > 0:
+        return int(deadline_unix_ms)
+    base_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    return base_ms + default_timeout_ms(msg_type)
 
 WORKER_NAME = "capt-hook-worker"
 WORKER_ROLE = "event_worker"

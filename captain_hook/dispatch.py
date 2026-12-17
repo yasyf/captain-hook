@@ -80,6 +80,11 @@ if TYPE_CHECKING:
     from captain_hook.events import BaseHookEvent
 
 SYNC_DEADLINE_MARGIN_SECONDS = 5.0
+SHORT_EVENT_MARGIN_SECONDS = 0.25
+
+
+def sync_deadline_margin(event: Event) -> float:
+    return SHORT_EVENT_MARGIN_SECONDS if event in (Event.SessionEnd, Event.Notification) else SYNC_DEADLINE_MARGIN_SECONDS
 MANDATORY_HOOK_THREADS = 8
 MANDATORY_COLLECT_SLACK_SECONDS = 0.25
 ASYNC_HOOK_TIMEOUT_SECONDS = 180.0
@@ -858,8 +863,9 @@ def dispatch_hooks_verdict(
 ) -> CombinedVerdict:
     from captain_hook.transcripts import release_transcript
 
+    margin = sync_deadline_margin(event)
     try:
-        entries, futures = measured_call("mandatory", "", dispatch_mandatory, evt, session_dir)
+        entries, futures = measured_call("mandatory", "", dispatch_mandatory, evt, session_dir, margin)
     except BaseException:
         release_transcript(evt.ctx.transcript)
         raise
@@ -873,11 +879,11 @@ def dispatch_hooks_verdict(
         for future in unstarted:
             future.cancel()
         return fold_results(
-            *in_registration_order(entries + closed, futures + unstarted), SYNC_DEADLINE_MARGIN_SECONDS
+            *in_registration_order(entries + closed, futures + unstarted), margin
         )
     matching, events = measured_call("prepare", "", prepare_hook_events, evt, async_=False, mandatory=False)
     if not matching:
-        return fold_results(entries, futures, SYNC_DEADLINE_MARGIN_SECONDS)
+        return fold_results(entries, futures, margin)
     ranks = registration_ranks()
     blocked = FirstBlock()
     for entry, future in zip(entries, futures, strict=True):
@@ -887,9 +893,9 @@ def dispatch_hooks_verdict(
     groups = hook_groups(matching)
     fanout = Fanout(len(groups))
     try:
-        started = start_hooks(matching, groups, events, session_dir, SYNC_DEADLINE_MARGIN_SECONDS, fanout, blocked)
+        started = start_hooks(matching, groups, events, session_dir, margin, fanout, blocked)
         return fold_results(
-            *in_registration_order(entries + matching, futures + started), SYNC_DEADLINE_MARGIN_SECONDS
+            *in_registration_order(entries + matching, futures + started), margin
         )
     finally:
         fanout.close()

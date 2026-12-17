@@ -33,6 +33,7 @@ from captain_hook.protocol.v1 import (
     HARNESS_TO_PROVIDER,
     build_error,
     format_v1_response,
+    resolve_deadline_unix_ms,
     resolve_v1_event,
     v1_fail_open_response,
     v1_request_to_dsl_raw,
@@ -206,11 +207,14 @@ class ProductRuntime:
         cwd = str(ctx["cwd"])
         root = str(ctx.get("root") or cwd)
         session_id = None if ephemeral_session else str(ctx["session_id"])
+        raw_deadline = ctx.get("deadline_unix_ms")
         scoped = _ScopedRequest(
             env=env,
             cwd=cwd,
             client=_Client(int(ctx.get("client_ppid") or 0)),
-            deadline_unix_ms=int(ctx.get("deadline_unix_ms") or 0),
+            deadline_unix_ms=resolve_deadline_unix_ms(
+                req_type, raw_deadline if isinstance(raw_deadline, int) else None
+            ),
             abandon=abandon if abandon is not None else threading.Event(),
         )
         mandatory = bool(ctx.get("mandatory", False))
