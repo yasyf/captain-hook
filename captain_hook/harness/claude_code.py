@@ -308,16 +308,8 @@ class ClaudeCodeAdapter:
                             }
             case "tool.before.ok":
                 match response.get("action"):
-                    case "block":
+                    case "block" | "ask":
                         envelope = block_permission_envelope("PreToolUse", cast(str | None, response.get("reason")))
-                    case "ask":
-                        envelope = {
-                            "hookSpecificOutput": {
-                                "hookEventName": "PreToolUse",
-                                "permissionDecision": "ask",
-                                "permissionDecisionReason": response.get("reason"),
-                            }
-                        }
                     case "rewrite":
                         hso: dict[str, Any] = {
                             "hookEventName": "PreToolUse",

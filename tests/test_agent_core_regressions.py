@@ -1084,3 +1084,25 @@ class TestIncrementalPiTranscript:
         assert list(replaced.events) == parse_pi_transcript_bytes(path.read_bytes())
         assert len(replaced.events) == 1
 
+
+class TestClaudeCodeAskParity:
+    def test_v1_ask_maps_to_claude_deny_envelope(self) -> None:
+        adapter = adapter_for("claude")
+        call = adapter.to_v1_request(
+            "PreToolUse",
+            {"session_id": "s-ask", "cwd": "/w", "tool_name": "Bash", "tool_input": {"command": "rm -rf /"}},
+            request_id="ask-1",
+            cwd="/w",
+            root="/w",
+        )
+        reply = {"v": 1, "type": "tool.before.ok", "id": "ask-1", "action": "ask", "reason": "confirm first"}
+        validate_v1(reply)
+        envelope = adapter.from_v1_response(reply, call)
+        assert envelope == {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": "confirm first",
+            }
+        }
+
