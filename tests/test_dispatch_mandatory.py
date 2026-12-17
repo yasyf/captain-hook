@@ -5,8 +5,9 @@ import os
 import shutil
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -307,6 +308,53 @@ class TestMandatoryPhase:
                 dispatch(Event.PreToolUse, evt)
         finally:
             CURRENT_CLIENT.reset(token)
+        assert seen[0] is not None and seen[0] >= int((started + MANDATORY_WORK_SECONDS) * 1000)
+        assert client.foreground_deadline_unix_ms == 1
+
+    def test_a_mandatory_hook_keeps_its_evidence_window_after_one_beside_it_finishes(self, tmp_path: Path) -> None:
+        opening = threading.Lock()
+        opened: list[int] = []
+        both_reading = threading.Barrier(2, timeout=5)
+        first_finished = threading.Event()
+        seen: list[int | None] = []
+
+        class Windowed(SnapshotClient):
+            @contextmanager
+            def foreground_at_least(self, seconds: float) -> Iterator[None]:
+                with ExitStack() as window:
+                    with opening:
+                        window.enter_context(super().foreground_at_least(seconds))
+                        opened.append(threading.get_ident())
+                    yield
+                first_finished.set()
+
+        class Reads(CustomCondition):
+            def check(self, evt: Any) -> bool:
+                both_reading.wait()
+                if threading.get_ident() != opened[0]:
+                    assert first_finished.wait(5)
+                    seen.append(client.foreground_deadline_unix_ms)
+                return False
+
+        @on(Event.PreToolUse, only_if=[Reads()], mandatory=True)
+        def gate(evt: Any) -> None:
+            raise AssertionError("handler must not run")
+
+        @on(Event.PreToolUse, only_if=[Reads()], mandatory=True)
+        def guard(evt: Any) -> None:
+            raise AssertionError("handler must not run")
+
+        client = Windowed(lambda _: pytest.fail("no snapshot call expected"), foreground_seconds=0.75)
+        client.foreground_deadline_unix_ms = 1
+        evt = PreToolUseEvent(_raw=DESTRUCTIVE, ctx=HookContext(SessionStore(tmp_path), lazy_transcript(None), None))
+        started = time.time()
+        token = CURRENT_CLIENT.set(client)
+        try:
+            with reqenv.use_request(outside_margin()):
+                dispatch(Event.PreToolUse, evt)
+        finally:
+            CURRENT_CLIENT.reset(token)
+        assert len(seen) == 1
         assert seen[0] is not None and seen[0] >= int((started + MANDATORY_WORK_SECONDS) * 1000)
         assert client.foreground_deadline_unix_ms == 1
 

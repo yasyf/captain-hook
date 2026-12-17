@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A mandatory hook keeps its 15-second transcript window when a hook beside it finishes first.**
+  Mandatory hooks of one event run on a thread pool and share one snapshot client, and
+  `foreground_at_least` put back the deadline it saw on entry. A hook that finished first restored
+  the 0.75-second tool deadline under a hook still reading, whose next read failed with
+  `foreground transcript deadline exhausted`. The client now tracks each open window and drops only
+  the one that closes.
 - **The `prompt_origin` hooks module now loads in Claude Code's hooks engine.**
   `captain_hook/hooks/prompt_origin.ts` previously passed `$` into a nested `resolveDataDir` helper
   inside `register`, which Claude Code's static check rejected before the module could load.
