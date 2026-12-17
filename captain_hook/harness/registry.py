@@ -35,12 +35,67 @@ class NormalizedEvent:
         return sid if isinstance(sid, str) and sid else None
 
 
+@dataclass(frozen=True, slots=True)
+class V1FrontendCall:
+    """One frontend-normalized Protocol v1 request paired with reverse-mapping metadata."""
+
+    provider: Provider
+    event: Event
+    source_event: str
+    request: dict[str, Any]
+    original_tool_name: str | None = None
+    original_tool_input: dict[str, Any] | None = None
+    session_env: dict[str, str] | None = None
+    ephemeral_session: bool = False
+    ask_capable: bool = False
+    rewrite_capable: bool = True
+
+    @property
+    def session_id(self) -> str | None:
+        if self.ephemeral_session:
+            return None
+        ctx = self.request.get("context")
+        if isinstance(ctx, dict) and isinstance(sid := ctx.get("session_id"), str) and sid:
+            return sid
+        return None
+
+    def as_normalized(self, canonical_raw: dict[str, Any]) -> NormalizedEvent:
+        return NormalizedEvent(
+            provider=self.provider,
+            event=self.event,
+            raw=canonical_raw,
+            source_event=self.source_event,
+            original_tool_name=self.original_tool_name,
+            original_tool_input=self.original_tool_input,
+            session_env=self.session_env,
+        )
+
+
 class HarnessAdapter(Protocol):
     provider: Provider
 
     def resolve_event(self, event_name: str) -> Event: ...
 
     def normalize(self, event_name: str, raw: dict[str, Any]) -> NormalizedEvent: ...
+
+    def to_v1_request(
+        self,
+        event_name: str,
+        raw: dict[str, Any],
+        *,
+        request_id: str | None = None,
+        cwd: str | None = None,
+        root: str | None = None,
+        timestamp_ms: int | None = None,
+        mandatory: bool = False,
+        client_pid: int | None = None,
+        client_ppid: int | None = None,
+        deadline_unix_ms: int | None = None,
+        env: Mapping[str, str] | None = None,
+        harness_version: str | None = None,
+    ) -> V1FrontendCall: ...
+
+    def from_v1_response(self, response: Mapping[str, Any], call: V1FrontendCall) -> Envelope | None: ...
 
     def format_output(
         self, event: Event, result: HookResult, *, context: NormalizedEvent | None = None
@@ -70,12 +125,14 @@ def _registry() -> dict[Provider, HarnessAdapter]:
         from captain_hook.harness.codex import CodexAdapter
         from captain_hook.harness.cursor.cloud import CursorCloudAdapter
         from captain_hook.harness.cursor.ide import CursorIdeAdapter
+        from captain_hook.harness.pi import PiAdapter
 
         _ADAPTERS = {
             "claude": ClaudeCodeAdapter(),
             "codex": CodexAdapter(),
             "cursor": CursorIdeAdapter(),
             "cursor_cloud": CursorCloudAdapter(),
+            "pi": PiAdapter(),
         }
     return _ADAPTERS
 
@@ -89,7 +146,10 @@ def detect_provider(event_name: str | None = None, raw: Mapping[str, Any] | None
     if reqenv.is_explicit_provider() or detected != "claude":
         return detected
     from captain_hook.harness.cursor.common import is_cursor_event
+    from captain_hook.harness.pi import is_pi_event
 
+    if event_name is not None and is_pi_event(event_name):
+        return "pi"
     if (event_name is not None and is_cursor_event(event_name)) or (
         isinstance(raw, Mapping) and "cursor_version" in raw
     ):
@@ -128,8 +188,11 @@ def resolve_event_name(event_name: str) -> Event:
         return Event[event_name]
     except KeyError:
         from captain_hook.harness.cursor.common import CURSOR_EVENT_MAP
+        from captain_hook.harness.pi import PI_EVENT_MAP
 
         if (mapped := CURSOR_EVENT_MAP.get(event_name)) is not None:
+            return mapped
+        if (mapped := PI_EVENT_MAP.get(event_name)) is not None:
             return mapped
         raise
 

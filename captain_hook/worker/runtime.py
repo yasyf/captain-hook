@@ -177,7 +177,7 @@ class ProductRuntime:
         self,
         msg: Mapping[str, Any],
         *,
-        started: float,
+        started: float | None,
         env_override: dict[str, str] | None,
         abandon: threading.Event | None,
         ephemeral_session: bool,
@@ -219,6 +219,8 @@ class ProductRuntime:
                     req_type=req_type,
                     req_id=req_id,
                     root=root,
+                    provider=provider,
+                    native_event=str(ctx.get("native_event") or req_type),
                     event=event,
                     raw=raw,
                     session_id=session_id,
@@ -229,6 +231,8 @@ class ProductRuntime:
                     discovery_stdout=discovery_stdout,
                 )
             except SystemExit as exc:
+                if discovery_stdout is not None and (extra := buffers.stdout.getvalue()):
+                    discovery_stdout.append(extra)
                 code = _exit_code(exc.code)
                 return build_error(
                     "internal_error",
@@ -237,7 +241,9 @@ class ProductRuntime:
                     details={"exit": code, "stderr": buffers.stderr.getvalue()},
                 ), None
             except EvidenceIncomplete as exc:
-                elapsed_ms = (time.perf_counter() - started) * 1000
+                if discovery_stdout is not None and (extra := buffers.stdout.getvalue()):
+                    discovery_stdout.append(extra)
+                elapsed_ms = (time.perf_counter() - started) * 1000 if started is not None else None
                 if fails_open(exc):
                     warning = (
                         tally_fail_open(event, session_id, [f"{ALL_HOOKS}: {exc.status}: {exc.reason}"])
@@ -268,6 +274,8 @@ class ProductRuntime:
                     details={"stderr": buffers.stderr.getvalue()},
                 ), None
             except Exception as exc:
+                if discovery_stdout is not None and (extra := buffers.stdout.getvalue()):
+                    discovery_stdout.append(extra)
                 logger.opt(exception=True).error("dispatch_v1 failed")
                 buffers.stderr.write(traceback.format_exc())
                 return build_error(
@@ -279,10 +287,12 @@ class ProductRuntime:
             finally:
                 abandoned.extend(reqenv.abandoned())
                 warmups.extend(reqenv.warmups())
-            elapsed_ms = (time.perf_counter() - started) * 1000
+            if discovery_stdout is not None and (extra := buffers.stdout.getvalue()):
+                discovery_stdout.append(extra)
             if stderr_text := buffers.stderr.getvalue():
                 resp["stderr"] = stderr_text
-            resp["elapsed_ms"] = round(max(0.0, elapsed_ms), 3)
+            if started is not None:
+                resp["elapsed_ms"] = round(max(0.0, (time.perf_counter() - started) * 1000), 3)
             return resp, background
 
     def _dispatch_v1(
@@ -291,6 +301,8 @@ class ProductRuntime:
         req_type: str,
         req_id: str,
         root: str,
+        provider: reqenv.Provider,
+        native_event: str,
         event: Event,
         raw: dict[str, Any],
         session_id: str | None,
@@ -300,6 +312,8 @@ class ProductRuntime:
         buffers: RequestBuffers,
         discovery_stdout: list[str] | None,
     ) -> tuple[dict[str, Any], Background]:
+        from captain_hook.harness.registry import NormalizedEvent, use_dispatch
+
         session_dir = ensure_session(_session(session_id)) if session_id else None
         stale_after = PROMPT_REBUILD_WAIT_SECONDS if event is Event.UserPromptSubmit else None
         if event is Event.SessionStart and session_id:
@@ -320,7 +334,8 @@ class ProductRuntime:
             discovery_stdout.append(snapshot.discovery_stdout)
         buffers.stderr.write(snapshot.discovery_stderr)
         had_verdict = False
-        with app.use_state(snapshot.state):
+        normalized = NormalizedEvent(provider=provider, event=event, raw=raw, source_event=native_event)
+        with app.use_state(snapshot.state), use_dispatch(normalized):
             self._guarded_events[root] = guarded_events(snapshot.state)
             required = mandatory_completions(event)
             try:
@@ -330,7 +345,6 @@ class ProductRuntime:
                     raw,
                     session_dir=session_dir,
                     transcript_loader=self._transcript_loader,
-                    transcript_pre_resolved=True,
                 )
             except (Exception, SystemExit) as exc:
                 unfinished = unfinished_mandatory(required)
@@ -407,7 +421,14 @@ class ProductRuntime:
     def _respond(
         self, request: EventRequest, abandoned: list[str], warmups: list[str]
     ) -> tuple[EventResponse, Background | None]:
-        from captain_hook.harness.registry import normalize_event, resolve_event_name, use_dispatch
+        from captain_hook.harness.registry import (
+            adapter_for,
+            detect_provider,
+            normalize_event,
+            resolve_event_name,
+            use_dispatch,
+        )
+        from captain_hook.protocol.v1 import V1_SUPPORTED_EVENTS
 
         try:
             event = resolve_event_name(request.event)
@@ -429,6 +450,64 @@ class ProductRuntime:
             (raw_dict.get("session_id") or raw_dict.get("conversation_id")) if raw_dict is not None else None
         ) or request.env.get("CURSOR_CONVERSATION_ID")
         initial_session_id = initial_session_id if isinstance(initial_session_id, str) and initial_session_id else None
+
+        if self._dispatcher is dispatch_event and parse_error is None and raw_dict is not None and event in V1_SUPPORTED_EVENTS:
+            env_ctx = reqenv.RequestOverrides(
+                env=request.env,
+                cwd=request.cwd,
+                client_ppid=request.client_ppid,
+                session_id=initial_session_id or "",
+            )
+            with reqenv.use_request(env_ctx):
+                provider = detect_provider(request.event, raw_dict)
+                adapter = adapter_for(provider)
+                call = adapter.to_v1_request(
+                    request.event,
+                    raw_dict,
+                    request_id=request.id,
+                    cwd=request.cwd,
+                    root=request.root,
+                    mandatory=request.mandatory,
+                    client_pid=request.client_pid,
+                    client_ppid=request.client_ppid,
+                    deadline_unix_ms=request.deadline_unix_ms,
+                    env=request.env,
+                )
+            captured_stdout: list[str] = []
+            v1_resp, background = self._respond_v1(
+                call.request,
+                started=None,
+                env_override=request.env,
+                abandon=request.abandon,
+                ephemeral_session=call.ephemeral_session,
+                session_env=call.session_env,
+                abandoned=abandoned,
+                warmups=warmups,
+                discovery_stdout=captured_stdout,
+            )
+            if v1_resp["type"] == "error":
+                details = cast(Mapping[str, Any], v1_resp.get("details") or {})
+                stderr = str(details.get("stderr") or "")
+                stdout = "".join(captured_stdout)
+                if isinstance(exit_code := details.get("exit"), int):
+                    return EventResponse(status="ok", stdout=stdout, stderr=stderr, exit=exit_code), None
+                return EventResponse(status="error", stdout=stdout, stderr=stderr, exit=1), None
+            v1_event = resolve_v1_event(call.request)
+            canonical_raw = v1_request_to_dsl_raw(call.request, ephemeral_session=call.ephemeral_session)
+            reply_ctx = reqenv.RequestOverrides(
+                env=request.env,
+                cwd=request.cwd,
+                client_ppid=request.client_ppid,
+                session_id=call.session_id or "",
+            )
+            with reqenv.use_request(reply_ctx), use_dispatch(call.as_normalized(canonical_raw)):
+                envelope = adapter.from_v1_response(v1_resp, call)
+                envelope = attributed(v1_event, canonical_raw, envelope)
+            stdout = "".join(captured_stdout) + (envelope_text(envelope) + "\n" if envelope else "")
+            stderr = str(v1_resp.get("stderr") or "")
+            guard = cast(GuardCompletion, v1_resp.get("guard") or "")
+            return EventResponse(status="ok", stdout=stdout, stderr=stderr, exit=0, guard=guard), background
+
         scoped = _ScopedRequest(
             env=request.env,
             cwd=request.cwd,

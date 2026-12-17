@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from captain_hook.harness.cursor.common import CursorCommonAdapter
 from captain_hook.harness.registry import NormalizedEvent
+from captain_hook.protocol.v1 import HarnessName
 from captain_hook.types import Event
 from captain_hook.util import reqenv
 
@@ -98,6 +99,7 @@ def claim_lazy_init(session_dir: Path | None) -> bool:
 
 class CursorCloudAdapter(CursorCommonAdapter):
     provider: Provider = "cursor_cloud"
+    harness_name: HarnessName = "cursor-cloud"
 
     def normalize(self, event_name: str, raw: dict[str, Any]) -> NormalizedEvent:
         normalized = super().normalize(event_name, raw)

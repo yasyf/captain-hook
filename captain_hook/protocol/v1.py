@@ -466,7 +466,8 @@ def v1_request_to_dsl_raw(msg: Mapping[str, Any], *, ephemeral_session: bool = F
                 if (val := msg.get(key)) is not None:
                     raw[key] = val
         case "tool.before":
-            raw["tool_name"] = msg["tool_name"]
+            if msg.get("tool_name"):
+                raw["tool_name"] = msg["tool_name"]
             raw["tool_input"] = dict(cast(Mapping[str, Any], msg["tool_input"]))
             if isinstance(call_id := msg.get("tool_call_id"), str) and call_id:
                 raw["tool_use_id"] = call_id
@@ -475,7 +476,8 @@ def v1_request_to_dsl_raw(msg: Mapping[str, Any], *, ephemeral_session: bool = F
             if isinstance(native := msg.get("native_tool_name"), str) and native:
                 raw["native_tool_name"] = native
         case "tool.after":
-            raw["tool_name"] = msg["tool_name"]
+            if msg.get("tool_name"):
+                raw["tool_name"] = msg["tool_name"]
             raw["tool_input"] = dict(cast(Mapping[str, Any], msg["tool_input"]))
             if isinstance(call_id := msg.get("tool_call_id"), str) and call_id:
                 raw["tool_use_id"] = call_id
