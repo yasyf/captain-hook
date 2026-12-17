@@ -413,7 +413,7 @@ class CursorCommonAdapter:
                     req["subagent_type"] = stype
                 if isinstance(stp := data.get("agent_transcript_path"), str) and stp:
                     req["subagent_transcript_path"] = stp
-                for key in ("outcome", "last_assistant_message"):
+                for key in ("outcome", "last_assistant_message", "background_tasks", "session_crons"):
                     if (val := data.get(key)) is not None:
                         req[key] = val
             case Event.Notification:

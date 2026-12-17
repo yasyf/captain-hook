@@ -51,6 +51,18 @@
         "string",
         "null"
       ]
+    },
+    "background_tasks": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "session_crons": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
     }
   }
 }

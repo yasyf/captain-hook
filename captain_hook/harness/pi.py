@@ -564,6 +564,9 @@ class PiAdapter:
                     req["subagent_id"] = aid
                 if isinstance(stype := data.get("agent_type"), str) and stype:
                     req["subagent_type"] = stype
+                for key in ("outcome", "last_assistant_message", "background_tasks", "session_crons"):
+                    if (val := data.get(key)) is not None:
+                        req[key] = val
             case Event.Notification:
                 req["type"] = "notification"
                 req["message"] = str(data.get("message") or "")

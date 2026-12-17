@@ -547,7 +547,7 @@ def v1_request_to_dsl_raw(msg: Mapping[str, Any], *, ephemeral_session: bool = F
                 raw["agent_id"] = sid
             if isinstance(stp := msg.get("subagent_transcript_path"), str) and stp:
                 raw["agent_transcript_path"] = stp
-            for key in ("outcome", "last_assistant_message"):
+            for key in ("outcome", "last_assistant_message", "background_tasks", "session_crons"):
                 if (val := msg.get(key)) is not None:
                     raw[key] = val
         case "notification":

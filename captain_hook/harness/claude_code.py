@@ -272,7 +272,7 @@ class ClaudeCodeAdapter:
                     req["subagent_type"] = stype
                 if isinstance(stp := raw.get("agent_transcript_path"), str) and stp:
                     req["subagent_transcript_path"] = stp
-                for key in ("outcome", "last_assistant_message"):
+                for key in ("outcome", "last_assistant_message", "background_tasks", "session_crons"):
                     if (val := raw.get(key)) is not None:
                         req[key] = val
             case Event.Notification:
