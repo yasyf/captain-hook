@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import os
 import signal
 import socket
 import stat
+import subprocess
 import sys
 import threading
 import time
 from collections.abc import Mapping
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as pkg_version
 from pathlib import Path
@@ -29,9 +31,11 @@ from captain_hook.protocol.v1 import (
     build_hello_ok,
     decode_v1_frame,
     read_ndjson_frame,
+    resolve_v1_event,
     write_ndjson_frame,
 )
 from captain_hook.worker.runtime import ProductRuntime
+from captain_hook.worker.service import MAX_PENDING_CLEANUPS, admitted_snapshot_clients
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -41,7 +45,195 @@ if TYPE_CHECKING:
 DEFAULT_REQUEST_THREADS = 8
 MANDATORY_REQUEST_THREADS = 4
 BACKGROUND_THREADS = 4
+CLEANUP_THREADS = 2
 DRAIN_TIMEOUT_SECONDS = 5.0
+
+
+class LocalSnapshotOwner:
+    """Lazy per-worker native ``cc-transcript-owner`` process backing standalone v1 snapshot clients."""
+
+    def __init__(self, *, build: str) -> None:
+        self._build = build
+        self._lifecycle = threading.Lock()
+        self._write_lock = threading.Lock()
+        self._waiting = threading.Lock()
+        self._ids = itertools.count(1)
+        self._waiters: dict[int, Future[dict[str, Any]]] = {}
+        self._process: subprocess.Popen[bytes] | None = None
+        self._reader: threading.Thread | None = None
+        self._failure: Exception | None = None
+        self._closed = False
+        self._context: dict[str, Any] = {
+            "claimant": f"v1-worker-{os.getpid()}",
+            "admission": "hook",
+            "authority": {"kind": "user", "effective_uid": str(os.getuid())},
+            "registry_generation": build,
+        }
+
+    def _ensure_started(self) -> subprocess.Popen[bytes]:
+        from captain_hook.snapshots.client import EvidenceIncomplete, SnapshotProtocolError, encode_frame, read_frame
+        from captain_hook.snapshots.validation import validator
+
+        with self._lifecycle:
+            if self._closed:
+                raise EvidenceIncomplete("cancelled", "snapshot transport is closed")
+            if self._process is not None:
+                return self._process
+            config = {name: field["default"] for name, field in validator("config").schema["properties"].items()}
+            proc = subprocess.Popen(
+                [str(Path(sys.executable).with_name("cc-transcript-owner")), "--build", self._build],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            )
+            if proc.stdin is None or proc.stdout is None:
+                proc.kill()
+                raise SnapshotProtocolError("snapshot owner did not create pipes")
+            proc.stdin.write(
+                encode_frame({"protocol": 1, "op": "hello", "build": self._build, "snapshot_config": config})
+            )
+            proc.stdin.flush()
+            if read_frame(proc.stdout) != {"protocol": 1, "op": "hello", "build": self._build}:
+                proc.stdin.close()
+                proc.wait(timeout=5)
+                proc.stdout.close()
+                raise SnapshotProtocolError("snapshot owner rejected its handshake")
+            self._process = proc
+            self._reader = threading.Thread(target=self._route_replies, args=(proc,), name="v1-snapshot-reader", daemon=True)
+            self._reader.start()
+            return proc
+
+    def _route_replies(self, proc: subprocess.Popen[bytes]) -> None:
+        from captain_hook.snapshots.client import EvidenceIncomplete, SnapshotProtocolError, read_frame
+
+        assert proc.stdout is not None
+        try:
+            while True:
+                reply = read_frame(proc.stdout)
+                with self._waiting:
+                    waiter = self._waiters.pop(reply.get("id"), None)
+                if waiter is None:
+                    raise SnapshotProtocolError("snapshot owner answered an unknown request")
+                waiter.set_result(reply)
+        except Exception as exc:
+            failure = (
+                EvidenceIncomplete("cancelled", "snapshot transport is closed")
+                if self._closed
+                else exc
+                if isinstance(exc, SnapshotProtocolError)
+                else SnapshotProtocolError(f"snapshot owner reply failed: {exc}")
+            )
+            self._fail(failure)
+
+    def _fail(self, failure: Exception) -> None:
+        with self._waiting:
+            self._failure = failure
+            waiters, self._waiters = self._waiters, {}
+        for waiter in waiters.values():
+            if not waiter.done():
+                waiter.set_exception(failure)
+
+    def exchange(
+        self,
+        wrapper: dict[str, object],
+        *,
+        foreground: bool = False,
+        cleanup: bool = False,
+        expires_unix_ms: int | None = None,
+    ) -> dict[str, Any]:
+        from captain_hook.snapshots.client import CLEANUP_SECONDS, EvidenceIncomplete, SnapshotProtocolError, encode_frame
+        from captain_hook.snapshots.validation import checked
+        from captain_hook.util import reqenv
+
+        nested = wrapper.get("request")
+        if cleanup and (not isinstance(nested, dict) or nested.get("operation") != "release"):
+            raise SnapshotProtocolError("cleanup transport is reserved for release requests")
+        if not cleanup:
+            reqenv.checkpoint()
+        deadline = nested.get("deadline_unix_ms") if isinstance(nested, dict) else None
+        expires = (
+            time.time() + CLEANUP_SECONDS
+            if cleanup
+            else min(time.time() + 120, deadline / 1000)
+            if type(deadline) is int
+            else time.time() + 120
+        )
+        if foreground and (remaining := reqenv.seconds_left()) is not None:
+            expires = min(expires, time.time() + remaining)
+        if expires_unix_ms is not None:
+            expires = min(expires, expires_unix_ms / 1000)
+
+        proc = self._ensure_started()
+        assert proc.stdin is not None
+        request = checked("host-request", wrapper)
+        waiter: Future[dict[str, Any]] = Future()
+        with self._write_lock:
+            with self._waiting:
+                if self._closed:
+                    raise EvidenceIncomplete("cancelled", "snapshot transport is closed")
+                if self._failure is not None:
+                    raise self._failure
+                frame_id = next(self._ids)
+                self._waiters[frame_id] = waiter
+            try:
+                proc.stdin.write(
+                    encode_frame(
+                        {
+                            "protocol": 1,
+                            "op": "snapshot_request",
+                            "id": frame_id,
+                            "snapshot": request,
+                            "snapshot_context": self._context.copy(),
+                        }
+                    )
+                )
+                proc.stdin.flush()
+            except BaseException:
+                with self._waiting:
+                    self._waiters.pop(frame_id, None)
+                raise
+
+        try:
+            while True:
+                if not cleanup:
+                    reqenv.checkpoint()
+                left = expires - time.time()
+                if left <= 0:
+                    raise EvidenceIncomplete("deadline", "snapshot transport deadline elapsed")
+                try:
+                    reply = waiter.result(timeout=min(left, 0.05))
+                    break
+                except TimeoutError:
+                    continue
+        finally:
+            with self._waiting:
+                self._waiters.pop(frame_id, None)
+
+        if reply["op"] != "snapshot_result":
+            raise SnapshotProtocolError(str(reply.get("error", "snapshot owner answered another request")))
+        return checked("host-response", reply["snapshot"])
+
+    def close(self) -> None:
+        from captain_hook.snapshots.client import EvidenceIncomplete
+
+        with self._lifecycle:
+            if self._closed:
+                return
+            self._closed = True
+            proc, self._process = self._process, None
+            reader, self._reader = self._reader, None
+        self._fail(EvidenceIncomplete("cancelled", "snapshot transport is closed"))
+        if proc is not None:
+            if proc.stdin is not None:
+                proc.stdin.close()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+            if reader is not None:
+                reader.join(timeout=5)
+            if proc.stdout is not None:
+                proc.stdout.close()
 
 
 def worker_version() -> str:
@@ -97,6 +289,9 @@ class V1WorkerServer:
         self._request_pool = ThreadPoolExecutor(max_workers=request_threads, thread_name_prefix="v1-req")
         self._mandatory_pool = ThreadPoolExecutor(max_workers=mandatory_threads, thread_name_prefix="v1-mandatory")
         self._background_pool = ThreadPoolExecutor(max_workers=background_threads, thread_name_prefix="v1-bg")
+        self._cleanup_pool = ThreadPoolExecutor(max_workers=CLEANUP_THREADS, thread_name_prefix="v1-cleanup")
+        self._cleanup_slots = threading.BoundedSemaphore(MAX_PENDING_CLEANUPS)
+        self._snapshot_owner = LocalSnapshotOwner(build=self._version)
         self._in_flight = 0
         self._in_flight_lock = threading.Lock()
         self._stop_event = threading.Event()
@@ -187,11 +382,35 @@ class V1WorkerServer:
             for future in pending:
                 future.result()
 
+    def _schedule_cleanup(self, cleanup: Callable[[], None]) -> None:
+        if not self._cleanup_slots.acquire(blocking=False):
+            cleanup()
+            return
+
+        def run() -> None:
+            try:
+                cleanup()
+            finally:
+                self._cleanup_slots.release()
+
+        self._cleanup_pool.submit(run)
+
     def _run_event(self, conn: _ConnectionState, msg: dict[str, Any], received: float) -> None:
         req_id = cast(str, msg["id"])
+        event_name = resolve_v1_event(msg).name or str(msg["type"])
         background: Background | None = None
+        close_pending: Callable[[], None] | None = None
         try:
-            response, background = self._runtime.dispatch_v1(msg, received=received)
+            with admitted_snapshot_clients(
+                event_name,
+                foreground_exchange=lambda value, expires: self._snapshot_owner.exchange(
+                    value, foreground=True, expires_unix_ms=expires
+                ),
+                background_exchange=lambda value: self._snapshot_owner.exchange(value),
+                cleanup_exchange=lambda value: self._snapshot_owner.exchange(value, cleanup=True),
+            ) as cleanup:
+                close_pending = cleanup
+                response, background = self._runtime.dispatch_v1(msg, received=received)
             conn.send(response)
         except Exception as exc:
             logger.opt(exception=True).error("v1 worker failed while handling event")
@@ -199,17 +418,25 @@ class V1WorkerServer:
                 build_error("internal_error", f"{type(exc).__name__}: {exc}", request_id=req_id),
                 max_bytes=MAX_CONTROL_FRAME_BYTES,
             )
+            if close_pending is not None:
+                self._schedule_cleanup(close_pending)
+            return
         finally:
             self._adjust_in_flight(-1)
         if background is not None:
-            self._background_pool.submit(self._run_background, background)
+            self._background_pool.submit(self._run_background, background, close_pending)
+        elif close_pending is not None:
+            self._schedule_cleanup(close_pending)
 
     @staticmethod
-    def _run_background(background: Background) -> None:
+    def _run_background(background: Background, cleanup: Callable[[], None] | None) -> None:
         try:
             background()
         except Exception:
             logger.exception("v1 worker background task failed")
+        finally:
+            if cleanup is not None:
+                cleanup()
 
     def bind_uds(self, socket_path: Path) -> socket.socket:
         """Validate path length, create a 0700 parent directory, and bind a 0600 Unix domain socket."""
@@ -284,6 +511,8 @@ class V1WorkerServer:
         self._request_pool.shutdown(wait=True)
         self._mandatory_pool.shutdown(wait=True)
         self._background_pool.shutdown(wait=True)
+        self._cleanup_pool.shutdown(wait=True)
+        self._snapshot_owner.close()
         if self._socket_path is not None:
             try:
                 if self._socket_path.exists():

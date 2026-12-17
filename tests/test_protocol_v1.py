@@ -89,7 +89,7 @@ class FakeRegistry:
 
         return SimpleNamespace(
             state=self._state,
-            tools=(),
+            tools={},
             discovery_stdout="",
             discovery_stderr="",
         )

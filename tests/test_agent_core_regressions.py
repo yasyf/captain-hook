@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import io
 import json
+import shutil
+import socket
+import tempfile
+import threading
+import time
 from pathlib import Path
 from typing import Any, cast
 
@@ -8,6 +14,7 @@ import jsonschema
 import pytest
 from referencing import Registry, Resource
 
+from captain_hook.app import RegisteredHook, State
 from captain_hook.cli import _prepare_event_dispatch
 from captain_hook.conditions import is_waiting
 from captain_hook.events import SubagentStopEvent
@@ -17,8 +24,10 @@ from captain_hook.snapshots.client import CURRENT_CLIENT, EvidenceIncomplete
 from captain_hook.tasks import Tasks
 from captain_hook.testing.snapshots import FixtureOwner
 from captain_hook.transcripts import load_transcript, needle_forms, scan_excerpt, tail_transcript
-from captain_hook.types import Event
+from captain_hook.types import Action, Event, HookResult, HookSpec
 from captain_hook.util import reqenv
+from captain_hook.worker.runtime import ProductRuntime
+from captain_hook.worker.v1 import V1WorkerServer
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = REPO_ROOT / "tests" / "fixtures" / "protocol_v1" / "schema"
@@ -329,3 +338,152 @@ class TestTranscriptFormatAdmission:
             session = scan_excerpt(transcript, frozenset((needle_forms("needle_marker_tail"),)), tail_bytes=4096)
         assert opens == 1
         assert len(session.events) == 1
+
+
+class TestStandaloneV1WorkerSnapshotAdmission:
+    def _write_claude_transcript(self, path: Path) -> None:
+        lines = [
+            json.dumps(
+                {
+                    "type": "user",
+                    "uuid": "u1",
+                    "sessionId": "s-v1-snap",
+                    "timestamp": "2026-12-16T00:00:00Z",
+                    "message": {"role": "user", "content": "check snapshot admission"},
+                }
+            ),
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "uuid": "a1",
+                    "parentUuid": "u1",
+                    "sessionId": "s-v1-snap",
+                    "timestamp": "2026-12-16T00:00:01Z",
+                    "message": {"role": "assistant", "model": "claude", "content": [{"type": "text", "text": "ok"}]},
+                }
+            ),
+        ]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def _make_runtime(self, bg_seen: list[int], bg_done: threading.Event) -> ProductRuntime:
+        from types import SimpleNamespace
+
+        state = State()
+
+        def read_sync(evt: Any) -> HookResult:
+            count = len(evt.ctx.t.events)
+            return HookResult(action=Action.warn, message=f"events={count}")
+
+        def read_async(evt: Any) -> None:
+            bg_seen.append(len(evt.ctx.t.events))
+            bg_done.set()
+
+        state.hooks.append(
+            RegisteredHook(
+                spec=HookSpec(events=Event.PreToolUse),
+                name="sync_transcript_reader",
+                source_file="/hooks/sync_reader.py",
+                handler=read_sync,
+            )
+        )
+        state.hooks.append(
+            RegisteredHook(
+                spec=HookSpec(events=Event.PreToolUse, async_=True),
+                name="async_transcript_reader",
+                source_file="/hooks/async_reader.py",
+                handler=read_async,
+            )
+        )
+        registry = SimpleNamespace(
+            get=lambda **_: SimpleNamespace(state=state, tools={}, discovery_stdout="", discovery_stderr="")
+        )
+        return ProductRuntime(registry_factory=lambda _: registry, install_writer=False)
+
+    def test_stdio_stream_admits_foreground_and_background_snapshot_clients(self, tmp_path: Path) -> None:
+        transcript = tmp_path / "claude.jsonl"
+        self._write_claude_transcript(transcript)
+        bg_seen: list[int] = []
+        bg_done = threading.Event()
+        runtime = self._make_runtime(bg_seen, bg_done)
+        server = V1WorkerServer(runtime=runtime, version="test")
+        request = {
+            "v": 1,
+            "type": "tool.before",
+            "id": "snap-stdio",
+            "context": {
+                "harness": "claude-code",
+                "session_id": "s-v1-snap",
+                "cwd": str(tmp_path),
+                "root": str(tmp_path),
+                "transcript_path": str(transcript),
+                "timestamp_ms": int(time.time() * 1000),
+            },
+            "tool_name": "Bash",
+            "tool_input": {"command": "echo hi"},
+        }
+        out = io.BytesIO()
+        try:
+            server.serve_stream(io.BytesIO(json.dumps(request).encode("utf-8") + b"\n"), out)
+            assert bg_done.wait(timeout=5.0)
+        finally:
+            server.close()
+            runtime.close()
+        reply = json.loads(out.getvalue().decode("utf-8"))
+        validate_v1(reply)
+        assert reply["type"] == "tool.before.ok"
+        assert reply["action"] == "allow"
+        assert reply["additional_context"] == "events=2"
+        assert bg_seen == [2]
+
+    def test_uds_transport_admits_snapshot_clients(self) -> None:
+        short_dir = Path(tempfile.mkdtemp(prefix="chsnap-"))
+        try:
+            transcript = short_dir / "claude.jsonl"
+            self._write_claude_transcript(transcript)
+            sock_path = short_dir / "run" / "w.sock"
+            bg_seen: list[int] = []
+            bg_done = threading.Event()
+            runtime = self._make_runtime(bg_seen, bg_done)
+            server = V1WorkerServer(runtime=runtime, version="test")
+            thread = threading.Thread(target=server.serve_uds, args=(sock_path,), daemon=True)
+            thread.start()
+            deadline = time.monotonic() + 5.0
+            while not sock_path.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert sock_path.exists()
+
+            request = {
+                "v": 1,
+                "type": "tool.before",
+                "id": "snap-uds",
+                "context": {
+                    "harness": "claude-code",
+                    "session_id": "s-v1-snap",
+                    "cwd": str(short_dir),
+                    "root": str(short_dir),
+                    "transcript_path": str(transcript),
+                    "timestamp_ms": int(time.time() * 1000),
+                },
+                "tool_name": "Bash",
+                "tool_input": {"command": "echo hi"},
+            }
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                client.connect(str(sock_path))
+                client.sendall(json.dumps(request).encode("utf-8") + b"\n")
+                buf = bytearray()
+                while not buf.endswith(b"\n"):
+                    chunk = client.recv(65536)
+                    assert chunk
+                    buf.extend(chunk)
+            reply = json.loads(buf.decode("utf-8"))
+            validate_v1(reply)
+            assert reply["type"] == "tool.before.ok"
+            assert reply["additional_context"] == "events=2"
+            assert bg_done.wait(timeout=5.0)
+            assert bg_seen == [2]
+
+            server.stop()
+            thread.join(timeout=5.0)
+            runtime.close()
+        finally:
+            shutil.rmtree(short_dir, ignore_errors=True)
