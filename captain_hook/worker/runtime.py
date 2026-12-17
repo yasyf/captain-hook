@@ -185,12 +185,15 @@ class ProductRuntime:
         abandoned: list[str],
         warmups: list[str],
         discovery_stdout: list[str] | None,
+        agent_transcript_path: str | None = None,
     ) -> tuple[dict[str, Any], Background | None]:
         req_type = str(msg["type"])
         req_id = str(msg["id"])
         ctx = cast(Mapping[str, Any], msg["context"])
         event = resolve_v1_event(msg)
         raw = v1_request_to_dsl_raw(msg, ephemeral_session=ephemeral_session)
+        if agent_transcript_path:
+            raw["agent_transcript_path"] = agent_transcript_path
         harness = str(ctx["harness"])
         provider = HARNESS_TO_PROVIDER[harness]
         if env_override is not None:
@@ -484,6 +487,7 @@ class ProductRuntime:
                 abandoned=abandoned,
                 warmups=warmups,
                 discovery_stdout=captured_stdout,
+                agent_transcript_path=call.agent_transcript_path,
             )
             if v1_resp["type"] == "error":
                 details = cast(Mapping[str, Any], v1_resp.get("details") or {})
@@ -494,6 +498,8 @@ class ProductRuntime:
                 return EventResponse(status="error", stdout=stdout, stderr=stderr, exit=1), None
             v1_event = resolve_v1_event(call.request)
             canonical_raw = v1_request_to_dsl_raw(call.request, ephemeral_session=call.ephemeral_session)
+            if call.agent_transcript_path:
+                canonical_raw["agent_transcript_path"] = call.agent_transcript_path
             reply_ctx = reqenv.RequestOverrides(
                 env=request.env,
                 cwd=request.cwd,

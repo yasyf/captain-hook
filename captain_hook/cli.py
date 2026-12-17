@@ -325,7 +325,7 @@ def _prepare_event_dispatch(
     *,
     session_dir: Path | None,
     transcript_loader: Callable[[str | Path | None], Session] | None = None,
-    derive_lane: bool = True,
+    derive_lane: bool | None = None,
 ) -> tuple[Any, Any, Callable[[], None], bool]:
     from captain_hook.context import HookContext
     from captain_hook.harness.cursor.cloud import claim_lazy_init, mark_session_initialized
@@ -350,7 +350,8 @@ def _prepare_event_dispatch(
             mark_session_initialized(session_dir)
         elif claim_lazy_init(session_dir):
             lazy_init = True
-    resolved_path, parent, in_lane = _resolve_transcript_paths(event, raw, derive_lane=derive_lane)
+    should_derive_lane = provider == "claude" if derive_lane is None else derive_lane
+    resolved_path, parent, in_lane = _resolve_transcript_paths(event, raw, derive_lane=should_derive_lane)
     lane_root = (coordinator_transcript() if provider == "claude" else None) or (Path(parent) if in_lane and parent else None)
     root_session = bool(parent) and not in_lane and not raw.get("agent_id") and provider == "claude"
     if root_session and event is Event.SessionStart and raw.get("source") == "startup" and parent:
@@ -470,7 +471,6 @@ def dispatch_event_verdict(
         raw,
         session_dir=session_dir,
         transcript_loader=transcript_loader,
-        derive_lane=False,
     )
     try:
         verdict = dispatch_verdict(event, evt, session_dir=session_dir, advisory=not within_margin)
@@ -560,6 +560,8 @@ def run_event(state: CliState, event_name: str) -> None:
         v1_call = adapter.to_v1_request(event_name, raw, root=str(state.root))
         v1_event = resolve_v1_event(v1_call.request)
         canonical_raw = v1_request_to_dsl_raw(v1_call.request, ephemeral_session=v1_call.ephemeral_session)
+        if v1_call.agent_transcript_path:
+            canonical_raw["agent_transcript_path"] = v1_call.agent_transcript_path
         normalized = v1_call.as_normalized(canonical_raw)
         dispatch_kind = v1_event
         dispatch_raw = canonical_raw

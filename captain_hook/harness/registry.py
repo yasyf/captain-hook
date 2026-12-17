@@ -49,6 +49,7 @@ class V1FrontendCall:
     ephemeral_session: bool = False
     ask_capable: bool = False
     rewrite_capable: bool = True
+    agent_transcript_path: str | None = None
 
     @property
     def session_id(self) -> str | None:

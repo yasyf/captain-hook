@@ -2,15 +2,13 @@ from __future__ import annotations
 
 import time
 from collections.abc import Mapping
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from captain_hook.envelopes import Envelope, block_permission_envelope
 from captain_hook.harness.registry import NormalizedEvent, V1FrontendCall
 from captain_hook.protocol.v1 import PROTOCOL_VERSION, HarnessName
-from captain_hook.transcripts import lane_transcript_path
-from captain_hook.types import TOOL_EVENTS, Action, Event, HookResult
+from captain_hook.types import Action, Event, HookResult
 from captain_hook.util import reqenv
 
 if TYPE_CHECKING:
@@ -126,20 +124,10 @@ class ClaudeCodeAdapter:
         raw_tp = raw.get("transcript_path")
         raw_atp = raw.get("agent_transcript_path")
         raw_aid = raw.get("agent_id")
-        resolved_tp: str | None = raw_tp if isinstance(raw_tp, str) and raw_tp else None
-        if event is not Event.SubagentStop:
-            if isinstance(raw_atp, str) and raw_atp:
-                resolved_tp = raw_atp
-            elif (
-                self.harness_name == "claude-code"
-                and event in TOOL_EVENTS
-                and resolved_tp
-                and isinstance(raw_aid, str)
-                and raw_aid
-            ):
-                candidate = Path(resolved_tp)
-                if not (candidate.parent.name == "subagents" and candidate.name.startswith("agent-")):
-                    resolved_tp = str(lane_transcript_path(resolved_tp, raw_aid))
+        parent_tp: str | None = raw_tp if isinstance(raw_tp, str) and raw_tp else None
+        explicit_atp: str | None = (
+            raw_atp if event is not Event.SubagentStop and isinstance(raw_atp, str) and raw_atp else None
+        )
         context = build_v1_context(
             harness=self.harness_name,
             session_id=session_id,
@@ -148,7 +136,7 @@ class ClaudeCodeAdapter:
             native_event=resolved_name,
             harness_version=harness_version,
             root=root,
-            transcript_path=resolved_tp,
+            transcript_path=parent_tp,
             client_pid=client_pid,
             client_ppid=client_ppid,
             deadline_unix_ms=deadline_unix_ms,
@@ -295,6 +283,7 @@ class ClaudeCodeAdapter:
             ephemeral_session=ephemeral,
             ask_capable=ask_capable,
             rewrite_capable=rewrite_capable,
+            agent_transcript_path=explicit_atp,
         )
 
     def from_v1_response(self, response: Mapping[str, Any], call: V1FrontendCall) -> Envelope | None:
