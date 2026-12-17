@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/tools.result.schema.json",
+  "title": "tools.result response",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "is_error",
+    "content"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "tools.result"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "is_error": {
+      "type": "boolean"
+    },
+    "content": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/ContentBlock"
+      }
+    },
+    "structured_content": {},
+    "details": {},
+    "error": {
+      "$ref": "common.schema.json#/$defs/ToolError"
+    },
+    "terminate": {
+      "type": "boolean"
+    },
+    "usage": {
+      "$ref": "common.schema.json#/$defs/Usage"
+    },
+    "elapsed_ms": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "if": {
+    "properties": {
+      "is_error": {
+        "const": true
+      }
+    },
+    "required": [
+      "is_error"
+    ]
+  },
+  "then": {
+    "required": [
+      "error"
+    ]
+  },
+  "else": {
+    "not": {
+      "required": [
+        "error"
+      ]
+    }
+  }
+}

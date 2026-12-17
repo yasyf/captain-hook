@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/tool.after.ok.schema.json",
+  "title": "tool.after.ok event response",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "action"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "tool.after.ok"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "block",
+        "replace"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "additional_context": {
+      "type": "string"
+    },
+    "replacement_content": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/ContentBlock"
+      }
+    },
+    "replacement_structured_content": {},
+    "replacement_details": {},
+    "replacement_is_error": {
+      "type": "boolean"
+    },
+    "system_message": {
+      "type": "string"
+    },
+    "guard": {
+      "$ref": "common.schema.json#/$defs/GuardStatus"
+    },
+    "stderr": {
+      "type": "string"
+    },
+    "elapsed_ms": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "block"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "required": [
+          "reason"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "replace"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "required": [
+          "replacement_content"
+        ]
+      }
+    }
+  ]
+}

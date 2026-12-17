@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/subagent.start.schema.json",
+  "title": "subagent.start event request",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "context",
+    "subagent_type"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "subagent.start"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "context": {
+      "$ref": "common.schema.json#/$defs/EventContext"
+    },
+    "subagent_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "subagent_type": {
+      "type": "string",
+      "minLength": 1
+    },
+    "prompt": {
+      "type": "string"
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

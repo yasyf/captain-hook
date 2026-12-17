@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/notification.ok.schema.json",
+  "title": "notification.ok event response",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "notification.ok"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "system_message": {
+      "type": "string"
+    },
+    "guard": {
+      "$ref": "common.schema.json#/$defs/GuardStatus"
+    },
+    "stderr": {
+      "type": "string"
+    },
+    "elapsed_ms": {
+      "type": "number",
+      "minimum": 0
+    }
+  }
+}

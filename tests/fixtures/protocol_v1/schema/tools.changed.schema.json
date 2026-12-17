@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/tools.changed.schema.json",
+  "title": "tools.changed notification",
+  "type": "object",
+  "required": [
+    "v",
+    "type"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "tools.changed"
+    },
+    "reason": {
+      "type": "string"
+    }
+  }
+}

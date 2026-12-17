@@ -1,0 +1,59 @@
+{
+  "fixture_kind": "frontend_roundtrip",
+  "source_fixture": "cc-unichat/pi-spike/tests/fixtures/codex-0.160.1-rollout.jsonl:1,5",
+  "harness": "codex",
+  "native_event": {
+    "timestamp": "2026-12-09T18:02:15.204Z",
+    "type": "response_item",
+    "payload": {
+      "type": "function_call",
+      "name": "exec_command",
+      "arguments": "{\"cmd\": \"ccu show ask-8800 --json\"}",
+      "call_id": "call_1"
+    }
+  },
+  "neutral_request": {
+    "v": 1,
+    "type": "tool.before",
+    "id": "cdx-tb-1",
+    "context": {
+      "harness": "codex",
+      "harness_version": "0.160.1",
+      "session_id": "01a25a8a-3cd0-7401-9cea-c5f5ca7d86e2",
+      "cwd": "/work/lane-sync",
+      "root": "/work/lane-sync",
+      "timestamp_ms": 1796839335204,
+      "native_event": "PreToolUse"
+    },
+    "tool_call_id": "call_1",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "ccu show ask-8800 --json"
+    },
+    "native_tool_name": "exec_command",
+    "ask_capable": false,
+    "rewrite_capable": true
+  },
+  "neutral_response": {
+    "v": 1,
+    "type": "tool.before.ok",
+    "id": "cdx-tb-1",
+    "action": "rewrite",
+    "approve": true,
+    "updated_input": {
+      "command": "ccu show ask-8800 --json --include-history"
+    },
+    "additional_context": "Added --include-history for complete context.",
+    "elapsed_ms": 7.5
+  },
+  "native_response": {
+    "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "permissionDecision": "allow",
+      "updatedInput": {
+        "cmd": "ccu show ask-8800 --json --include-history"
+      },
+      "additionalContext": "Added --include-history for complete context."
+    }
+  }
+}

@@ -895,11 +895,9 @@ def fresh_tickets(seeds: list[Ticket] | None) -> None:
 
 def approves(event: Event, result: HookResult | None) -> bool:
     """Whether *result* renders as a ``PreToolUse`` approval, which lets the call skip the permission mode."""
-    envelope = format_output(event, result) if result is not None and event is Event.PreToolUse else None
-    if not isinstance(envelope, dict):
+    if result is None or event is not Event.PreToolUse:
         return False
-    specific = envelope.get("hookSpecificOutput")
-    return isinstance(specific, dict) and specific.get("permissionDecision") == "allow"
+    return result.action is Action.allow or (result.action is Action.rewrite and result.approve)
 
 
 def validate_cursor_envelope(event: Event, result: HookResult, envelope: Any, hook_name: str) -> None:
@@ -922,10 +920,45 @@ def validate_cursor_envelope(event: Event, result: HookResult, envelope: Any, ho
         assert "followup_message" in envelope, f"[{hook_name}] Cursor stop block must emit followup_message"
 
 
+def validate_pi_envelope(event: Event, result: HookResult, envelope: Any, hook_name: str) -> None:
+    if envelope is None:
+        return
+    assert isinstance(envelope, dict), (
+        f"[{hook_name}] pi envelope must be a JSON object, got {type(envelope).__name__}"
+    )
+    assert "hookSpecificOutput" not in envelope, f"[{hook_name}] pi envelope leaked Claude hookSpecificOutput"
+    json.dumps(envelope)
+    if event is Event.PreToolUse and result.action is Action.block:
+        assert envelope.get("block") is True, f"[{hook_name}] pi tool_call block must set block=True"
+    elif event is Event.PreToolUse and result.action is Action.rewrite:
+        assert isinstance(envelope.get("updatedInput"), dict), (
+            f"[{hook_name}] pi tool_call rewrite must emit updatedInput"
+        )
+    elif event in (Event.Stop | Event.SubagentStop) and result.action is Action.block and result.message:
+        assert envelope.get("continue") is True, f"[{hook_name}] pi stop block must set continue=True"
+    elif event is Event.PreCompact and result.action is Action.block:
+        assert envelope.get("cancel") is True, f"[{hook_name}] pi pre-compact block must set cancel=True"
+
+
+def _clone_event_with_raw(evt: Any, event_kind: Event, raw: dict[str, Any]) -> Any:
+    rebuilt = event_kind.event_class(_raw=raw, ctx=evt.ctx)
+    for attr in ("_home_dir", "tasks", "task", "skip_permissions", "disallowed_tools"):
+        if attr in evt.__dict__:
+            rebuilt.__dict__[attr] = evt.__dict__[attr]
+    return rebuilt
+
+
 def run_inline_tests(*, provider: reqenv.Provider = "claude") -> list[tuple[str, str, bool, str]]:
     from captain_hook.app import _state, is_planning_agent_skip
     from captain_hook.harness.cursor.common import to_cursor_wire
+    from captain_hook.harness.pi import to_pi_wire
     from captain_hook.harness.registry import adapter_for, use_dispatch
+    from captain_hook.protocol.v1 import (
+        V1_SUPPORTED_EVENTS,
+        format_v1_response,
+        resolve_v1_event,
+        v1_request_to_dsl_raw,
+    )
 
     results: list[tuple[str, str, bool, str]] = []
 
@@ -938,9 +971,6 @@ def run_inline_tests(*, provider: reqenv.Provider = "claude") -> list[tuple[str,
                 test_name = f"{entry.name}:{key!r}"
                 try:
                     if isinstance(key, Input):
-                        # A Tool condition honors infer_tool's shape derivation when it lands on a
-                        # named tool, else pins the first named tool (families infer_tool can't
-                        # shape, e.g. WebFetch/WebSearch). No Tool condition => pure inference.
                         spec_tools = [p for c in entry.spec.only_if if isinstance(c, Tool) for p in c.names]
                         fresh_tickets(key.tickets)
                         effective_env = ({"CAPT_HOOK_PROVIDER": provider} if provider != "claude" else {}) | (
@@ -955,16 +985,26 @@ def run_inline_tests(*, provider: reqenv.Provider = "claude") -> list[tuple[str,
                                 else None,
                             )
                             active_provider = reqenv.provider()
+                            v1_call = None
                             normalized = None
-                            if active_provider in ("cursor", "cursor_cloud"):
-                                cursor_event_name, wire_raw = to_cursor_wire(evt.event, evt._raw)
-                                normalized = adapter_for(active_provider).normalize(cursor_event_name, wire_raw)
-                                evt = evt.event.event_class(_raw=normalized.raw, ctx=evt.ctx)
+                            adapter = adapter_for(active_provider)
+                            if evt.event in V1_SUPPORTED_EVENTS:
+                                if active_provider in ("cursor", "cursor_cloud"):
+                                    wire_event, wire_raw = to_cursor_wire(evt.event, evt._raw)
+                                elif active_provider == "pi":
+                                    wire_event, wire_raw = to_pi_wire(evt.event, evt._raw)
+                                else:
+                                    wire_event, wire_raw = evt.event.name, dict(evt._raw)
+                                v1_call = adapter.to_v1_request(wire_event, wire_raw)
+                                v1_event = resolve_v1_event(v1_call.request)
+                                canonical_raw = v1_request_to_dsl_raw(v1_call)
+                                normalized = v1_call.as_normalized(canonical_raw)
+                                evt = _clone_event_with_raw(evt, v1_event, canonical_raw)
                             with (
                                 home_env(evt.__dict__.get("_home_dir") or str(scratch_home)),
                                 stubbed_commands(key.commands),
                             ):
-                                if normalized is not None:
+                                if normalized is not None and v1_call is not None:
                                     with use_dispatch(normalized):
                                         hook_result = (
                                             execute_hook(entry, evt)
@@ -973,12 +1013,18 @@ def run_inline_tests(*, provider: reqenv.Provider = "claude") -> list[tuple[str,
                                             else None
                                         )
                                         if hook_result is not None:
-                                            validate_cursor_envelope(
-                                                evt.event,
+                                            v1_resp = format_v1_response(
+                                                v1_call.request["type"],
+                                                v1_call.request["id"],
                                                 hook_result,
-                                                format_output(evt.event, hook_result, context=normalized),
-                                                entry.name,
+                                                ask_capable=v1_call.ask_capable,
+                                                session_env=v1_call.session_env,
                                             )
+                                            native_env = adapter.from_v1_response(v1_resp, v1_call)
+                                            if active_provider in ("cursor", "cursor_cloud"):
+                                                validate_cursor_envelope(evt.event, hook_result, native_env, entry.name)
+                                            elif active_provider == "pi":
+                                                validate_pi_envelope(evt.event, hook_result, native_env, entry.name)
                                 else:
                                     hook_result = (
                                         execute_hook(entry, evt)

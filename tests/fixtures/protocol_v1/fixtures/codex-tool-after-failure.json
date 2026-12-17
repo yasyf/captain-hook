@@ -1,0 +1,58 @@
+{
+  "fixture_kind": "frontend_roundtrip",
+  "source_fixture": "cc-unichat/pi-spike/tests/fixtures/codex-0.160.1.jsonl:1,8",
+  "harness": "codex",
+  "native_event": {
+    "type": "item.completed",
+    "item": {
+      "id": "item_3",
+      "type": "command_execution",
+      "command": "/bin/zsh -lc \"ccu page lane-sync\"",
+      "aggregated_output": "{\"seq\": 1}\nerror: page failed\n",
+      "exit_code": 1,
+      "status": "completed"
+    }
+  },
+  "neutral_request": {
+    "v": 1,
+    "type": "tool.after",
+    "id": "cdx-ta-1",
+    "context": {
+      "harness": "codex",
+      "harness_version": "0.160.1",
+      "session_id": "01a25a8a-3cd0-7401-9cea-c5f5ca7d86e2",
+      "cwd": "/work/lane-sync",
+      "root": "/work/lane-sync",
+      "timestamp_ms": 1796839338204,
+      "native_event": "PostToolUse"
+    },
+    "tool_call_id": "item_3",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "/bin/zsh -lc \"ccu page lane-sync\""
+    },
+    "native_tool_name": "command_execution",
+    "is_error": true,
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"seq\": 1}\nerror: page failed\n"
+      }
+    ],
+    "error": "Exit code 1\n{\"seq\": 1}\nerror: page failed\n",
+    "exit_code": 1,
+    "is_interrupt": false
+  },
+  "neutral_response": {
+    "v": 1,
+    "type": "tool.after.ok",
+    "id": "cdx-ta-1",
+    "action": "block",
+    "reason": "Dashboard page refresh failed; report the error before proceeding.",
+    "elapsed_ms": 5.3
+  },
+  "native_response": {
+    "decision": "block",
+    "reason": "Dashboard page refresh failed; report the error before proceeding."
+  }
+}

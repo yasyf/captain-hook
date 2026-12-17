@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/tool.after.schema.json",
+  "title": "tool.after event request",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "context",
+    "tool_name",
+    "tool_input",
+    "is_error"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "tool.after"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "context": {
+      "$ref": "common.schema.json#/$defs/EventContext"
+    },
+    "tool_call_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "parent_tool_call_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tool_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tool_input": {
+      "type": "object"
+    },
+    "native_tool_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "is_error": {
+      "type": "boolean"
+    },
+    "content": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/ContentBlock"
+      }
+    },
+    "tool_response": {},
+    "structured_content": {},
+    "details": {},
+    "error": {
+      "type": "string"
+    },
+    "exit_code": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "is_interrupt": {
+      "type": "boolean"
+    },
+    "tool_response_redacted": {
+      "type": "boolean"
+    },
+    "duration_ms": {
+      "type": "number",
+      "minimum": 0
+    }
+  }
+}

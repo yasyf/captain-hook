@@ -136,9 +136,9 @@ _OVERRIDES: ContextVar[RequestOverrides | None] = ContextVar("captain_hook_reque
 _ABANDONED: ContextVar[Cutoff | None] = ContextVar("captain_hook_abandoned", default=None)
 
 
-type Provider = Literal["claude", "codex", "cursor", "cursor_cloud"]
+type Provider = Literal["claude", "codex", "cursor", "cursor_cloud", "pi"]
 
-PROVIDERS: frozenset[str] = frozenset({"claude", "codex", "cursor", "cursor_cloud"})
+PROVIDERS: frozenset[str] = frozenset({"claude", "codex", "cursor", "cursor_cloud", "pi"})
 _LIVE_AGENT_SOCKET = "/run/cursor/api.sock"
 DEFAULT_AGENT_SOCKET = _LIVE_AGENT_SOCKET
 CURSOR_CLOUD_ENV_KEYS = ("CURSOR_AGENT_SOCKET",)
@@ -152,12 +152,18 @@ CURSOR_ENV_KEYS = (
     "CURSOR_AGENT",
     "CURSOR_TRACE_ID",
 )
+PI_ENV_KEYS = (
+    "PI_CODING_AGENT",
+    "PI_SESSION_ID",
+    "PI_SESSION_FILE",
+    "PI_PROJECT_DIR",
+)
 _UNSET = object()
 
 
 def is_whitelisted(key: str) -> bool:
-    return key in {"XDG_CACHE_HOME", "CEREBRAS_API_KEY"} or key.startswith(
-        ("CAPT_HOOK_", "CAPTAIN_HOOK_", "HOOKS_", "CLAUDE_", "FACTORY_", "ORCA_", "CURSOR_")
+    return key in {"XDG_CACHE_HOME", "CEREBRAS_API_KEY", "AI_AGENT"} or key.startswith(
+        ("CAPT_HOOK_", "CAPTAIN_HOOK_", "HOOKS_", "CLAUDE_", "FACTORY_", "ORCA_", "CURSOR_", "PI_")
     )
 
 
@@ -227,10 +233,12 @@ def provider() -> Provider:
     explicit = getenv("CAPT_HOOK_PROVIDER", _UNSET)
     if explicit is not _UNSET:
         match explicit:
-            case "claude" | "codex" | "cursor" | "cursor_cloud":
+            case "claude" | "codex" | "cursor" | "cursor_cloud" | "pi":
                 return explicit
             case value:
                 raise ValueError(f"unsupported hook provider: {value!r}")
+    if any(getenv(key) for key in PI_ENV_KEYS) or getenv("AI_AGENT") == "pi":
+        return "pi"
     if any(getenv(key) for key in CURSOR_CLOUD_ENV_KEYS) or _default_cursor_socket_exists():
         return "cursor_cloud"
     if any(getenv(key) for key in CURSOR_ENV_KEYS):

@@ -293,7 +293,7 @@ class Headless(CustomCondition):
 class Harness(CustomCondition):
     """Matches when the active hook provider belongs to one of *names*.
 
-    Supported provider names are ``"claude"``, ``"codex"``, ``"cursor"``, and ``"cursor_cloud"``.
+    Supported provider names are ``"claude"``, ``"codex"``, ``"cursor"``, ``"cursor_cloud"``, and ``"pi"``.
     Passing ``"cursor"`` matches every Cursor surface (both ``"cursor"`` and ``"cursor_cloud"``);
     passing ``"cursor_cloud"`` matches Cloud Agents specifically.
 
@@ -311,9 +311,9 @@ class Harness(CustomCondition):
         self.names = tuple(names)
 
     def check(self, evt: BaseHookEvent) -> bool:
-        from captain_hook.harness.registry import current_adapter
+        from captain_hook.harness.registry import current_provider
 
-        active = current_adapter().provider
+        active = current_provider()
         return any(name == active or (name == "cursor" and active.startswith("cursor_")) for name in self.names)
 
 

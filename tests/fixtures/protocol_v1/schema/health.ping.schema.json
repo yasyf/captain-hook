@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/health.ping.schema.json",
+  "title": "health.ping request",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "health.ping"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    }
+  }
+}

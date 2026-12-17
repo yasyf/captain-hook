@@ -1,0 +1,200 @@
+{
+  "fixture_kind": "message_stream",
+  "source_fixture": "captain-hook/pi-spike/captain_hook/events.py + results.py",
+  "messages": [
+    {
+      "v": 1,
+      "type": "session.end",
+      "id": "ev-se-1",
+      "context": {
+        "harness": "pi",
+        "harness_version": "1.10.0",
+        "session_id": "01a27f6a-0cc4-76cb-b549-24642e3367ab",
+        "cwd": "/Users/yasyf/Code/pi-core-spike",
+        "timestamp_ms": 1797434100000,
+        "native_event": "session_shutdown"
+      },
+      "reason": "quit"
+    },
+    {
+      "v": 1,
+      "type": "session.end.ok",
+      "id": "ev-se-1",
+      "elapsed_ms": 5.0
+    },
+    {
+      "v": 1,
+      "type": "prompt.submit",
+      "id": "ev-ps-1",
+      "context": {
+        "harness": "pi",
+        "harness_version": "1.10.0",
+        "session_id": "01a27f6a-0cc4-76cb-b549-24642e3367ab",
+        "cwd": "/Users/yasyf/Code/pi-core-spike",
+        "timestamp_ms": 1797434005000,
+        "native_event": "input"
+      },
+      "prompt": "ship the protocol spec",
+      "source": "user"
+    },
+    {
+      "v": 1,
+      "type": "prompt.submit.ok",
+      "id": "ev-ps-1",
+      "action": "transform",
+      "transformed_prompt": "ship the protocol spec (verify fixtures first)",
+      "additional_context": "Active branch is main; never push.",
+      "elapsed_ms": 7.1
+    },
+    {
+      "v": 1,
+      "type": "tool.after.ok",
+      "id": "ev-ta-replace",
+      "action": "replace",
+      "replacement_content": [
+        {
+          "type": "text",
+          "text": "[redacted secret token]\n"
+        }
+      ],
+      "replacement_is_error": false,
+      "additional_context": "Redacted bearer token from command output.",
+      "elapsed_ms": 6.4
+    },
+    {
+      "v": 1,
+      "type": "compact.before",
+      "id": "ev-cb-1",
+      "context": {
+        "harness": "pi",
+        "harness_version": "1.10.0",
+        "session_id": "01a27f6a-0cc4-76cb-b549-24642e3367ab",
+        "cwd": "/Users/yasyf/Code/pi-core-spike",
+        "timestamp_ms": 1797434050000,
+        "native_event": "session_before_compact"
+      },
+      "trigger": "auto",
+      "tokens_before": 148200,
+      "first_kept_entry_id": "entry-42"
+    },
+    {
+      "v": 1,
+      "type": "compact.before.ok",
+      "id": "ev-cb-1",
+      "action": "replace",
+      "compaction": {
+        "summary": "Keep PROTOCOL.md decisions and active fixture paths intact.",
+        "first_kept_entry_id": "entry-42",
+        "tokens_before": 148200
+      },
+      "additional_context": "Preserve owner constraints verbatim.",
+      "elapsed_ms": 12.6
+    },
+    {
+      "v": 1,
+      "type": "permission.request",
+      "id": "ev-pr-1",
+      "context": {
+        "harness": "claude-code",
+        "harness_version": "2.1.326",
+        "session_id": "dca7a05d-00e4-440f-a8ed-a35c7467d868",
+        "cwd": "/home/owner/.vcache/scratch/runs",
+        "timestamp_ms": 1794906035000,
+        "native_event": "PermissionRequest"
+      },
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git status"
+      },
+      "native_tool_name": "Bash",
+      "permission_suggestions": [
+        {
+          "type": "addRules",
+          "behavior": "allow",
+          "destination": "session"
+        }
+      ]
+    },
+    {
+      "v": 1,
+      "type": "permission.request.ok",
+      "id": "ev-pr-1",
+      "action": "allow",
+      "updated_input": {
+        "command": "git status --short"
+      },
+      "elapsed_ms": 3.4
+    },
+    {
+      "v": 1,
+      "type": "subagent.start",
+      "id": "ev-sa-1",
+      "context": {
+        "harness": "claude-code",
+        "harness_version": "2.1.326",
+        "session_id": "dca7a05d-00e4-440f-a8ed-a35c7467d868",
+        "cwd": "/home/owner/.vcache/scratch/runs",
+        "timestamp_ms": 1794906040000,
+        "native_event": "SubagentStart"
+      },
+      "subagent_id": "sub-7a3e",
+      "subagent_type": "Explore",
+      "prompt": "Find all callers of normalize_tool"
+    },
+    {
+      "v": 1,
+      "type": "subagent.start.ok",
+      "id": "ev-sa-1",
+      "action": "allow",
+      "additional_context": "Use ccx code symbol before grepping.",
+      "elapsed_ms": 4.0
+    },
+    {
+      "v": 1,
+      "type": "subagent.stop",
+      "id": "ev-ss-2",
+      "context": {
+        "harness": "claude-code",
+        "harness_version": "2.1.326",
+        "session_id": "dca7a05d-00e4-440f-a8ed-a35c7467d868",
+        "cwd": "/home/owner/.vcache/scratch/runs",
+        "timestamp_ms": 1794906049000,
+        "native_event": "SubagentStop"
+      },
+      "subagent_id": "sub-7a3e",
+      "subagent_type": "Explore",
+      "stop_hook_active": false,
+      "outcome": "completed",
+      "last_assistant_message": "Found 3 callers across captain_hook/harness/."
+    },
+    {
+      "v": 1,
+      "type": "subagent.stop.ok",
+      "id": "ev-ss-2",
+      "action": "allow",
+      "elapsed_ms": 3.1
+    },
+    {
+      "v": 1,
+      "type": "notification",
+      "id": "ev-n-1",
+      "context": {
+        "harness": "claude-code",
+        "harness_version": "2.1.326",
+        "session_id": "dca7a05d-00e4-440f-a8ed-a35c7467d868",
+        "cwd": "/home/owner/.vcache/scratch/runs",
+        "timestamp_ms": 1794906055000,
+        "native_event": "Notification"
+      },
+      "message": "Claude is waiting for your input.",
+      "notification_type": "idle_prompt",
+      "title": "Idle"
+    },
+    {
+      "v": 1,
+      "type": "notification.ok",
+      "id": "ev-n-1",
+      "elapsed_ms": 1.9
+    }
+  ]
+}

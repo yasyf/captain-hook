@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/prompt.submit.ok.schema.json",
+  "title": "prompt.submit.ok event response",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "action"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "prompt.submit.ok"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "block",
+        "transform"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "transformed_prompt": {
+      "type": "string"
+    },
+    "additional_context": {
+      "type": "string"
+    },
+    "system_message": {
+      "type": "string"
+    },
+    "guard": {
+      "$ref": "common.schema.json#/$defs/GuardStatus"
+    },
+    "stderr": {
+      "type": "string"
+    },
+    "elapsed_ms": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "block"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "required": [
+          "reason"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "transform"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "required": [
+          "transformed_prompt"
+        ]
+      }
+    }
+  ]
+}

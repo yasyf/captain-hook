@@ -109,6 +109,11 @@ def load_transcript(path: str | Path | None) -> Session | RemoteSession:
 
     if not path:
         return Session(())
+    source = Path(path)
+    if reqenv.provider() == "pi":
+        from captain_hook.harness.pi_transcript import load_pi_transcript
+
+        return load_pi_transcript(source)
     if (client := CURRENT_CLIENT.get()) is None:
         raise EvidenceIncomplete("invalid_request", "transcript loading requires an admitted snapshot client")
     from captain_hook.app import _state
@@ -152,6 +157,11 @@ def tail_transcript(path: str | Path, count: int) -> Session:
 
     from captain_hook.snapshots.client import CURRENT_CLIENT, EvidenceIncomplete, SnapshotProtocolError
 
+    source = Path(path)
+    if reqenv.provider() == "pi":
+        from captain_hook.harness.pi_transcript import load_pi_transcript
+
+        return load_pi_transcript(source, tail=count)
     if (client := CURRENT_CLIENT.get()) is None:
         raise EvidenceIncomplete("invalid_request", "transcript loading requires an admitted snapshot client")
     result = client.call("tail", path=str(Path(path).absolute()), count=count)
@@ -350,8 +360,9 @@ def lazy_transcript(
     def tail(source: str | Path, count: int) -> Session:
         return guarded_load(source, lambda _: tail_transcript(source, count), unborn=unborn)
 
-    windowed = bool(path) and reqenv.provider() == "claude"
-    spec = TranscriptSource(Path(path), unborn=unborn) if windowed and resolve is load_transcript else None
+    provider = reqenv.provider()
+    windowed = bool(path) and provider in ("claude", "pi")
+    spec = TranscriptSource(Path(path), unborn=unborn) if provider == "claude" and path and resolve is load_transcript else None
     return LazyTranscript(TranscriptPins(load, partial(tail, path) if windowed else None, spec=spec), seed=True)
 
 
@@ -442,7 +453,12 @@ def scan_excerpt(
             elif around:
                 before.append(line)
     hits = {id(window): window for window in (*earliest, *newest)}.values()
-    return lift_session(parse_events_from_bytes(b"".join(line for hit in hits for line in hit)), path=source)
+    raw_hits = b"".join(line for hit in hits for line in hit)
+    if reqenv.provider() == "pi":
+        from captain_hook.harness.pi_transcript import parse_pi_transcript_bytes
+
+        return lift_session(parse_pi_transcript_bytes(raw_hits, session_id=source.stem, walk_tree=False), path=source)
+    return lift_session(parse_events_from_bytes(raw_hits), path=source)
 
 
 def tree_lines(evt: BaseHookEvent, *needles: str) -> Iterator[tuple[Path, Session]]:

@@ -74,6 +74,7 @@ def resolve_project_dir() -> str | None:
         reqenv.getenv("CLAUDE_PROJECT_DIR")
         or reqenv.getenv("FACTORY_PROJECT_DIR")
         or reqenv.getenv("CURSOR_PROJECT_DIR")
+        or reqenv.getenv("PI_PROJECT_DIR")
     )
 
 

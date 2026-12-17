@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/session.start.schema.json",
+  "title": "session.start event request",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "context",
+    "source"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "session.start"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "context": {
+      "$ref": "common.schema.json#/$defs/EventContext"
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "startup",
+        "resume",
+        "clear",
+        "compact",
+        "fork",
+        "reload"
+      ]
+    },
+    "previous_session_file": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

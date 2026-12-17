@@ -22,10 +22,12 @@ from captain_hook import faults, hook_lint
 from captain_hook.app import LoadError, _state, load_gitignore, reset
 from captain_hook.desktop.cli import helper
 from captain_hook.dispatch import (
-    SYNC_DEADLINE_MARGIN_SECONDS,
+    sync_deadline_margin,
+    CombinedVerdict,
     attributed,
     dispatch,
     dispatch_async,
+    dispatch_verdict,
     envelope_text,
 )
 from captain_hook.loader import (
@@ -295,31 +297,44 @@ def provision_pack_resources(resolved: Sequence[manager.ResolvedPack]) -> None:
         click.echo(f"  deferred (offline?): {e} — the SessionStart hook will retry at session start")
 
 
-def dispatch_event(
+def _resolve_transcript_paths(
+    event: Event,
+    raw: dict[str, Any],
+    *,
+    derive_lane: bool = True,
+) -> tuple[str | Path | None, str | None, bool]:
+    from captain_hook.transcripts import lane_transcript_path
+
+    parent = raw.get("transcript_path")
+    if isinstance(parent, str) and parent:
+        candidate = Path(parent)
+        if candidate.parent.name == "subagents" and candidate.name.startswith("agent-"):
+            return parent, str(candidate.parent.parent.with_suffix(".jsonl")), True
+    resolved_path: str | Path | None = raw.get("agent_transcript_path") or (
+        lane_transcript_path(parent, agent_id)
+        if derive_lane and event in TOOL_EVENTS and parent and (agent_id := raw.get("agent_id"))
+        else parent
+    )
+    return resolved_path, parent, bool(parent) and resolved_path != parent
+
+
+def _prepare_event_dispatch(
     root: Path,
     event: Event,
     raw: dict[str, Any],
     *,
     session_dir: Path | None,
     transcript_loader: Callable[[str | Path | None], Session] | None = None,
-) -> tuple[Envelope | None, Callable[[], None]]:
-    """Build the event's context, run its synchronous hooks, and return the envelope plus the work that follows it.
-
-    The one dispatch codepath shared by the cold CLI and the resident daemon: no printing,
-    logging setup, or discovery — those are the front door's job. ``transcript_loader`` overrides
-    the default parse (the daemon supplies a cache-backed one). The returned callable runs the
-    event's reviewer and updater dispatch, stale-session cleanup, and ``async_=True`` hooks; the
-    caller invokes it once the envelope has been delivered.
-    """
+    derive_lane: bool | None = None,
+) -> tuple[Any, Any, Callable[[], None], bool]:
     from captain_hook.context import HookContext
     from captain_hook.harness.cursor.cloud import claim_lazy_init, mark_session_initialized
-    from captain_hook.harness.registry import current_adapter
+    from captain_hook.harness.registry import current_provider
     from captain_hook.heartbeat import record_heartbeat
     from captain_hook.orca import coordinator_transcript
     from captain_hook.transcripts import (
         ROOT_TAIL_EVENTS,
         claim_unborn,
-        lane_transcript_path,
         lazy_transcript,
         record_unborn,
         registered_sources,
@@ -327,7 +342,7 @@ def dispatch_event(
     )
     from captain_hook.util import reqenv
 
-    provider = current_adapter().provider
+    provider = current_provider()
     record_heartbeat(event, raw)
     lazy_init = False
     if provider == "cursor_cloud":
@@ -335,24 +350,17 @@ def dispatch_event(
             mark_session_initialized(session_dir)
         elif claim_lazy_init(session_dir):
             lazy_init = True
-    resolved_path = raw.get("agent_transcript_path") or (
-        lane_transcript_path(parent, agent_id)
-        if event in TOOL_EVENTS and (parent := raw.get("transcript_path")) and (agent_id := raw.get("agent_id"))
-        else raw.get("transcript_path")
-    )
-    parent = raw.get("transcript_path")
-    in_lane = bool(parent) and resolved_path != parent
-    lane_root = (coordinator_transcript() if provider == "claude" else None) or (Path(parent) if in_lane else None)
+    should_derive_lane = provider == "claude" if derive_lane is None else derive_lane
+    resolved_path, parent, in_lane = _resolve_transcript_paths(event, raw, derive_lane=should_derive_lane)
+    lane_root = (coordinator_transcript() if provider == "claude" else None) or (Path(parent) if in_lane and parent else None)
     root_session = bool(parent) and not in_lane and not raw.get("agent_id") and provider == "claude"
-    if root_session and event is Event.SessionStart and raw.get("source") == "startup":
+    if root_session and event is Event.SessionStart and raw.get("source") == "startup" and parent:
         record_unborn(session_dir, parent)
     unborn = threading.Event()
-    # Claude Code also fires SubagentStop and tool events for forks that record no transcript (the
-    # compaction summarizer, the background agent after a turn), so their transcript is never written.
     if (
         (event is Event.SubagentStop and raw.get("agent_transcript_path"))
         or (event in TOOL_EVENTS and in_lane)
-        or (root_session and event is Event.UserPromptSubmit and claim_unborn(session_dir, parent))
+        or (root_session and event is Event.UserPromptSubmit and parent is not None and claim_unborn(session_dir, parent))
     ):
         unborn.set()
 
@@ -388,12 +396,7 @@ def dispatch_event(
         finally:
             init_transcript.release()
     evt = event.event_class(_raw=raw, ctx=ctx)
-    within_margin = reqenv.deadline_within(SYNC_DEADLINE_MARGIN_SECONDS)
-    try:
-        envelope = dispatch(event, evt, session_dir=session_dir, advisory=not within_margin)
-    except BaseException:
-        transcript.release()
-        raise
+    within_margin = reqenv.deadline_within(sync_deadline_margin(event))
 
     def background() -> None:
         background_transcript = evidence()
@@ -405,7 +408,84 @@ def dispatch_event(
         finally:
             background_transcript.release()
 
+    return evt, transcript, background, within_margin
+
+
+def dispatch_event(
+    root: Path,
+    event: Event,
+    raw: dict[str, Any],
+    *,
+    session_dir: Path | None,
+    transcript_loader: Callable[[str | Path | None], Session] | None = None,
+    v1_call: Any = None,
+) -> tuple[Envelope | None, Callable[[], None]]:
+    """Build the event's context, run its synchronous hooks, and return the envelope plus the work that follows it.
+
+    The one dispatch codepath shared by the cold CLI and the resident daemon: no printing,
+    logging setup, or discovery — those are the front door's job. ``transcript_loader`` overrides
+    the default parse (the daemon supplies a cache-backed one). The returned callable runs the
+    event's reviewer and updater dispatch, stale-session cleanup, and ``async_=True`` hooks; the
+    caller invokes it once the envelope has been delivered.
+    """
+    if v1_call is not None:
+        from captain_hook.harness.registry import adapter_for, current_dispatch
+        from captain_hook.protocol.v1 import format_v1_response
+
+        verdict, background = dispatch_event_verdict(
+            root, event, raw, session_dir=session_dir, transcript_loader=transcript_loader
+        )
+        adapter = adapter_for(v1_call.provider)
+        if v1_call.provider == "claude":
+            envelope = (
+                adapter.format_output(event, verdict.result, context=current_dispatch())
+                if verdict.result is not None
+                else None
+            )
+            return adapter.attach_notices(event, envelope, verdict.notices), background
+        v1_response = format_v1_response(
+            v1_call.request["type"],
+            v1_call.request["id"],
+            verdict.result,
+            notices=verdict.notices,
+            ask_capable=v1_call.ask_capable,
+            session_env=v1_call.session_env,
+        )
+        return adapter.from_v1_response(v1_response, v1_call), background
+
+    evt, transcript, background, within_margin = _prepare_event_dispatch(
+        root, event, raw, session_dir=session_dir, transcript_loader=transcript_loader
+    )
+    try:
+        envelope = dispatch(event, evt, session_dir=session_dir, advisory=not within_margin)
+    except BaseException:
+        transcript.release()
+        raise
     return envelope, background
+
+
+def dispatch_event_verdict(
+    root: Path,
+    event: Event,
+    raw: dict[str, Any],
+    *,
+    session_dir: Path | None,
+    transcript_loader: Callable[[str | Path | None], Session] | None = None,
+) -> tuple[CombinedVerdict, Callable[[], None]]:
+    """Build the event's context, run its synchronous hooks, and return a neutral :class:`CombinedVerdict`."""
+    evt, transcript, background, within_margin = _prepare_event_dispatch(
+        root,
+        event,
+        raw,
+        session_dir=session_dir,
+        transcript_loader=transcript_loader,
+    )
+    try:
+        verdict = dispatch_verdict(event, evt, session_dir=session_dir, advisory=not within_margin)
+    except BaseException:
+        transcript.release()
+        raise
+    return verdict, background
 
 
 def _run_session_start_maintenance(raw: dict[str, Any]) -> None:
@@ -443,7 +523,14 @@ def after_reply(
 
 
 def run_event(state: CliState, event_name: str) -> None:
-    from captain_hook.harness.registry import normalize_event, resolve_event_name, use_dispatch
+    from captain_hook.harness.registry import (
+        adapter_for,
+        detect_provider,
+        normalize_event,
+        resolve_event_name,
+        use_dispatch,
+    )
+    from captain_hook.protocol.v1 import V1_SUPPORTED_EVENTS, resolve_v1_event, v1_request_to_dsl_raw
 
     try:
         event = resolve_event_name(event_name)
@@ -475,8 +562,21 @@ def run_event(state: CliState, event_name: str) -> None:
         print("Malformed stdin: expected a JSON object", file=sys.stderr)
         return
 
-    normalized = normalize_event(event_name, raw)
-    session_id = normalized.session_id
+    v1_call = None
+    if event in V1_SUPPORTED_EVENTS:
+        adapter = adapter_for(detect_provider(event_name, raw))
+        v1_call = adapter.to_v1_request(event_name, raw, root=str(state.root))
+        v1_event = resolve_v1_event(v1_call.request)
+        canonical_raw = v1_request_to_dsl_raw(v1_call)
+        normalized = v1_call.as_normalized(canonical_raw)
+        dispatch_kind = v1_event
+        dispatch_raw = canonical_raw
+        session_id = v1_call.session_id
+    else:
+        normalized = normalize_event(event_name, raw)
+        dispatch_kind = normalized.event
+        dispatch_raw = normalized.raw
+        session_id = normalized.session_id
     setup_logging(session_id)
 
     session_dir = ensure_session(SessionId(session_id)) if session_id else None
@@ -488,8 +588,13 @@ def run_event(state: CliState, event_name: str) -> None:
     try:
         with use_dispatch(normalized), client_scope() as client:
             client.bind_tool_registry(tools)
-            output, background = dispatch_event(state.root, normalized.event, normalized.raw, session_dir=session_dir)
-            output = attributed(normalized.event, normalized.raw, output)
+            if v1_call is not None:
+                output, background = dispatch_event(
+                    state.root, dispatch_kind, dispatch_raw, session_dir=session_dir, v1_call=v1_call
+                )
+            else:
+                output, background = dispatch_event(state.root, dispatch_kind, dispatch_raw, session_dir=session_dir)
+            output = attributed(dispatch_kind, dispatch_raw, output)
             if output:
                 print(envelope_text(output), flush=True)
             background()
@@ -599,7 +704,7 @@ def hook_message_first_line(hook: RegisteredHook) -> str:
 
 
 def run_tests(
-    json_output: bool = False, *, provider: Literal["claude", "codex", "cursor", "cursor_cloud"] = "claude"
+    json_output: bool = False, *, provider: Literal["claude", "codex", "cursor", "cursor_cloud", "pi"] = "claude"
 ) -> None:
     from captain_hook.app import _state
     from captain_hook.testing.helpers import run_inline_tests
@@ -741,7 +846,7 @@ def search_guard() -> None:
 @click.option("--json", "json_output", is_flag=True, default=False, help="Emit one JSON record per test (CI mode)")
 @click.option(
     "--provider",
-    type=click.Choice(["claude", "codex", "cursor", "cursor_cloud"]),
+    type=click.Choice(["claude", "codex", "cursor", "cursor_cloud", "pi"]),
     default="claude",
     show_default=True,
     help="Harness provider to simulate when running inline tests",
@@ -750,7 +855,7 @@ def search_guard() -> None:
 def test(
     state: CliState,
     json_output: bool,
-    provider: Literal["claude", "codex", "cursor", "cursor_cloud"],
+    provider: Literal["claude", "codex", "cursor", "cursor_cloud", "pi"],
 ) -> None:
     """Run inline tests from the project's own hooks in .claude/hooks (or --hooks).
 
@@ -1225,6 +1330,24 @@ def transcripts_warm(session_id: str, root: Path, max_seconds: int) -> None:
     )
     if not complete:
         raise SystemExit(1)
+
+
+@cli.command()
+@click.option(
+    "--socket",
+    "socket_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Listen on a Unix domain socket instead of NDJSON stdio.",
+)
+def worker(socket_path: Path | None) -> None:
+    """Serve the Protocol v1 neutral event worker over NDJSON stdio or a Unix domain socket."""
+    from captain_hook.worker.v1 import serve_stdio, serve_uds
+
+    if socket_path is not None:
+        serve_uds(socket_path)
+    else:
+        serve_stdio()
 
 
 @cli.command()

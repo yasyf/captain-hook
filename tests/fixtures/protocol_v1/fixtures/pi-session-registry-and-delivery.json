@@ -1,0 +1,51 @@
+{
+  "fixture_kind": "registry_and_delivery",
+  "source_fixture": "runner/results-stack-live.json:2-29,78-95",
+  "harness": "pi",
+  "registry": {
+    "v": 1,
+    "id": "01a27f6a-0cc4-76cb-b549-24642e3367ab",
+    "harness": "pi",
+    "pid": 57474,
+    "pid_started_ms": 1797433986050,
+    "cwd": "/Users/yasyf/.vcache/scratch/pi-stack-live/repo",
+    "session_file": "/Users/yasyf/.vcache/scratch/pi-stack-live/pi-sessions/2026-12-16T15-13-06-245Z_01a27f6a-0cc4-76cb-b549-24642e3367ab.jsonl",
+    "deliver_socket": "/Users/yasyf/.vcache/scratch/pi-stack-live/sessions/01a27f6a-0cc4-76cb-b549-24642e3367ab.sock",
+    "rpc_socket": "/Users/yasyf/.vcache/scratch/pi-stack-live/sessions/01a27f6a-0cc4-76cb-b549-24642e3367ab.rpc",
+    "started_at": "2026-12-16T15:13:06.410Z",
+    "harness_version": "1.10.0",
+    "name": "pi",
+    "status": "busy",
+    "meta": {
+      "drive": "stack-proof",
+      "lane": "pi-worker"
+    }
+  },
+  "neutral_request": {
+    "v": 1,
+    "type": "message.deliver",
+    "id": "del-1",
+    "source": "plugin:cc-inbox:channel",
+    "subject_id": "stack-proof",
+    "seq": 1,
+    "event_type": "ask",
+    "deliver_as": "auto",
+    "session_id": "01a27f6a-0cc4-76cb-b549-24642e3367ab",
+    "meta": {
+      "kind": "ask",
+      "lane": "sender",
+      "seq": "1"
+    },
+    "content": "@7:13 AM\n1 ask sender>peer:01a27f6a Live wake check: reply on drive stack-proof using cci post (or mcp__cci__post) with --lane pi-worker --kind answer --re 1 --resolves 1 containing exact token PI_STACK_WAKE_OK"
+  },
+  "neutral_response": {
+    "v": 1,
+    "type": "message.ack",
+    "id": "del-1",
+    "ok": true,
+    "delivered_as": "steer",
+    "idle": false,
+    "session_id": "01a27f6a-0cc4-76cb-b549-24642e3367ab",
+    "received_at_ms": 1797433998571
+  }
+}

@@ -1,0 +1,104 @@
+{
+  "fixture_kind": "frontend_roundtrip",
+  "source_fixture": "fixtures/rpc-session.events.jsonl:1,37,44",
+  "harness": "pi",
+  "native_event": {
+    "event": "tool_result",
+    "payload": {
+      "sessionId": "01a27ec9-670e-7379-bf6f-2217a32945fa",
+      "sessionFile": "/Users/yasyf/.vcache/scratch/pi-s0-rpc/sessions/2026-12-16T12-17-38-063Z_01a27ec9-670e-7379-bf6f-2217a32945fa.jsonl",
+      "cwd": "/Users/yasyf/Code/pi-core-spike",
+      "toolCallId": "toolu_019DSsEehKyNGVnzAW2HjYTr",
+      "toolName": "bash",
+      "input": {
+        "command": "sleep 2 && echo INITIAL_BASH_OK",
+        "timeout": 10
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "INITIAL_BASH_OK\n"
+        }
+      ],
+      "structuredContent": {
+        "output": "INITIAL_BASH_OK\n",
+        "truncated": false,
+        "exit_code": 0,
+        "wall_time_seconds": 2.1
+      },
+      "isError": false,
+      "durationMs": 2133
+    }
+  },
+  "neutral_request": {
+    "v": 1,
+    "type": "tool.after",
+    "id": "pi-ta-1",
+    "context": {
+      "harness": "pi",
+      "harness_version": "1.10.0",
+      "session_id": "01a27ec9-670e-7379-bf6f-2217a32945fa",
+      "cwd": "/Users/yasyf/Code/pi-core-spike",
+      "root": "/Users/yasyf/Code/pi-core-spike",
+      "transcript_path": "/Users/yasyf/.vcache/scratch/pi-s0-rpc/sessions/2026-12-16T12-17-38-063Z_01a27ec9-670e-7379-bf6f-2217a32945fa.jsonl",
+      "timestamp_ms": 1797423467388,
+      "client_pid": 57474,
+      "native_event": "tool_result"
+    },
+    "tool_call_id": "toolu_019DSsEehKyNGVnzAW2HjYTr",
+    "parent_tool_call_id": null,
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "sleep 2 && echo INITIAL_BASH_OK",
+      "timeout": 10
+    },
+    "native_tool_name": "bash",
+    "is_error": false,
+    "content": [
+      {
+        "type": "text",
+        "text": "INITIAL_BASH_OK\n"
+      }
+    ],
+    "tool_response": {
+      "stdout": "INITIAL_BASH_OK\n",
+      "stderr": "",
+      "interrupted": false
+    },
+    "structured_content": {
+      "output": "INITIAL_BASH_OK\n",
+      "truncated": false,
+      "exit_code": 0,
+      "wall_time_seconds": 2.1
+    },
+    "exit_code": 0,
+    "duration_ms": 2133
+  },
+  "neutral_response": {
+    "v": 1,
+    "type": "tool.after.ok",
+    "id": "pi-ta-1",
+    "action": "allow",
+    "additional_context": "Command completed cleanly.",
+    "elapsed_ms": 8.7
+  },
+  "native_response": {
+    "content": [
+      {
+        "type": "text",
+        "text": "INITIAL_BASH_OK\n"
+      },
+      {
+        "type": "text",
+        "text": "Command completed cleanly."
+      }
+    ],
+    "structuredContent": {
+      "output": "INITIAL_BASH_OK\n",
+      "truncated": false,
+      "exit_code": 0,
+      "wall_time_seconds": 2.1
+    },
+    "isError": false
+  }
+}

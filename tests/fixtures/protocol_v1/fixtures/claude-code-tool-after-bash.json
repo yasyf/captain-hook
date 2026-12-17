@@ -1,0 +1,67 @@
+{
+  "fixture_kind": "frontend_roundtrip",
+  "source_fixture": "cc-unichat/pi-spike/tests/fixtures/claude-2.1.326.jsonl:1,4",
+  "harness": "claude-code",
+  "native_event": {
+    "hook_event_name": "PostToolUse",
+    "session_id": "dca7a05d-00e4-440f-a8ed-a35c7467d868",
+    "cwd": "/home/owner/.vcache/scratch/runs",
+    "tool_use_id": "toolu_01BVB5r8m3KpozsgpkQ8knqf",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "echo hi",
+      "description": "Print hi"
+    },
+    "tool_response": {
+      "stdout": "hi",
+      "stderr": "",
+      "interrupted": false,
+      "isImage": false,
+      "noOutputExpected": false
+    }
+  },
+  "neutral_request": {
+    "v": 1,
+    "type": "tool.after",
+    "id": "cc-ta-1",
+    "context": {
+      "harness": "claude-code",
+      "harness_version": "2.1.326",
+      "session_id": "dca7a05d-00e4-440f-a8ed-a35c7467d868",
+      "cwd": "/home/owner/.vcache/scratch/runs",
+      "timestamp_ms": 1794906031304,
+      "native_event": "PostToolUse"
+    },
+    "tool_call_id": "toolu_01BVB5r8m3KpozsgpkQ8knqf",
+    "parent_tool_call_id": null,
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "echo hi",
+      "description": "Print hi"
+    },
+    "native_tool_name": "Bash",
+    "is_error": false,
+    "content": [
+      {
+        "type": "text",
+        "text": "hi"
+      }
+    ],
+    "tool_response": {
+      "stdout": "hi",
+      "stderr": "",
+      "interrupted": false,
+      "isImage": false,
+      "noOutputExpected": false
+    },
+    "exit_code": 0
+  },
+  "neutral_response": {
+    "v": 1,
+    "type": "tool.after.ok",
+    "id": "cc-ta-1",
+    "action": "allow",
+    "elapsed_ms": 4.2
+  },
+  "native_response": {}
+}

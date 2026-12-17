@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/health.ok.schema.json",
+  "title": "health.ok response",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "ok",
+    "pid"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "health.ok"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "ok": {
+      "const": true
+    },
+    "pid": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "session_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "harness": {
+      "$ref": "common.schema.json#/$defs/Harness"
+    },
+    "idle": {
+      "type": "boolean"
+    },
+    "uptime_ms": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

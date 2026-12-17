@@ -7,6 +7,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -37,7 +38,7 @@ from captain_hook.worker.protocol import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterator, Mapping
     from pathlib import Path
     from typing import BinaryIO
 
@@ -54,6 +55,48 @@ MAX_WARM_DEMANDS = 256
 MAX_WARM_DEMAND_BYTES = MAX_SNAPSHOT_FRAME - 512
 WARM_DEMAND_SECONDS = 10
 BACKGROUND_SNAPSHOT_CLIENT: ContextVar[Any] = ContextVar("background_snapshot_client", default=None)
+
+
+@contextmanager
+def admitted_snapshot_clients(
+    event_name: str,
+    *,
+    foreground_exchange: Callable[[dict[str, object], int | None], dict[str, Any]],
+    background_exchange: Callable[[dict[str, object]], dict[str, Any]],
+    cleanup_exchange: Callable[[dict[str, object]], dict[str, Any]],
+    root_warm_scheduler: Callable[[SnapshotClient, Path, Mapping[str, str], int | None], None] | None = None,
+) -> Iterator[Callable[[], None]]:
+    from loguru import logger
+
+    from captain_hook.snapshots.client import CURRENT_CLIENT, SnapshotClient, foreground_seconds
+
+    foreground = SnapshotClient(
+        lambda value: foreground_exchange(value, foreground.foreground_deadline_unix_ms),
+        cleanup_exchange=cleanup_exchange,
+        root_warm_scheduler=root_warm_scheduler,
+        defer_cleanup=True,
+        foreground_seconds=foreground_seconds(event_name),
+    )
+    background_client = SnapshotClient(
+        background_exchange,
+        cleanup_exchange=cleanup_exchange,
+        root_warm_scheduler=root_warm_scheduler,
+    )
+
+    def close_pending() -> None:
+        for client in (foreground, background_client):
+            try:
+                client.close_pending()
+            except Exception:
+                logger.exception("snapshot client cleanup failed")
+
+    token = CURRENT_CLIENT.set(foreground)
+    background_token = BACKGROUND_SNAPSHOT_CLIENT.set(background_client)
+    try:
+        yield close_pending
+    finally:
+        CURRENT_CLIENT.reset(token)
+        BACKGROUND_SNAPSHOT_CLIENT.reset(background_token)
 
 
 def handshake(input_stream: BinaryIO, output_stream: BinaryIO, *, build: str) -> bool:
@@ -151,46 +194,27 @@ class WorkerService:
         from loguru import logger
 
         start = time.perf_counter()
-        from captain_hook.snapshots.client import CURRENT_CLIENT, SnapshotClient, foreground_seconds
 
         def cleanup(value: dict[str, object]) -> dict[str, Any]:
             return self.snapshot_exchange(0, value, cleanup=True)
 
-        foreground = SnapshotClient(
-            lambda value: self.snapshot_exchange(
-                request.id, value, expires_unix_ms=foreground.foreground_deadline_unix_ms
+        with admitted_snapshot_clients(
+            request.event,
+            foreground_exchange=lambda value, expires: self.snapshot_exchange(
+                request.id, value, expires_unix_ms=expires
             ),
+            background_exchange=lambda value: self.snapshot_exchange(0, value),
             cleanup_exchange=cleanup,
             root_warm_scheduler=self.schedule_root_warm,
-            defer_cleanup=True,
-            foreground_seconds=foreground_seconds(request.event),
-        )
-        background_client = SnapshotClient(
-            lambda value: self.snapshot_exchange(0, value),
-            cleanup_exchange=cleanup,
-            root_warm_scheduler=self.schedule_root_warm,
-        )
-
-        def retry_pending_cleanup() -> None:
-            for client in (foreground, background_client):
-                try:
-                    client.close_pending()
-                except Exception:
-                    logger.exception("snapshot client cleanup failed")
-
-        token = CURRENT_CLIENT.set(foreground)
-        background_token = BACKGROUND_SNAPSHOT_CLIENT.set(background_client)
-        try:
-            response, background = self._dispatch(request)
-        except Exception:
+        ) as retry_pending_cleanup:
             try:
-                self._write(error_response(request.id, traceback.format_exc()))
-            finally:
-                self._schedule_cleanup(retry_pending_cleanup)
-            return
-        finally:
-            CURRENT_CLIENT.reset(token)
-            BACKGROUND_SNAPSHOT_CLIENT.reset(background_token)
+                response, background = self._dispatch(request)
+            except Exception:
+                try:
+                    self._write(error_response(request.id, traceback.format_exc()))
+                finally:
+                    self._schedule_cleanup(retry_pending_cleanup)
+                return
         elapsed_ms = (time.perf_counter() - start) * 1000
         result = result_response(request.id, replace(response, elapsed_ms=elapsed_ms))
         if background is None:
