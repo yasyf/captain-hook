@@ -429,12 +429,20 @@ def dispatch_event(
     caller invokes it once the envelope has been delivered.
     """
     if v1_call is not None:
-        from captain_hook.harness.registry import adapter_for
+        from captain_hook.harness.registry import adapter_for, current_dispatch
         from captain_hook.protocol.v1 import format_v1_response
 
         verdict, background = dispatch_event_verdict(
             root, event, raw, session_dir=session_dir, transcript_loader=transcript_loader
         )
+        adapter = adapter_for(v1_call.provider)
+        if v1_call.provider == "claude":
+            envelope = (
+                adapter.format_output(event, verdict.result, context=current_dispatch())
+                if verdict.result is not None
+                else None
+            )
+            return adapter.attach_notices(event, envelope, verdict.notices), background
         v1_response = format_v1_response(
             v1_call.request["type"],
             v1_call.request["id"],
@@ -443,7 +451,7 @@ def dispatch_event(
             ask_capable=v1_call.ask_capable,
             session_env=v1_call.session_env,
         )
-        return adapter_for(v1_call.provider).from_v1_response(v1_response, v1_call), background
+        return adapter.from_v1_response(v1_response, v1_call), background
 
     evt, transcript, background, within_margin = _prepare_event_dispatch(
         root, event, raw, session_dir=session_dir, transcript_loader=transcript_loader
