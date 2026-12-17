@@ -35,9 +35,20 @@ def trash_binary() -> str | None:
     return fs.resolve_binary("trash") if sys.platform == "darwin" else None
 
 
+def recover_command() -> str | None:
+    return "trash" if trash_binary() else "gio trash" if fs.resolve_binary("gio") else None
+
+
 def unrecoverable(evt: PreToolUseEvent) -> Recoverable:
     return Recoverable(
-        evt.block("`rm` cannot be undone outside a git/jj repository. Run `trash <path>` instead."),
+        evt.block(
+            "`rm` cannot be undone outside a git/jj repository. "
+            + (
+                f"Run `{command} <path>` instead."
+                if (command := recover_command())
+                else "Leave it in place, or ask the user to run the `rm` themselves."
+            )
+        ),
         "Rewrote `rm` to `trash` because the target is outside any git/jj repository. "
         "Restore it from the Trash in Finder.",
     )

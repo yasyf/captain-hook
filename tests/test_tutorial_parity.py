@@ -26,10 +26,10 @@ RM_WORLD_TESTS_MJS = SRC / "tests" / "rm_world.test.mjs"
 LLM_TESTS_MJS = SRC / "tests" / "llm.test.mjs"
 MATRIX = json.loads((SRC / "matrix.json").read_text())
 BUNDLE_SHA256 = {
-    "compiler.js": "7178a4172697ea74d7ee346f1195277fc3fd5610ebeb105268caa2b919d4ab41",
-    "editor.js": "023be9a54663e81a6fb3a5fa9fb2f70df5a3a14c2a85e30c87a04346452770e6",
-    "emulator.js": "3930ba1840c03ef14c47172bd40c2567eb83994fecf2f751775763f022d885a1",
-    "llm.js": "1954eca021ceb9c976f2b84b5b29f181d397d765048dfb1a01288a0b660a7bf5",
+    "compiler.js": "1a5ab26994e69b0a1757acd2ee85a6345c06f009de9a5a0309e1a47fb68aaded",
+    "editor.js": "e77de22c456eea474f2fb00d80f847b71b523441acc88fdf7478e8a5da86ca0b",
+    "emulator.js": "38786fea26d469f6212bfadffa1fa00dc0e01365cc3fe50ee598b22ab358a9d7",
+    "llm.js": "e6f3e57a9cecdf9ed5e83e7177398f4123161296454ec72695542a2d270a0a27",
 }
 WLLAMA_WASM_SHA256 = "4197ce6d3dc9240c42ee52b4197dc99638875a06b0083901f8a57767338a0cfa"
 
@@ -310,6 +310,7 @@ def test_rm_world_parity(
         discover_pack("general", PACKS_DIR / "general" / "hooks")
         deletions = sys.modules[next(h.handler.__module__ for h in _state.hooks if h.name == "guard_rm")]
         monkeypatch.setattr(deletions, "trash_binary", lambda: trash)
+        monkeypatch.setattr("captain_hook.util.fs.resolve_binary", lambda name, **kw: None)
         with isolated_state_root():
             evt = input_to_event(Event.PreToolUse, Input(**case["input"], cwd=str(rm_world_cwd)))
             real = normalize(dispatch(Event.PreToolUse, evt))

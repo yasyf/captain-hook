@@ -439,20 +439,42 @@ class TestRmTrashRewrite:
             f"/opt/fake/trash {victim}",
         )
 
-    def test_no_trash_denies(
+    @pytest.mark.parametrize(
+        ("platform", "binaries", "command", "advice"),
+        [
+            pytest.param("darwin", {"trash"}, "bash -c 'rm {victim}'", "Run `trash <path>` instead.", id="macos-trash"),
+            pytest.param("linux", {"gio"}, "rm {victim}", "Run `gio trash <path>` instead.", id="linux-gio"),
+            pytest.param(
+                "linux",
+                set(),
+                "rm {victim}",
+                "Leave it in place, or ask the user to run the `rm` themselves.",
+                id="neither",
+            ),
+        ],
+    )
+    def test_block_names_available_trash(
         self,
         isolate_modules: None,
+        monkeypatch: pytest.MonkeyPatch,
         no_scratch: None,
-        no_trash: None,
         tmp_path: Path,
+        platform: str,
+        binaries: set[str],
+        command: str,
+        advice: str,
     ) -> None:
+        monkeypatch.setattr(sys, "platform", platform)
+        monkeypatch.setattr(
+            "captain_hook.util.fs.resolve_binary", lambda name, **kw: f"/opt/fake/{name}" if name in binaries else None
+        )
         discover_pack("general", PACKS_DIR / "general" / "hooks")
         victim = tmp_path / "outside" / "victim.txt"
-        result = self.decision(f"rm {victim}", Path("/"), tmp_path)
+        result = self.decision(command.format(victim=victim), Path("/"), tmp_path)
         assert result is not None
         output = result["hookSpecificOutput"]
         assert output["permissionDecision"] == "deny"
-        assert "repository" in output["permissionDecisionReason"]
+        assert output["permissionDecisionReason"] == f"`rm` cannot be undone outside a git/jj repository. {advice}"
         assert "updatedInput" not in output
 
     def test_repo_root_still_blocks(
