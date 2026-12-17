@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Literal, cast
 from captain_hook.types import Action, Event, HookResult
 
 if TYPE_CHECKING:
+    from captain_hook.harness.registry import V1FrontendCall
     from captain_hook.util.reqenv import Provider
     from captain_hook.worker.protocol import GuardCompletion
 
@@ -472,14 +473,29 @@ def _content_blocks_to_text(content: object) -> str:
     return ""
 
 
-def v1_request_to_dsl_raw(msg: Mapping[str, Any], *, ephemeral_session: bool = False) -> dict[str, Any]:
+def v1_request_to_dsl_raw(
+    msg: Mapping[str, Any] | V1FrontendCall,
+    *,
+    ephemeral_session: bool = False,
+    ephemeral_cwd: bool = False,
+    agent_transcript_path: str | None = None,
+    omitted_fields: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
     """Translate a validated Protocol v1 event request into the canonical DSL ``raw`` dict."""
+    if not isinstance(msg, Mapping):
+        ephemeral_session = msg.ephemeral_session
+        ephemeral_cwd = msg.ephemeral_cwd
+        agent_transcript_path = msg.agent_transcript_path
+        omitted_fields = msg.omitted_fields
+        msg = msg.request
     ctx = cast(Mapping[str, Any], msg["context"])
-    raw: dict[str, Any] = {"cwd": ctx["cwd"]}
+    raw: dict[str, Any] = {} if ephemeral_cwd else {"cwd": ctx["cwd"]}
     if not ephemeral_session:
         raw["session_id"] = ctx["session_id"]
     if isinstance(tp := ctx.get("transcript_path"), str) and tp:
         raw["transcript_path"] = tp
+    if agent_transcript_path:
+        raw["agent_transcript_path"] = agent_transcript_path
     if isinstance(pm := ctx.get("permission_mode"), str) and pm:
         raw["permission_mode"] = pm
     if isinstance(agent_id := ctx.get("agent_id"), str) and agent_id:
@@ -560,7 +576,8 @@ def v1_request_to_dsl_raw(msg: Mapping[str, Any], *, ephemeral_session: bool = F
                 if (val := msg.get(key)) is not None:
                     raw[key] = val
         case "permission.request":
-            raw["tool_name"] = msg["tool_name"]
+            if msg.get("tool_name"):
+                raw["tool_name"] = msg["tool_name"]
             raw["tool_input"] = dict(cast(Mapping[str, Any], msg["tool_input"]))
             if isinstance(call_id := msg.get("tool_call_id"), str) and call_id:
                 raw["tool_use_id"] = call_id
@@ -569,7 +586,8 @@ def v1_request_to_dsl_raw(msg: Mapping[str, Any], *, ephemeral_session: bool = F
             if isinstance(prompt_msg := msg.get("prompt_message"), str):
                 raw["prompt_message"] = prompt_msg
         case "subagent.start":
-            raw["agent_type"] = msg["subagent_type"]
+            if isinstance(stype := msg.get("subagent_type"), str) and stype:
+                raw["agent_type"] = stype
             if isinstance(sid := msg.get("subagent_id"), str) and sid:
                 raw["agent_id"] = sid
             for key in ("prompt", "model"):
@@ -590,8 +608,10 @@ def v1_request_to_dsl_raw(msg: Mapping[str, Any], *, ephemeral_session: bool = F
             raw["message"] = msg["message"]
             if isinstance(ntype := msg.get("notification_type"), str) and ntype:
                 raw["notification_type"] = ntype
-            if isinstance(title := msg.get("title"), str) and title:
+            if isinstance(title := msg.get("title"), str):
                 raw["title"] = title
+    for field in omitted_fields:
+        raw.pop(field, None)
     return raw
 
 

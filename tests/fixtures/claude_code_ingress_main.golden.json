@@ -1,0 +1,1638 @@
+{
+  "events": {
+    "Notification": {
+      "empty_title_and_message_no_cwd": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": null,
+          "cwd": null,
+          "event": "Notification",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": false,
+          "is_subagent": false,
+          "message": "",
+          "notification_type": null,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "title": "",
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {
+          "message": "",
+          "title": ""
+        }
+      },
+      "full": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "",
+          "content": null,
+          "cwd": "/work/project",
+          "event": "Notification",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": true,
+          "is_subagent": false,
+          "message": "needs approval",
+          "notification_type": "permission_prompt",
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": "default",
+          "session_crons": [],
+          "session_id": "sess-notif-1",
+          "stop_hook_active": false,
+          "title": "Permission",
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": "/transcripts/sess-notif-1.jsonl",
+          "user_prompt": null
+        },
+        "raw": {
+          "cwd": "/work/project",
+          "message": "needs approval",
+          "notification_type": "permission_prompt",
+          "permission_mode": "default",
+          "session_id": "sess-notif-1",
+          "title": "Permission",
+          "transcript_path": "/transcripts/sess-notif-1.jsonl"
+        }
+      },
+      "minimal": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": null,
+          "cwd": null,
+          "event": "Notification",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": false,
+          "is_subagent": false,
+          "message": null,
+          "notification_type": null,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "title": null,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {}
+      }
+    },
+    "PermissionRequest": {
+      "full": {
+        "expected": {
+          "agent_id": "lane-1",
+          "agent_transcript_path": null,
+          "agent_type": "worker",
+          "background_tasks": [],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "rm -rf /tmp/scratch",
+          "content": null,
+          "cwd": "/work/project",
+          "event": "PermissionRequest",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": true,
+          "is_subagent": true,
+          "old": null,
+          "parent_agent_type": "worker",
+          "permission_mode": "default",
+          "permission_suggestions": [
+            {
+              "behavior": "allow",
+              "type": "addRules"
+            }
+          ],
+          "session_crons": [],
+          "session_id": "sess-perm-1",
+          "stop_hook_active": false,
+          "tool_input": {
+            "command": "rm -rf /tmp/scratch"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-perm-1",
+          "transcript_path": "/transcripts/sess-perm-1.jsonl",
+          "user_prompt": null
+        },
+        "raw": {
+          "agent_id": "lane-1",
+          "agent_type": "worker",
+          "cwd": "/work/project",
+          "permission_mode": "default",
+          "permission_suggestions": [
+            {
+              "behavior": "allow",
+              "type": "addRules"
+            }
+          ],
+          "session_id": "sess-perm-1",
+          "tool_input": {
+            "command": "rm -rf /tmp/scratch"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-perm-1",
+          "transcript_path": "/transcripts/sess-perm-1.jsonl"
+        }
+      },
+      "minimal": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": null,
+          "cwd": null,
+          "event": "PermissionRequest",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": false,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "permission_suggestions": [],
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {}
+      },
+      "no_cwd": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": "x",
+          "cwd": null,
+          "event": "PermissionRequest",
+          "file": "../../tmp/x.py",
+          "has_background_work": false,
+          "has_session_id": false,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "permission_suggestions": [],
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "tool_input": {
+            "content": "x",
+            "file_path": "../../tmp/x.py"
+          },
+          "tool_name": "Write",
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {
+          "tool_input": {
+            "content": "x",
+            "file_path": "../../tmp/x.py"
+          },
+          "tool_name": "Write"
+        }
+      }
+    },
+    "PostToolUse": {
+      "absent_response_no_cwd": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "true",
+          "content": null,
+          "cwd": null,
+          "event": "PostToolUse",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": false,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "tool_input": {
+            "command": "true"
+          },
+          "tool_name": "Bash",
+          "tool_response": null,
+          "tool_response_redacted": false,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {
+          "tool_input": {
+            "command": "true"
+          },
+          "tool_name": "Bash"
+        }
+      },
+      "bash_dict_response": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "echo hi",
+          "content": null,
+          "cwd": "/work/project",
+          "event": "PostToolUse",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": true,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": "acceptEdits",
+          "session_crons": [],
+          "session_id": "sess-post-1",
+          "stop_hook_active": false,
+          "tool_input": {
+            "command": "echo hi"
+          },
+          "tool_name": "Bash",
+          "tool_response": {
+            "interrupted": false,
+            "isImage": false,
+            "stderr": "",
+            "stdout": "hi\n"
+          },
+          "tool_response_redacted": false,
+          "tool_use_id": "tu-post-1",
+          "transcript_path": "/transcripts/sess-post-1.jsonl",
+          "user_prompt": null
+        },
+        "raw": {
+          "cwd": "/work/project",
+          "permission_mode": "acceptEdits",
+          "session_id": "sess-post-1",
+          "tool_input": {
+            "command": "echo hi"
+          },
+          "tool_name": "Bash",
+          "tool_response": {
+            "interrupted": false,
+            "isImage": false,
+            "stderr": "",
+            "stdout": "hi\n"
+          },
+          "tool_use_id": "tu-post-1",
+          "transcript_path": "/transcripts/sess-post-1.jsonl"
+        }
+      },
+      "empty_string_response_no_cwd": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": null,
+          "cwd": null,
+          "event": "PostToolUse",
+          "file": "empty.txt",
+          "has_background_work": false,
+          "has_session_id": false,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "tool_input": {
+            "file_path": "empty.txt"
+          },
+          "tool_name": "Read",
+          "tool_response": "",
+          "tool_response_redacted": false,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {
+          "tool_input": {
+            "file_path": "empty.txt"
+          },
+          "tool_name": "Read",
+          "tool_response": ""
+        }
+      },
+      "redacted_response": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "",
+          "content": null,
+          "cwd": "/work/project",
+          "event": "PostToolUse",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": true,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": "sess-post-3",
+          "stop_hook_active": false,
+          "tool_input": {
+            "q": "x"
+          },
+          "tool_name": "mcp__srv__call",
+          "tool_response": null,
+          "tool_response_redacted": true,
+          "tool_use_id": "tu-post-3",
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {
+          "cwd": "/work/project",
+          "session_id": "sess-post-3",
+          "tool_input": {
+            "q": "x"
+          },
+          "tool_name": "mcp__srv__call",
+          "tool_response": null,
+          "tool_response_redacted": true,
+          "tool_use_id": "tu-post-3"
+        }
+      },
+      "string_response": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "",
+          "content": null,
+          "cwd": "/work/project",
+          "event": "PostToolUse",
+          "file": "/work/project/README.md",
+          "has_background_work": false,
+          "has_session_id": true,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": "sess-post-2",
+          "stop_hook_active": false,
+          "tool_input": {
+            "file_path": "/work/project/README.md"
+          },
+          "tool_name": "Read",
+          "tool_response": "# Title\nbody\n",
+          "tool_response_redacted": false,
+          "tool_use_id": "tu-post-2",
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {
+          "cwd": "/work/project",
+          "session_id": "sess-post-2",
+          "tool_input": {
+            "file_path": "/work/project/README.md"
+          },
+          "tool_name": "Read",
+          "tool_response": "# Title\nbody\n",
+          "tool_use_id": "tu-post-2"
+        }
+      },
+      "subagent_explicit_transcript": {
+        "expected": {
+          "agent_id": "lane-1",
+          "agent_transcript_path": "/transcripts/sub-lane.jsonl",
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "pwd",
+          "content": null,
+          "cwd": "/work/project",
+          "event": "PostToolUse",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": true,
+          "is_subagent": true,
+          "old": null,
+          "parent_agent_type": "worker",
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": "sess-post-4",
+          "stop_hook_active": false,
+          "tool_input": {
+            "command": "pwd"
+          },
+          "tool_name": "Bash",
+          "tool_response": {
+            "interrupted": false,
+            "stderr": "",
+            "stdout": "/work/project\n"
+          },
+          "tool_response_redacted": false,
+          "tool_use_id": "tu-post-4",
+          "transcript_path": "/transcripts/parent.jsonl",
+          "user_prompt": null
+        },
+        "raw": {
+          "agent_id": "lane-1",
+          "agent_transcript_path": "/transcripts/sub-lane.jsonl",
+          "agent_type": "worker",
+          "cwd": "/work/project",
+          "session_id": "sess-post-4",
+          "tool_input": {
+            "command": "pwd"
+          },
+          "tool_name": "Bash",
+          "tool_response": {
+            "interrupted": false,
+            "stderr": "",
+            "stdout": "/work/project\n"
+          },
+          "tool_use_id": "tu-post-4",
+          "transcript_path": "/transcripts/parent.jsonl"
+        }
+      }
+    },
+    "PostToolUseFailure": {
+      "empty_error_no_cwd": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "false",
+          "content": null,
+          "cwd": null,
+          "error": "",
+          "event": "PostToolUseFailure",
+          "file": null,
+          "has_background_work": false,
+          "has_error": true,
+          "has_session_id": false,
+          "is_interrupt": false,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "tool_input": {
+            "command": "false"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {
+          "error": "",
+          "is_interrupt": false,
+          "tool_input": {
+            "command": "false"
+          },
+          "tool_name": "Bash"
+        }
+      },
+      "full": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "false",
+          "content": null,
+          "cwd": "/work/project",
+          "error": "Exit code 1\nboom",
+          "event": "PostToolUseFailure",
+          "file": null,
+          "has_background_work": false,
+          "has_error": true,
+          "has_session_id": true,
+          "is_interrupt": true,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": "default",
+          "session_crons": [],
+          "session_id": "sess-fail-1",
+          "stop_hook_active": false,
+          "tool_input": {
+            "command": "false"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-fail-1",
+          "transcript_path": "/transcripts/sess-fail-1.jsonl",
+          "user_prompt": null
+        },
+        "raw": {
+          "cwd": "/work/project",
+          "error": "Exit code 1\nboom",
+          "is_interrupt": true,
+          "permission_mode": "default",
+          "session_id": "sess-fail-1",
+          "tool_input": {
+            "command": "false"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-fail-1",
+          "transcript_path": "/transcripts/sess-fail-1.jsonl"
+        }
+      },
+      "minimal": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "false",
+          "content": null,
+          "cwd": null,
+          "error": null,
+          "event": "PostToolUseFailure",
+          "file": null,
+          "has_background_work": false,
+          "has_error": false,
+          "has_session_id": false,
+          "is_interrupt": false,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "tool_input": {
+            "command": "false"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {
+          "tool_input": {
+            "command": "false"
+          },
+          "tool_name": "Bash"
+        }
+      }
+    },
+    "PreCompact": {
+      "empty_instructions_no_cwd": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": null,
+          "custom_instructions": "",
+          "cwd": null,
+          "event": "PreCompact",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": false,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "trigger": "auto",
+          "user_prompt": null
+        },
+        "raw": {
+          "custom_instructions": "",
+          "trigger": "auto"
+        }
+      },
+      "full": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "",
+          "content": null,
+          "custom_instructions": "keep migration notes",
+          "cwd": "/work/project",
+          "event": "PreCompact",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": true,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": "default",
+          "session_crons": [],
+          "session_id": "sess-compact-1",
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": "/transcripts/sess-compact-1.jsonl",
+          "trigger": "manual",
+          "user_prompt": null
+        },
+        "raw": {
+          "custom_instructions": "keep migration notes",
+          "cwd": "/work/project",
+          "permission_mode": "default",
+          "session_id": "sess-compact-1",
+          "transcript_path": "/transcripts/sess-compact-1.jsonl",
+          "trigger": "manual"
+        }
+      },
+      "minimal": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": null,
+          "custom_instructions": null,
+          "cwd": null,
+          "event": "PreCompact",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": false,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "trigger": null,
+          "user_prompt": null
+        },
+        "raw": {}
+      }
+    },
+    "PreToolUse": {
+      "bash_full": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "cd sub && go vet ./... | tee 'out file.txt'\necho \"$HOME\"",
+          "content": null,
+          "cwd": "/work/project",
+          "event": "PreToolUse",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": true,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": "bypassPermissions",
+          "session_crons": [],
+          "session_id": "sess-pre-1",
+          "stop_hook_active": false,
+          "tool_input": {
+            "command": "cd sub && go vet ./... | tee 'out file.txt'\necho \"$HOME\"",
+            "description": "run go vet",
+            "timeout": 120000
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-bash-1",
+          "transcript_path": "/transcripts/sess-pre-1.jsonl",
+          "user_prompt": null
+        },
+        "raw": {
+          "cwd": "/work/project",
+          "permission_mode": "bypassPermissions",
+          "session_id": "sess-pre-1",
+          "tool_input": {
+            "command": "cd sub && go vet ./... | tee 'out file.txt'\necho \"$HOME\"",
+            "description": "run go vet",
+            "timeout": 120000
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-bash-1",
+          "transcript_path": "/transcripts/sess-pre-1.jsonl"
+        }
+      },
+      "bash_no_cwd": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "cd ~/.claude && rg --files",
+          "content": null,
+          "cwd": null,
+          "event": "PreToolUse",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": false,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "tool_input": {
+            "command": "cd ~/.claude && rg --files"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {
+          "tool_input": {
+            "command": "cd ~/.claude && rg --files"
+          },
+          "tool_name": "Bash"
+        }
+      },
+      "edit_full": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "",
+          "content": "foo = 2",
+          "cwd": "/work/project",
+          "event": "PreToolUse",
+          "file": "/work/project/app.py",
+          "has_background_work": false,
+          "has_session_id": true,
+          "is_subagent": false,
+          "old": "foo = 1",
+          "parent_agent_type": null,
+          "permission_mode": "acceptEdits",
+          "session_crons": [],
+          "session_id": "sess-pre-2",
+          "stop_hook_active": false,
+          "tool_input": {
+            "file_path": "/work/project/app.py",
+            "new_string": "foo = 2",
+            "old_string": "foo = 1",
+            "replace_all": true
+          },
+          "tool_name": "Edit",
+          "tool_use_id": "tu-edit-1",
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {
+          "cwd": "/work/project",
+          "permission_mode": "acceptEdits",
+          "session_id": "sess-pre-2",
+          "tool_input": {
+            "file_path": "/work/project/app.py",
+            "new_string": "foo = 2",
+            "old_string": "foo = 1",
+            "replace_all": true
+          },
+          "tool_name": "Edit",
+          "tool_use_id": "tu-edit-1"
+        }
+      },
+      "minimal": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": null,
+          "cwd": null,
+          "event": "PreToolUse",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": false,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {}
+      },
+      "subagent_explicit_transcript": {
+        "expected": {
+          "agent_id": "lane-1",
+          "agent_transcript_path": "/transcripts/sub-lane.jsonl",
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "git status",
+          "content": null,
+          "cwd": "/work/project",
+          "event": "PreToolUse",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": true,
+          "is_subagent": true,
+          "old": null,
+          "parent_agent_type": "worker",
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": "sess-pre-3",
+          "stop_hook_active": false,
+          "tool_input": {
+            "command": "git status"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-sub-1",
+          "transcript_path": "/transcripts/parent.jsonl",
+          "user_prompt": null
+        },
+        "raw": {
+          "agent_id": "lane-1",
+          "agent_transcript_path": "/transcripts/sub-lane.jsonl",
+          "agent_type": "worker",
+          "cwd": "/work/project",
+          "session_id": "sess-pre-3",
+          "tool_input": {
+            "command": "git status"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-sub-1",
+          "transcript_path": "/transcripts/parent.jsonl"
+        }
+      },
+      "task_from_subagent": {
+        "expected": {
+          "agent_id": "lane-parent",
+          "agent_transcript_path": null,
+          "agent_type": "Explore",
+          "background_tasks": [],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "",
+          "content": null,
+          "cwd": "/work/project",
+          "event": "PreToolUse",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": true,
+          "is_subagent": true,
+          "old": null,
+          "parent_agent_type": "worker",
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": "sess-pre-4",
+          "stop_hook_active": false,
+          "tool_input": {
+            "description": "find callers",
+            "prompt": "find callers of dispatch",
+            "subagent_type": "Explore"
+          },
+          "tool_name": "Task",
+          "tool_use_id": "tu-task-1",
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {
+          "agent_id": "lane-parent",
+          "agent_type": "worker",
+          "cwd": "/work/project",
+          "session_id": "sess-pre-4",
+          "tool_input": {
+            "description": "find callers",
+            "prompt": "find callers of dispatch",
+            "subagent_type": "Explore"
+          },
+          "tool_name": "Task",
+          "tool_use_id": "tu-task-1"
+        }
+      },
+      "write_relative_no_cwd": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": "x = 1\n",
+          "cwd": null,
+          "event": "PreToolUse",
+          "file": "../../tmp/x.py",
+          "has_background_work": false,
+          "has_session_id": false,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": "bypassPermissions",
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "tool_input": {
+            "content": "x = 1\n",
+            "file_path": "../../tmp/x.py"
+          },
+          "tool_name": "Write",
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {
+          "permission_mode": "bypassPermissions",
+          "tool_input": {
+            "content": "x = 1\n",
+            "file_path": "../../tmp/x.py"
+          },
+          "tool_name": "Write"
+        }
+      }
+    },
+    "SessionEnd": {
+      "full": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "",
+          "content": null,
+          "cwd": "/work/project",
+          "event": "SessionEnd",
+          "file": null,
+          "has_background_work": false,
+          "has_reason": true,
+          "has_session_id": true,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": "default",
+          "reason": "logout",
+          "session_crons": [],
+          "session_id": "sess-end-1",
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": "/transcripts/sess-end-1.jsonl",
+          "user_prompt": null
+        },
+        "raw": {
+          "cwd": "/work/project",
+          "permission_mode": "default",
+          "reason": "logout",
+          "session_id": "sess-end-1",
+          "transcript_path": "/transcripts/sess-end-1.jsonl"
+        }
+      },
+      "minimal": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": null,
+          "cwd": null,
+          "event": "SessionEnd",
+          "file": null,
+          "has_background_work": false,
+          "has_reason": false,
+          "has_session_id": false,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "reason": null,
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {}
+      },
+      "no_cwd": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": null,
+          "cwd": null,
+          "event": "SessionEnd",
+          "file": null,
+          "has_background_work": false,
+          "has_reason": true,
+          "has_session_id": true,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "reason": "clear",
+          "session_crons": [],
+          "session_id": "sess-end-2",
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {
+          "reason": "clear",
+          "session_id": "sess-end-2"
+        }
+      }
+    },
+    "SessionStart": {
+      "full": {
+        "expected": {
+          "agent_id": "sub-1",
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "",
+          "content": null,
+          "cwd": "/work/project",
+          "event": "SessionStart",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": true,
+          "has_source": true,
+          "is_subagent": true,
+          "old": null,
+          "parent_agent_type": "worker",
+          "permission_mode": "plan",
+          "session_crons": [],
+          "session_id": "sess-start-1",
+          "source": "resume",
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": "/transcripts/sess-start-1.jsonl",
+          "user_prompt": null
+        },
+        "raw": {
+          "agent_id": "sub-1",
+          "agent_type": "worker",
+          "cwd": "/work/project",
+          "permission_mode": "plan",
+          "session_id": "sess-start-1",
+          "source": "resume",
+          "transcript_path": "/transcripts/sess-start-1.jsonl"
+        }
+      },
+      "minimal": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": null,
+          "cwd": null,
+          "event": "SessionStart",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": false,
+          "has_source": false,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": null,
+          "source": null,
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {}
+      },
+      "no_cwd": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": null,
+          "cwd": null,
+          "event": "SessionStart",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": true,
+          "has_source": true,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": "sess-start-2",
+          "source": "startup",
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {
+          "session_id": "sess-start-2",
+          "source": "startup"
+        }
+      }
+    },
+    "Stop": {
+      "full": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [
+            {
+              "command": "cargo test",
+              "description": "cargo test",
+              "id": "bg-1",
+              "status": "running",
+              "type": "shell"
+            }
+          ],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "",
+          "content": null,
+          "cwd": "/work/project",
+          "event": "Stop",
+          "file": null,
+          "has_background_work": true,
+          "has_session_id": true,
+          "is_subagent": false,
+          "last_assistant_message": "All done.",
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": "acceptEdits",
+          "session_crons": [
+            {
+              "id": "cron-1",
+              "prompt": "check CI",
+              "recurring": true,
+              "schedule": "*/5 * * * *"
+            }
+          ],
+          "session_id": "sess-stop-1",
+          "stop_hook_active": true,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": "/transcripts/sess-stop-1.jsonl",
+          "user_prompt": null
+        },
+        "raw": {
+          "background_tasks": [
+            {
+              "command": "cargo test",
+              "description": "cargo test",
+              "id": "bg-1",
+              "status": "running",
+              "type": "shell"
+            }
+          ],
+          "cwd": "/work/project",
+          "last_assistant_message": "All done.",
+          "permission_mode": "acceptEdits",
+          "session_crons": [
+            {
+              "id": "cron-1",
+              "prompt": "check CI",
+              "recurring": true,
+              "schedule": "*/5 * * * *"
+            }
+          ],
+          "session_id": "sess-stop-1",
+          "stop_hook_active": true,
+          "transcript_path": "/transcripts/sess-stop-1.jsonl"
+        }
+      },
+      "minimal": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": null,
+          "cwd": null,
+          "event": "Stop",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": false,
+          "is_subagent": false,
+          "last_assistant_message": null,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {
+          "stop_hook_active": false
+        }
+      }
+    },
+    "SubagentStart": {
+      "full": {
+        "expected": {
+          "agent_id": "sub-1",
+          "agent_transcript_path": null,
+          "agent_type": "Explore",
+          "background_tasks": [],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "",
+          "content": null,
+          "cwd": "/work/project",
+          "event": "SubagentStart",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": true,
+          "is_subagent": true,
+          "old": null,
+          "parent_agent_type": "Explore",
+          "permission_mode": "plan",
+          "session_crons": [],
+          "session_id": "sess-substart-1",
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": "/transcripts/sess-substart-1.jsonl",
+          "user_prompt": "map modules"
+        },
+        "raw": {
+          "agent_id": "sub-1",
+          "agent_type": "Explore",
+          "cwd": "/work/project",
+          "model": "sonnet",
+          "permission_mode": "plan",
+          "prompt": "map modules",
+          "session_id": "sess-substart-1",
+          "transcript_path": "/transcripts/sess-substart-1.jsonl"
+        }
+      },
+      "minimal": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": null,
+          "cwd": null,
+          "event": "SubagentStart",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": false,
+          "is_subagent": false,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {}
+      }
+    },
+    "SubagentStop": {
+      "full": {
+        "expected": {
+          "agent_id": "sub-1",
+          "agent_transcript_path": "/transcripts/sub-1.jsonl",
+          "agent_type": "worker",
+          "background_tasks": [
+            {
+              "command": null,
+              "description": "review",
+              "id": "bg-2",
+              "status": "running",
+              "type": "subagent"
+            }
+          ],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "",
+          "content": null,
+          "cwd": "/work/project",
+          "event": "SubagentStop",
+          "file": null,
+          "has_background_work": true,
+          "has_session_id": true,
+          "is_subagent": true,
+          "last_assistant_message": "finished subtask",
+          "old": null,
+          "parent_agent_type": "worker",
+          "permission_mode": "default",
+          "session_crons": [],
+          "session_id": "sess-substop-1",
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": "/transcripts/parent.jsonl",
+          "user_prompt": null
+        },
+        "raw": {
+          "agent_id": "sub-1",
+          "agent_transcript_path": "/transcripts/sub-1.jsonl",
+          "agent_type": "worker",
+          "background_tasks": [
+            {
+              "description": "review",
+              "id": "bg-2",
+              "status": "running",
+              "type": "subagent"
+            }
+          ],
+          "cwd": "/work/project",
+          "last_assistant_message": "finished subtask",
+          "permission_mode": "default",
+          "session_crons": [],
+          "session_id": "sess-substop-1",
+          "stop_hook_active": false,
+          "transcript_path": "/transcripts/parent.jsonl"
+        }
+      },
+      "minimal": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": null,
+          "cwd": null,
+          "event": "SubagentStop",
+          "file": null,
+          "has_background_work": false,
+          "has_session_id": false,
+          "is_subagent": false,
+          "last_assistant_message": null,
+          "old": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": null,
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {
+          "stop_hook_active": false
+        }
+      }
+    },
+    "UserPromptSubmit": {
+      "empty_prompt_no_cwd": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": null,
+          "cwd": null,
+          "event": "UserPromptSubmit",
+          "file": null,
+          "harness_origin": {
+            "kind": "composer",
+            "via": "payload"
+          },
+          "has_background_work": false,
+          "has_session_id": true,
+          "images": null,
+          "is_meta": null,
+          "is_subagent": false,
+          "old": null,
+          "origin_server": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": "sess-prompt-2",
+          "source": "user",
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": ""
+        },
+        "raw": {
+          "prompt": "",
+          "session_id": "sess-prompt-2",
+          "source": "user"
+        }
+      },
+      "full": {
+        "expected": {
+          "agent_id": "sub-1",
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": "/work/project",
+          "cmd_raw": "",
+          "content": null,
+          "cwd": "/work/project",
+          "event": "UserPromptSubmit",
+          "file": null,
+          "harness_origin": {
+            "kind": "scheduled-trigger",
+            "via": "payload"
+          },
+          "has_background_work": false,
+          "has_session_id": true,
+          "images": [
+            {
+              "media_type": "image/png",
+              "uri": "file:///tmp/clip.png"
+            }
+          ],
+          "is_meta": false,
+          "is_subagent": true,
+          "old": null,
+          "origin_server": "slack",
+          "parent_agent_type": null,
+          "permission_mode": "default",
+          "session_crons": [],
+          "session_id": "sess-prompt-1",
+          "source": "loop_wakeup",
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": "/transcripts/sess-prompt-1.jsonl",
+          "user_prompt": "check the deploy status\nand report back"
+        },
+        "raw": {
+          "agent_id": "sub-1",
+          "cwd": "/work/project",
+          "images": [
+            {
+              "media_type": "image/png",
+              "uri": "file:///tmp/clip.png"
+            }
+          ],
+          "is_meta": false,
+          "origin_server": "slack",
+          "permission_mode": "default",
+          "prompt": "check the deploy status\nand report back",
+          "session_id": "sess-prompt-1",
+          "source": "loop_wakeup",
+          "transcript_path": "/transcripts/sess-prompt-1.jsonl"
+        }
+      },
+      "minimal": {
+        "expected": {
+          "agent_id": null,
+          "agent_transcript_path": null,
+          "agent_type": null,
+          "background_tasks": [],
+          "cmd_cwd": null,
+          "cmd_raw": "",
+          "content": null,
+          "cwd": null,
+          "event": "UserPromptSubmit",
+          "file": null,
+          "harness_origin": null,
+          "has_background_work": false,
+          "has_session_id": false,
+          "images": null,
+          "is_meta": null,
+          "is_subagent": false,
+          "old": null,
+          "origin_server": null,
+          "parent_agent_type": null,
+          "permission_mode": null,
+          "session_crons": [],
+          "session_id": null,
+          "source": null,
+          "stop_hook_active": false,
+          "tool_input": {},
+          "tool_name": null,
+          "tool_use_id": null,
+          "transcript_path": null,
+          "user_prompt": null
+        },
+        "raw": {}
+      }
+    }
+  },
+  "main_commit": "3dd5e4d42dc634e3f1ca6a5cbef38e190312c0bc"
+}

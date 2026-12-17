@@ -160,11 +160,9 @@ class CodexAdapter(ClaudeCodeAdapter):
         raw_sid = raw.get("session_id") or (env.get("CODEX_THREAD_ID") if env else None)
         ephemeral = not (isinstance(raw_sid, str) and bool(raw_sid))
         session_id = f"ephemeral-{uuid4().hex}" if ephemeral else cast(str, raw_sid)
-        effective_cwd = (
-            raw_cwd
-            if isinstance(raw_cwd := raw.get("cwd"), str) and raw_cwd
-            else (cwd or str(reqenv.cwd()))
-        )
+        raw_cwd = raw.get("cwd")
+        ephemeral_cwd = not (isinstance(raw_cwd, str) and bool(raw_cwd))
+        effective_cwd = (cwd or str(reqenv.cwd())) if ephemeral_cwd else cast(str, raw_cwd)
         req_id = request_id or f"cdx-{uuid4().hex[:12]}"
         ts = timestamp_ms if timestamp_ms is not None else (_parse_iso_ms(raw.get("timestamp")) or int(time.time() * 1000))
 
@@ -208,6 +206,7 @@ class CodexAdapter(ClaudeCodeAdapter):
                     original_tool_name=native_tool,
                     original_tool_input=orig_inp,
                     ephemeral_session=ephemeral,
+                    ephemeral_cwd=ephemeral_cwd,
                     ask_capable=False,
                     rewrite_capable=True,
                 )
@@ -259,6 +258,7 @@ class CodexAdapter(ClaudeCodeAdapter):
                     original_tool_name="command_execution",
                     original_tool_input={"command": command},
                     ephemeral_session=ephemeral,
+                    ephemeral_cwd=ephemeral_cwd,
                 )
             case "event_msg" if isinstance(payload := raw.get("payload"), Mapping) and payload.get("type") == "task_complete":
                 context = build_v1_context(
@@ -293,6 +293,7 @@ class CodexAdapter(ClaudeCodeAdapter):
                     source_event="Stop",
                     request=req,
                     ephemeral_session=ephemeral,
+                    ephemeral_cwd=ephemeral_cwd,
                 )
             case _:
                 raise ValueError(f"unsupported Codex rollout payload: {raw.get('type')!r}")

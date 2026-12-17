@@ -298,11 +298,9 @@ class CursorCommonAdapter:
         raw_sid = data.get("session_id")
         ephemeral = not (isinstance(raw_sid, str) and bool(raw_sid))
         session_id = f"ephemeral-{uuid4().hex}" if ephemeral else cast(str, raw_sid)
-        effective_cwd = (
-            norm_cwd
-            if isinstance(norm_cwd := data.get("cwd"), str) and norm_cwd
-            else (cwd or str(reqenv.cwd()))
-        )
+        norm_cwd = data.get("cwd")
+        ephemeral_cwd = not (isinstance(norm_cwd, str) and bool(norm_cwd))
+        effective_cwd = (cwd or str(reqenv.cwd())) if ephemeral_cwd else cast(str, norm_cwd)
         req_id = request_id or f"cur-{uuid4().hex[:12]}"
         ts = int(time.time() * 1000) if timestamp_ms is None else timestamp_ms
         version = harness_version or (cv if isinstance(cv := raw.get("cursor_version"), str) and cv else None)
@@ -435,6 +433,7 @@ class CursorCommonAdapter:
             original_tool_input=normalized.original_tool_input,
             session_env=normalized.session_env,
             ephemeral_session=ephemeral,
+            ephemeral_cwd=ephemeral_cwd,
             ask_capable=ask_capable,
             rewrite_capable=rewrite_capable,
         )

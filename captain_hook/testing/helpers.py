@@ -997,9 +997,7 @@ def run_inline_tests(*, provider: reqenv.Provider = "claude") -> list[tuple[str,
                                     wire_event, wire_raw = evt.event.name, dict(evt._raw)
                                 v1_call = adapter.to_v1_request(wire_event, wire_raw)
                                 v1_event = resolve_v1_event(v1_call.request)
-                                canonical_raw = v1_request_to_dsl_raw(
-                                    v1_call.request, ephemeral_session=v1_call.ephemeral_session
-                                )
+                                canonical_raw = v1_request_to_dsl_raw(v1_call)
                                 normalized = v1_call.as_normalized(canonical_raw)
                                 evt = _clone_event_with_raw(evt, v1_event, canonical_raw)
                             with (

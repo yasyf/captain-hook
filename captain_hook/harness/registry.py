@@ -47,9 +47,11 @@ class V1FrontendCall:
     original_tool_input: dict[str, Any] | None = None
     session_env: dict[str, str] | None = None
     ephemeral_session: bool = False
+    ephemeral_cwd: bool = False
     ask_capable: bool = False
     rewrite_capable: bool = True
     agent_transcript_path: str | None = None
+    omitted_fields: frozenset[str] = frozenset()
 
     @property
     def session_id(self) -> str | None:

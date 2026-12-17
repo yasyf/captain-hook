@@ -188,14 +188,20 @@ class ProductRuntime:
         warmups: list[str],
         discovery_stdout: list[str] | None,
         agent_transcript_path: str | None = None,
+        ephemeral_cwd: bool = False,
+        omitted_fields: frozenset[str] = frozenset(),
     ) -> tuple[dict[str, Any], Background | None]:
         req_type = str(msg["type"])
         req_id = str(msg["id"])
         ctx = cast(Mapping[str, Any], msg["context"])
         event = resolve_v1_event(msg)
-        raw = v1_request_to_dsl_raw(msg, ephemeral_session=ephemeral_session)
-        if agent_transcript_path:
-            raw["agent_transcript_path"] = agent_transcript_path
+        raw = v1_request_to_dsl_raw(
+            msg,
+            ephemeral_session=ephemeral_session,
+            ephemeral_cwd=ephemeral_cwd,
+            agent_transcript_path=agent_transcript_path,
+            omitted_fields=omitted_fields,
+        )
         harness = str(ctx["harness"])
         provider = HARNESS_TO_PROVIDER[harness]
         if env_override is not None:
@@ -500,6 +506,8 @@ class ProductRuntime:
                     warmups=warmups,
                     discovery_stdout=captured_stdout,
                     agent_transcript_path=call.agent_transcript_path,
+                    ephemeral_cwd=call.ephemeral_cwd,
+                    omitted_fields=call.omitted_fields,
                 )
                 if v1_resp["type"] == "error":
                     details = cast(Mapping[str, Any], v1_resp.get("details") or {})
@@ -509,9 +517,7 @@ class ProductRuntime:
                         return EventResponse(status="ok", stdout=stdout, stderr=stderr, exit=exit_code), None
                     return EventResponse(status="error", stdout=stdout, stderr=stderr, exit=1), None
                 v1_event = resolve_v1_event(call.request)
-                canonical_raw = v1_request_to_dsl_raw(call.request, ephemeral_session=call.ephemeral_session)
-                if call.agent_transcript_path:
-                    canonical_raw["agent_transcript_path"] = call.agent_transcript_path
+                canonical_raw = v1_request_to_dsl_raw(call)
                 reply_ctx = reqenv.RequestOverrides(
                     env=request.env,
                     cwd=request.cwd,
@@ -549,11 +555,7 @@ class ProductRuntime:
                 return self._response(buffers), None
             if v1_call is not None:
                 dispatch_event_kind = resolve_v1_event(v1_call.request)
-                canonical_raw = v1_request_to_dsl_raw(
-                    v1_call.request, ephemeral_session=v1_call.ephemeral_session
-                )
-                if v1_call.agent_transcript_path:
-                    canonical_raw["agent_transcript_path"] = v1_call.agent_transcript_path
+                canonical_raw = v1_request_to_dsl_raw(v1_call)
                 normalized = v1_call.as_normalized(canonical_raw)
                 dispatch_raw: Any = canonical_raw
                 session_id = v1_call.session_id

@@ -114,11 +114,9 @@ class ClaudeCodeAdapter:
         raw_sid = raw.get("session_id")
         ephemeral = not (isinstance(raw_sid, str) and bool(raw_sid))
         session_id = f"ephemeral-{uuid4().hex}" if ephemeral else cast(str, raw_sid)
-        effective_cwd = (
-            raw_cwd
-            if isinstance(raw_cwd := raw.get("cwd"), str) and raw_cwd
-            else (cwd or str(reqenv.cwd()))
-        )
+        raw_cwd = raw.get("cwd")
+        ephemeral_cwd = not (isinstance(raw_cwd, str) and bool(raw_cwd))
+        effective_cwd = (cwd or str(reqenv.cwd())) if ephemeral_cwd else cast(str, raw_cwd)
         req_id = request_id or f"cc-{uuid4().hex[:12]}"
         ts = int(time.time() * 1000) if timestamp_ms is None else timestamp_ms
         raw_tp = raw.get("transcript_path")
@@ -151,18 +149,35 @@ class ClaudeCodeAdapter:
         original_tool_input: dict[str, Any] | None = None
         ask_capable = False
         rewrite_capable = True
+        omitted: set[str] = set()
 
         match event:
             case Event.SessionStart:
                 req["type"] = "session.start"
-                req["source"] = str(raw.get("source") or "startup")
+                if isinstance(raw_source := raw.get("source"), str) and raw_source:
+                    req["source"] = raw_source
+                else:
+                    req["source"] = "startup"
+                    omitted.add("source")
+                if (prev := raw.get("previous_session_file")) is not None:
+                    req["previous_session_file"] = prev
             case Event.SessionEnd:
                 req["type"] = "session.end"
-                req["reason"] = str(raw.get("reason") or "other")
+                if isinstance(raw_reason := raw.get("reason"), str) and raw_reason:
+                    req["reason"] = raw_reason
+                else:
+                    req["reason"] = "other"
+                    omitted.add("reason")
+                if (target := raw.get("target_session_file")) is not None:
+                    req["target_session_file"] = target
             case Event.UserPromptSubmit:
                 req["type"] = "prompt.submit"
-                req["prompt"] = str(raw.get("prompt") or "")
-                for key in ("source", "images", "is_meta", "origin_server"):
+                if isinstance(raw_prompt := raw.get("prompt"), str):
+                    req["prompt"] = raw_prompt
+                else:
+                    req["prompt"] = ""
+                    omitted.add("prompt")
+                for key in ("source", "images", "streaming_behavior", "is_meta", "origin_server"):
                     if (val := raw.get(key)) is not None:
                         req[key] = val
             case Event.PreToolUse:
@@ -200,7 +215,11 @@ class ClaudeCodeAdapter:
                     req["parent_tool_call_id"] = None
                 if event is Event.PostToolUseFailure:
                     req["is_error"] = True
-                    req["error"] = str(raw.get("error") or "")
+                    if isinstance(raw_error := raw.get("error"), str):
+                        req["error"] = raw_error
+                    else:
+                        req["error"] = ""
+                        omitted.add("error")
                     req["is_interrupt"] = bool(raw.get("is_interrupt", False))
                 else:
                     req["is_error"] = False
@@ -221,9 +240,14 @@ class ClaudeCodeAdapter:
                         req[key] = val
             case Event.PreCompact:
                 req["type"] = "compact.before"
-                req["trigger"] = str(raw.get("trigger") or "auto")
-                if (ci := raw.get("custom_instructions")) is not None:
-                    req["custom_instructions"] = ci
+                if isinstance(raw_trigger := raw.get("trigger"), str) and raw_trigger:
+                    req["trigger"] = raw_trigger
+                else:
+                    req["trigger"] = "auto"
+                    omitted.add("trigger")
+                for key in ("custom_instructions", "will_retry", "tokens_before", "first_kept_entry_id"):
+                    if (val := raw.get(key)) is not None:
+                        req[key] = val
             case Event.PermissionRequest:
                 req["type"] = "permission.request"
                 tool_name = str(raw.get("tool_name") or "")
@@ -256,7 +280,11 @@ class ClaudeCodeAdapter:
                 req["stop_hook_active"] = bool(raw.get("stop_hook_active", False))
                 if isinstance(aid := raw.get("agent_id"), str) and aid:
                     req["subagent_id"] = aid
-                if isinstance(stype := raw.get("agent_type"), str) and stype:
+                raw_tool_input = raw.get("tool_input")
+                stype = raw.get("agent_type") or (
+                    raw_tool_input.get("subagent_type") if isinstance(raw_tool_input, Mapping) else ""
+                )
+                if isinstance(stype, str) and stype:
                     req["subagent_type"] = stype
                 if isinstance(stp := raw.get("agent_transcript_path"), str) and stp:
                     req["subagent_transcript_path"] = stp
@@ -265,10 +293,14 @@ class ClaudeCodeAdapter:
                         req[key] = val
             case Event.Notification:
                 req["type"] = "notification"
-                req["message"] = str(raw.get("message") or "")
+                if isinstance(raw_message := raw.get("message"), str):
+                    req["message"] = raw_message
+                else:
+                    req["message"] = ""
+                    omitted.add("message")
                 if isinstance(ntype := raw.get("notification_type"), str) and ntype:
                     req["notification_type"] = ntype
-                if isinstance(title := raw.get("title"), str) and title:
+                if isinstance(title := raw.get("title"), str):
                     req["title"] = title
             case _:
                 raise ValueError(f"event {event.name!r} has no Protocol v1 representation")
@@ -281,9 +313,11 @@ class ClaudeCodeAdapter:
             original_tool_name=original_tool_name,
             original_tool_input=original_tool_input,
             ephemeral_session=ephemeral,
+            ephemeral_cwd=ephemeral_cwd,
             ask_capable=ask_capable,
             rewrite_capable=rewrite_capable,
             agent_transcript_path=explicit_atp,
+            omitted_fields=frozenset(omitted),
         )
 
     def from_v1_response(self, response: Mapping[str, Any], call: V1FrontendCall) -> Envelope | None:
