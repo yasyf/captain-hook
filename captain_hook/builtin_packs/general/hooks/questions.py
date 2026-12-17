@@ -10,6 +10,7 @@ from spawnllm import Binary, BinaryAnswer, Refused
 from captain_hook import (
     Allow,
     BaseHookEvent,
+    Block,
     Cmd,
     CustomCondition,
     Event,
@@ -21,8 +22,10 @@ from captain_hook import (
     Signal,
     Signals,
     T,
+    Tool,
     UsedSkill,
     Warn,
+    hook,
     on,
 )
 from captain_hook.primitives.llm import consume_signals, matched_signals
@@ -610,3 +613,82 @@ def narrate_then_wait(evt: BaseHookEvent) -> HookResult | None:
             return evt.warn(NARRATE_MESSAGE)
         case _:
             return None
+
+
+PR_CONTEXT = re.compile(r"(?i)#\d+|\bPR\b|\bpull request\b|\bmerg(?:e|es|ed|ing)\b|\bland(?:s|ing)?\b")
+APPROVAL_HANDOFF = re.compile(
+    r"(?i)\byou(?:r own)? approve\b|\b(?:click|press|hit) (?:the )?approve\b"
+    r"|\bapprove (?:it |this |the pr |#\d+ )?on github\b"
+)
+LEADING_APPROVE = re.compile(r"(?i)^\s*approve\b")
+
+
+class HandsOffPrApproval(CustomCondition):
+    """True when an ask about landing a PR tells the user to approve it themselves instead of asking to merge."""
+
+    def check(self, evt: BaseHookEvent) -> bool:
+        questions = evt.input.raw.get("questions") or ()
+        labels = [option.get("label", "") for question in questions for option in question.get("options") or ()]
+        text = "\n".join(
+            [
+                *(question.get("question", "") for question in questions),
+                *labels,
+                *(option.get("description", "") for question in questions for option in question.get("options") or ()),
+            ]
+        )
+        return PR_CONTEXT.search(text) is not None and (
+            APPROVAL_HANDOFF.search(text) is not None or any(LEADING_APPROVE.match(label) for label in labels)
+        )
+
+
+def land_ask(question: str, *options: tuple[str, str]) -> Input:
+    return Input(
+        tool="AskUserQuestion",
+        tool_input={
+            "questions": [
+                {
+                    "question": question,
+                    "header": "Land PR",
+                    "options": [{"label": label, "description": description} for label, description in options],
+                }
+            ]
+        },
+    )
+
+
+hook(
+    Event.PreToolUse,
+    only_if=[Tool("AskUserQuestion"), HandsOffPrApproval()],
+    message=(
+        "The user's pick on a ready PR is the approval, so never ask them to approve or click Approve on GitHub. "
+        "Ask `Merge #<N>?` with options such as `Merge, staging, then prod`, and merge on that pick."
+    ),
+    block=True,
+    tests={
+        land_ask(
+            "#412 is green and bot-approved. How do you want to land it?",
+            ("Approve, staging test, then prod", "You Approve on GitHub; I merge after"),
+            ("Hold", "Leave it open."),
+        ): Block(pattern="Merge #<N>"),
+        land_ask(
+            "#412 needs your own Approve on GitHub before I merge. Ready?",
+            ("Done, merge it", "I clicked Approve."),
+            ("Hold", "Leave it open."),
+        ): Block(pattern="Merge #<N>"),
+        land_ask(
+            "Merge #412 now?",
+            ("Merge, staging, then prod", "I merge now, test on staging, then release."),
+            ("Don't merge yet", "It stays open while you look at the diff."),
+        ): Allow(),
+        land_ask(
+            "Approve the cache plan?",
+            ("Approve", "I build it as written."),
+            ("Revise", "I change the plan first."),
+        ): Allow(),
+        land_ask(
+            "Merge #412? Both review bots approved head 963937dd7.",
+            ("Merge", "I merge now."),
+            ("Hold", "Leave it open."),
+        ): Allow(),
+    },
+)
