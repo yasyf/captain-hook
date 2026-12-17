@@ -433,6 +433,7 @@ and lift each through these ticket kinds:
 | `sessions.kill-session` | `program`, `process` | once, 2 minutes | `ruling`, the judge reads answers tagged `scope:durable` and `sessions-guard` naming the program, and allows a codex session hosting no other session only when the words list its pid or set an age floor it clears |
 | `sessions.kill.owner` | `pid` | once, 1 hour | `user-named`, the judge reads the user's words and answers naming the pid |
 | `sessions.kill.tap` | `target`, `process` | once, 2 minutes | `card-tap`, the user's go tap within the hour on a board card whose words, stamped on the tap, name the pid or program and the acting lane |
+| `sessions.kill.asked` | `pid` | once, 2 minutes | `owner-asked`, the judge reads the words the user typed in the last hour against the process record, and refuses when unsure |
 
 A ruling covers its target while it stands. Every check reads it again, so each new
 call on that target mints its own once ticket, and the ticket's two minutes cover
@@ -460,6 +461,30 @@ The `.owner` kinds serve only the spawning root: the main thread of a session wi
 no root session above it. They run after the other lifts deny, and their judge reads only the
 user's words and answers that name the exact handle, label, or pid. A description, a
 general cleanup request, or words naming another target permit nothing.
+
+`sessions.kill.asked` lifts one kill for the spawning root when the user's typed words
+ask to end a process, or a group it belongs to, without naming its pid. It runs after
+every other lift denies, and only for a process that no agent session holds, that hosts
+no session, and that does not run directly under a protected process. The whole
+command must be exactly `kill <pid>` or `kill -<SIGNAL> <pid>` with one decimal pid. The
+guard refuses every other form without reading it further, so a loop, a delay, a wrapper,
+a pipe, a redirect, a comment, a second pid, or `-s` keeps the block. The session must first have run `ps -o pid,ppid,pgid,lstart,command -p <pid>` as
+a whole command of its own, and that output must show the process's five fields as the
+guard reads them.
+
+The judge reads the words the user typed in each prompt and queued message of the last
+hour against the process record. Lines a message quotes with `>` are context for the
+judge and never the user's words, and a message that carries a pasted or injected span
+counts for nothing. A yes to a question about some processes covers those processes
+only, and the judge rules on each pid on its own. A judge that is unsure or fails keeps
+the block, where the other kinds let the action go ahead unchecked.
+
+One message lifts one signal to one process, once. A retry of the same kill passes for
+two minutes, and a different signal or a later retry needs new words. The guard reads the
+process table again after the judge answers and keeps the block when the pid has changed
+or has come under a protected process. Outside a long-running
+drive the refusal names the step still owed, which is the lone `kill`, the `ps` read,
+or the typed word, `AskUserQuestion` pick, or cc-notes order that lifts it.
 
 `sessions.task-stop` covers one task for the agent that started it. On
 `PostToolUse`, the pack mints a ticket at place `{agent: "<session>/<agent>", task}`

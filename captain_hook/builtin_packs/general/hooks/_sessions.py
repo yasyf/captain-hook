@@ -60,8 +60,8 @@ from captain_hook.tickets import (
 )
 from captain_hook.tickets import context as ticket_context
 from captain_hook.tickets.conditions import GO, HOLD
-from captain_hook.tickets.context import TranscriptSources, holds, names, written_at
-from captain_hook.tickets.decide import Undecided
+from captain_hook.tickets.context import TranscriptSources, holds, names, said_evidence, written_at
+from captain_hook.tickets.decide import FailedOpen, Undecided
 from captain_hook.transcripts import tree_calls_naming
 from captain_hook.util import proc, reqenv
 from captain_hook.util.paths import resolve_long_running_state, resolve_target
@@ -255,6 +255,34 @@ OWNER_NAMED_RULES = (
     "only describe the target permit nothing. One owner instruction permits one such action."
 )
 OWNER_NAMED_TTL = timedelta(hours=1)
+OWNER_ASKED_RULES = (
+    "The pending action sends one signal to one leftover process. The guard has already proven that no agent session "
+    "holds it, that it hosts no session, and that the acting session read its `ps` line. The payload is its process "
+    "record: its pid and start time, its parent pid, its command, and the signal. Each evidence item is one message "
+    "the owner typed within the last hour. Its quote holds the owner's own words. Its detail holds what those words "
+    "answer: the lines of the agent's message the owner quoted when replying, or the end of the agent's message "
+    "before it. Read the quote as the owner's answer to the detail; the detail itself is never the owner's word. "
+    "Allow only when both of these hold. One: the quote itself is a request to kill, end, stop, clear, or clean up "
+    "processes, or a yes to a detail that asks whether to. A quote that only reports that processes are stuck, slow, "
+    "or harmful is not a request, and a request that appears only in the detail is not the owner's. Two: this process "
+    "is one of them, because its command, paths, or program show a job, directory, or program that the owner's words "
+    "mention or, when the words are a yes or a general cleanup request, that the detail's question about processes "
+    "mentions anywhere in it. When both hold, pick that item: the owner need not name a pid, and a request to end a "
+    "process covers whichever signal is sent. A yes or a general cleanup request with no detail asking about "
+    "processes names no process and permits nothing. Deny when the answer is about something else, asks to keep the "
+    "process, only describes it, or when nothing in the record shows the job, directory, or program the answer is "
+    "about."
+)
+MARKUP = re.compile(r"</?[A-Za-z][\w-]*(?=[\s>/])")
+ASKED_ALONE = "Run `kill {pid}` as the whole command, and the owner's typed word to end it lifts one kill."
+ASKED_READ = (
+    "Run `ps -o pid,ppid,pgid,lstart,command -p {pid}` alone, then the owner's typed word to end it lifts one kill."
+)
+PS_READ = ("-o", "pid,ppid,pgid,lstart,command", "-p")
+ASKED_HOW = (
+    "The owner's typed word to end it or its group, an `AskUserQuestion` pick of pid {pid}, or a cc-notes order lifts "
+    "one kill."
+)
 QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”')
 QUOTED_WORDS = 3
 TYPED = frozenset({"prompt", "queued"})
@@ -384,6 +412,24 @@ def inline_ask(description: str, pick: str = "Stop them") -> list[dict[str, Any]
     asked = {"questions": [{"question": question, "header": "Stale procs", "multiSelect": False, "options": options}]}
     answered = {**asked, "answers": {question: pick}, "annotations": {}}
     return inline_call("AskUserQuestion", asked, f'"{question}"="{pick}"', answered)
+
+
+def inline_ps(*rows: ProcessRow, command: str | None = None, pgid: int | None = None) -> list[dict[str, Any]]:
+    printed = "\n".join(
+        f"{row.pid:>5} {row.ppid:>5} {row.pgid if pgid is None else pgid:>5} "
+        f"{row.started.replace(tzinfo=UTC).astimezone():%a %b %e %T %Y}     {row.command}"
+        for row in rows
+    )
+    read = command or f"ps -o pid,ppid,pgid,lstart,command -p {','.join(str(row.pid) for row in rows)}"
+    return inline_call("Bash", {"command": read}, f"  PID  PPID  PGID STARTED                      COMMAND\n{printed}")
+
+
+def inline_queued(words: str, said: datetime, origin: str = "human") -> dict[str, Any]:
+    return {
+        "type": "attachment",
+        "timestamp": said.isoformat(),
+        "attachment": {"type": "queued_command", "prompt": words, "commandMode": "prompt", "origin": {"kind": origin}},
+    }
 
 
 def inline_create(
@@ -940,6 +986,22 @@ def ps_shows(row: ProcessRow, output: str) -> bool:
     )
 
 
+def ps_read(evt: BaseHookEvent, row: ProcessRow) -> bool:
+    """Whether a finished ``Bash`` call that ran only ``ps -o pid,ppid,pgid,lstart,command -p`` printed *row* whole."""
+    local = row.started.replace(tzinfo=UTC).astimezone()
+    lstart = f"{local:%a %b} {local.day} {local:%H:%M:%S %Y}"
+    printed = [str(row.pid), str(row.ppid), str(row.pgid), *lstart.split(), *row.command.split()]
+    return any(
+        asked[:-1] == ["ps", *PS_READ]
+        and str(row.pid) in (pids := asked[-1].split(","))
+        and all(map(str.isdecimal, pids))
+        and printed in map(str.split, use.result.content.splitlines())
+        for turn in evt.ctx.t.turns
+        for use in turn.tool_uses
+        if use.result is not None and isinstance(bash := use.call, BashCall) and (asked := bash.command.split(" "))
+    )
+
+
 def adoption_gap(
     drive: Drive, row: ProcessRow, chain: tuple[ProcessRow, ...], outputs: Callable[[], Iterable[str]]
 ) -> str | None:
@@ -1097,6 +1159,7 @@ def pid_verdict(
     fix: str,
     outputs: Callable[[], Iterable[str]],
     lifted: Callable[[ProcessRow, str], Ungranted | None] | None = None,
+    asked: Callable[[ProcessRow, str | None, Ungranted], Ungranted | None] | None = None,
 ) -> str | Ungranted | None:
     ownership = facts.ownership
     if isinstance(ownership, Unreadable):
@@ -1133,17 +1196,29 @@ def pid_verdict(
     if (gap := facts.drive_gap(row, agent, ownership, outputs)) is None:
         return None
     if ownership.owner is None:
-        message = (
+        rule = (
             f"BLOCKED: ownership of {describe(row)} is unproven because the guard cannot resolve this session's own "
-            f"agent process. {fix}"
+            "agent process."
         )
+        message = f"{rule} {fix}"
     else:
         holder = f"under {agent.argv0} {agent.pid}" if agent is not None else "with no agent ancestor to vouch for it"
-        message = (
-            f"BLOCKED: {describe(row)} runs {holder}, and no recorded per-task creation identity ties it to this "
-            f"task. Let it finish, or ask the owner to end it; {gap}."
+        rule = (
+            f"BLOCKED: {describe(row)} runs {holder}, and no recorded per-task creation identity ties it to this task."
         )
-    return message if lifted is None else lifted(row, message)
+        message = f"{rule} Let it finish, or ask the owner to end it; {gap}."
+    if lifted is None:
+        return message
+    ungranted = lifted(row, message)
+    if (
+        ungranted is None
+        or asked is None
+        or agent is not None
+        or hosts_agent(row)
+        or (row.ppid != LAUNCHD_PID and row.ppid in ownership.protected)
+    ):
+        return ungranted
+    return asked(row, rule if facts.drive is None else None, ungranted)
 
 
 def literal_head(call: Call) -> bool:
@@ -1825,6 +1900,64 @@ class OrderRecorded(CustomTicketCondition):
         ] or None
 
 
+def own_words(item: Evidence) -> Evidence | None:
+    """*item* cut to the words its author typed, with the lines it quotes moved into its detail.
+
+    ``None`` for a message that carries markup, since a pasted or injected span is not its author's word and
+    nothing tells the two apart inside one message, and for one that only quotes.
+    """
+    if MARKUP.search(item.quote):
+        return None
+    lines = [line.strip() for line in item.quote.splitlines()]
+    if not (own := "\n".join(line for line in lines if line and not line.startswith(">"))):
+        return None
+    quoted = " ".join(line.removeprefix(">").strip() for line in lines if line.startswith(">"))
+    detail = f"the owner typed this in reply to the agent's lines: {quoted}" if quoted else item.detail
+    return said_evidence(own, item.said_at, item.source, detail)
+
+
+def asked_claim(ctx: Context, item: Evidence) -> str:
+    return f"{ctx.kind}:{item.id}:{ctx.action.payload['process']}"
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerTyped(CustomTicketCondition):
+    """The owner's own words from each prompt and queued message of the last hour, whatever they name.
+
+    Words already spent on this process are left out, so they mint one ticket for it and no second.
+    """
+
+    def evidence(self, ctx: Context) -> list[Evidence] | None:
+        since = store.now() - OWNER_NAMED_TTL
+        return [
+            words
+            for item in ctx.said
+            if item.source in TYPED
+            and item.said_at is not None
+            and item.said_at >= since
+            and (words := own_words(item)) is not None
+            and store.holder(asked_claim(ctx, words)) is None
+        ] or None
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerAsked(CustomTicketCondition):
+    """The owner's words *judge* is sure ask for the action, each spent on this process.
+
+    Unsure, the judge finds nothing, so the action never goes ahead unchecked.
+    """
+
+    judge: Decide
+
+    def evidence(self, ctx: Context) -> list[Evidence] | None:
+        try:
+            cited = self.judge.evidence(ctx)
+        except FailedOpen as exc:
+            raise Undecided(exc.cause) from exc
+        signal = ctx.action.payload["signal"]
+        return cited if cited and all(store.claim(asked_claim(ctx, item), signal) for item in cited) else None
+
+
 def user_named(key: str) -> Decide:
     return Decide(OWNER_NAMED_RULES, over=(UserSaid(Names(key)), UserAnswered(Names(key), approved=False)))
 
@@ -1917,6 +2050,15 @@ KILL_TAPPED = Tickets(
     deny="Ask on a board card whose words name the pid or script and your lane; the owner's yes lifts one kill.",
     ttl=RETRY_WINDOW,
     hook="sessions.kill.tap",
+)
+KILL_ASKED = Tickets(
+    "sessions.kill.asked",
+    ("pid",),
+    Reach.ONCE,
+    rules=(Rule("owner-asked", OwnerAsked(Decide(OWNER_ASKED_RULES, over=(OwnerTyped(),)))),),
+    deny="Ask the owner which leftover processes to end; their typed words lift one kill of each.",
+    ttl=RETRY_WINDOW,
+    hook="sessions.kill.asked",
 )
 OWNER_NAMED = {
     TERMINAL_CLOSE.kind: TERMINAL_CLOSE_NAMED,
@@ -2011,6 +2153,49 @@ def kill_lift(evt: BaseHookEvent, row: ProcessRow, message: str) -> Ungranted | 
         summary=f"kill {row.pid}",
     )
     return owner_lift(evt, tickets, named, untapped)
+
+
+def asked_lift(
+    evt: BaseHookEvent, alone: bool, signal: str, row: ProcessRow, rule: str | None, ungranted: Ungranted
+) -> Ungranted | None:
+    """``None`` when the owner's typed words ask to end *row*, a leftover this session read, for the spawning root.
+
+    Only a call whose whole command is ``kill <pid>`` or ``kill -<SIGNAL> <pid>`` (*alone*) is lifted, so no other
+    shell form repeats, defers, or re-aims it, and the owner's words lift one *signal* to one process once. A
+    refusal says what lifts it after *rule*; with no *rule*, the drive's own refusal stands.
+    """
+    if not spawning_root(evt):
+        return ungranted
+    read = alone and ps_read(evt, row)
+    how = (ASKED_HOW if read else ASKED_READ if alone else ASKED_ALONE).format(pid=row.pid)
+    message = f"{rule} {how}" if rule is not None else ungranted.message
+    if not read:
+        return Ungranted(message, ungranted.detail)
+    action = Proposal(
+        place={"pid": str(row.pid)},
+        payload={
+            "process": f"{row.pid}@{row.started.isoformat()}",
+            "parent": row.ppid,
+            "command": row.command,
+            "signal": signal,
+        },
+        summary=f"kill -{signal} {row.pid}",
+    )
+    if not isinstance(verdict := KILL_ASKED.check(evt, action), Allow):
+        return Ungranted(message, f"{ungranted.detail} {KILL_ASKED.hook}: {verdict.detail}".strip())
+    if (
+        isinstance(now := read_ownership(), Ownership)
+        and now.table.rows.get(row.pid) == row
+        and row.pid not in now.protected
+        and (row.ppid == LAUNCHD_PID or row.ppid not in now.protected)
+        and now.table.nearest(row.ppid, is_agent) is None
+    ):
+        return None
+    return Ungranted(
+        message,
+        f"{ungranted.detail} pid {row.pid} changed or came under a protected process while the judge read the "
+        "owner's words.".strip(),
+    )
 
 
 def block_first(evt: ToolRewriteEvent, messages: Iterable[str | Ungranted | None]) -> HookResult | None:
