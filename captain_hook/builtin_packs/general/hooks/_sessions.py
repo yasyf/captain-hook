@@ -1922,21 +1922,30 @@ def asked_claim(ctx: Context, item: Evidence) -> str:
 
 @dataclass(frozen=True, slots=True)
 class OwnerTyped(CustomTicketCondition):
-    """The owner's own words from each prompt and queued message of the last hour, whatever they name.
+    """The owner's own words from each prompt and queued message of the last hour, and each tap on a cc-slack card.
 
-    Words already spent on this process are left out, so they mint one ticket for it and no second.
+    A tap reads as the label picked, with the card's question and options as its detail. Words already spent on
+    this process are left out, so they mint one ticket for it and no second.
     """
 
     def evidence(self, ctx: Context) -> list[Evidence] | None:
         since = store.now() - OWNER_NAMED_TTL
+        typed = (words for item in ctx.said if item.source in TYPED and (words := own_words(item)) is not None)
+        tapped = (
+            Evidence(
+                id=answer.id,
+                source=answer.source,
+                quote=answer.quote,
+                said_at=answer.said_at,
+                detail=f"the owner tapped this option on the agent's Slack card: {answer.detail}",
+            )
+            for answer in ctx.answers
+            if answer.source == "card"
+        )
         return [
             words
-            for item in ctx.said
-            if item.source in TYPED
-            and item.said_at is not None
-            and item.said_at >= since
-            and (words := own_words(item)) is not None
-            and store.holder(asked_claim(ctx, words)) is None
+            for words in (*typed, *tapped)
+            if words.said_at is not None and words.said_at >= since and store.holder(asked_claim(ctx, words)) is None
         ] or None
 
 

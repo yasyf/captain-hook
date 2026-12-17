@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 from datetime import UTC, datetime, timedelta
@@ -466,6 +467,31 @@ def typed(words: str) -> Input:
     )
 
 
+def tapped(label: str, question: str, options: list[str]) -> Input:
+    payload = {"type": "slack.action", "action_ts": "1.2", "label": label, "question": question, "options": options}
+    tap = f'<channel source="plugin:cc-slack:channel" type="slack.action">\n{json.dumps(payload)}\n</channel>'
+    row = {
+        "type": "user",
+        "isMeta": True,
+        "timestamp": ORDER_SAID.isoformat(),
+        "message": {"role": "user", "content": tap},
+    }
+    return cleanup(
+        command="kill 18300",
+        transcript=cleanup_transcript(18300, heard=row),
+        decide=jev_allows("card:1.2"),
+    )
+
+
+def slack_said(**fields: object) -> Input:
+    message = json.dumps({"type": "slack.message", "text": "yes, end whatever is left over", **fields})
+    row = inline_queued(
+        f'<channel source="plugin:cc-slack:channel" type="slack.message">\n{message}\n</channel>', ORDER_SAID
+    )
+    return cleanup(command="kill 18300", transcript=cleanup_transcript(18300, heard=row), decide=JEV_REFUSES)
+
+
+CARD_QUESTION = "End the 2 idle dashboard servers my 5 AM rerun left behind?"
 cleanup = partial(guarded, session_id=INLINE_SESSION, transcript=cleanup_transcript(18300), decide=CLEANUP_ALLOWS)
 ordered = partial(
     guarded,
@@ -715,6 +741,9 @@ def kill_verdict(call: Call, facts: Facts, evt: ToolRewriteEvent) -> str | Ungra
         cleanup(command="kill 18300"): Allow(),
         cleanup(command="kill -TERM 18300"): Allow(),
         typed(STALE_REPLY): Allow(),
+        tapped("End the 2 servers", CARD_QUESTION, ["End the 2 servers", "Keep them"]): Allow(),
+        slack_said(operator=False): Block(pattern="ownership of pid 18300"),
+        slack_said(operator=True, from_claude=True): Block(pattern="ownership of pid 18300"),
         cleanup(command="kill 18300", transcript=cleanup_transcript()): Block(
             pattern="Run `ps -o pid,ppid,pgid,lstart,command -p 18300` alone"
         ),
