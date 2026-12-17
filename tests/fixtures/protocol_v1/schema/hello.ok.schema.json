@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/hello.ok.schema.json",
+  "title": "hello.ok response",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "selected_v",
+    "server"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "hello.ok"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "selected_v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "server": {
+      "type": "object",
+      "required": [
+        "name",
+        "version",
+        "pid",
+        "role"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "event_worker",
+            "tool_daemon",
+            "delivery_endpoint",
+            "combined"
+          ]
+        },
+        "instructions": {
+          "type": "string"
+        }
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/Capability"
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_frame_bytes": {
+          "type": "integer",
+          "minimum": 1024
+        },
+        "default_timeout_ms": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/session.end.schema.json",
+  "title": "session.end event request",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "context",
+    "reason"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "session.end"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "context": {
+      "$ref": "common.schema.json#/$defs/EventContext"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "quit",
+        "clear",
+        "logout",
+        "prompt_input_exit",
+        "reload",
+        "new",
+        "resume",
+        "fork",
+        "other"
+      ]
+    },
+    "target_session_file": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

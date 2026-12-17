@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/tools.call.schema.json",
+  "title": "tools.call request",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "name",
+    "arguments",
+    "context"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "tools.call"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "arguments": {
+      "type": "object"
+    },
+    "context": {
+      "$ref": "common.schema.json#/$defs/ToolCallContext"
+    }
+  }
+}

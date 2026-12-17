@@ -1,0 +1,43 @@
+{
+  "fixture_kind": "frontend_roundtrip",
+  "source_fixture": "cc-unichat/pi-spike/tests/fixtures/claude-2.1.285.jsonl:8,14",
+  "harness": "claude-code",
+  "native_event": {
+    "hook_event_name": "SessionStart",
+    "session_id": "37b41fd0-30c3-4480-8913-fb6cef305d18",
+    "cwd": "/home/sprite",
+    "transcript_path": "/home/sprite/.claude/projects/-home-sprite/37b41fd0-30c3-4480-8913-fb6cef305d18.jsonl",
+    "permission_mode": "bypassPermissions",
+    "source": "startup"
+  },
+  "neutral_request": {
+    "v": 1,
+    "type": "session.start",
+    "id": "cc-ss-1",
+    "context": {
+      "harness": "claude-code",
+      "harness_version": "2.1.285",
+      "session_id": "37b41fd0-30c3-4480-8913-fb6cef305d18",
+      "cwd": "/home/sprite",
+      "root": "/home/sprite",
+      "transcript_path": "/home/sprite/.claude/projects/-home-sprite/37b41fd0-30c3-4480-8913-fb6cef305d18.jsonl",
+      "timestamp_ms": 1794906382000,
+      "permission_mode": "bypassPermissions",
+      "native_event": "SessionStart"
+    },
+    "source": "startup"
+  },
+  "neutral_response": {
+    "v": 1,
+    "type": "session.start.ok",
+    "id": "cc-ss-1",
+    "additional_context": "Load the always-used deferred tools in one batch before anything else on your first turn. Run `ToolSearch` with query `select:TaskCreate,TaskGet,TaskList,TaskStop,TaskUpdate,Monitor,SendMessage` and `max_results` 7.",
+    "elapsed_ms": 11.2
+  },
+  "native_response": {
+    "hookSpecificOutput": {
+      "hookEventName": "SessionStart",
+      "additionalContext": "Load the always-used deferred tools in one batch before anything else on your first turn. Run `ToolSearch` with query `select:TaskCreate,TaskGet,TaskList,TaskStop,TaskUpdate,Monitor,SendMessage` and `max_results` 7."
+    }
+  }
+}

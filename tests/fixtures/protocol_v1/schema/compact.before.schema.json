@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/compact.before.schema.json",
+  "title": "compact.before event request",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "context",
+    "trigger"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "compact.before"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "context": {
+      "$ref": "common.schema.json#/$defs/EventContext"
+    },
+    "trigger": {
+      "type": "string",
+      "enum": [
+        "manual",
+        "auto",
+        "threshold",
+        "overflow"
+      ]
+    },
+    "custom_instructions": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "will_retry": {
+      "type": "boolean"
+    },
+    "tokens_before": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "first_kept_entry_id": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/compact.before.ok.schema.json",
+  "title": "compact.before.ok event response",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "action"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "compact.before.ok"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "cancel",
+        "replace"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "compaction": {
+      "$ref": "common.schema.json#/$defs/CompactionPayload"
+    },
+    "additional_context": {
+      "type": "string"
+    },
+    "system_message": {
+      "type": "string"
+    },
+    "guard": {
+      "$ref": "common.schema.json#/$defs/GuardStatus"
+    },
+    "stderr": {
+      "type": "string"
+    },
+    "elapsed_ms": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "replace"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "required": [
+          "compaction"
+        ]
+      }
+    }
+  ]
+}

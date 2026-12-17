@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/tools.cancel.schema.json",
+  "title": "tools.cancel notification",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "target_id"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "tools.cancel"
+    },
+    "target_id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "reason": {
+      "type": "string"
+    }
+  }
+}

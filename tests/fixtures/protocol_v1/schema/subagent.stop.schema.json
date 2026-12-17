@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/subagent.stop.schema.json",
+  "title": "subagent.stop event request",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "context",
+    "stop_hook_active"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "subagent.stop"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "context": {
+      "$ref": "common.schema.json#/$defs/EventContext"
+    },
+    "subagent_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "subagent_type": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stop_hook_active": {
+      "type": "boolean"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "completed",
+        "aborted",
+        "error"
+      ]
+    },
+    "last_assistant_message": {
+      "type": "string"
+    },
+    "subagent_transcript_path": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

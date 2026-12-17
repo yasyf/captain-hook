@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/tools.list.ok.schema.json",
+  "title": "tools.list.ok response",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "namespace",
+    "tools"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "tools.list.ok"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "namespace": {
+      "$ref": "common.schema.json#/$defs/ToolNamespace"
+    },
+    "tools": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/ToolDescriptor"
+      }
+    }
+  }
+}

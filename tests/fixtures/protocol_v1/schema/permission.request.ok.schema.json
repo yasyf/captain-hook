@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/permission.request.ok.schema.json",
+  "title": "permission.request.ok event response",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "action"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "permission.request.ok"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "block",
+        "rewrite",
+        "fallthrough"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "updated_input": {
+      "type": "object"
+    },
+    "remember": {
+      "type": "string",
+      "enum": [
+        "none",
+        "session",
+        "project"
+      ]
+    },
+    "system_message": {
+      "type": "string"
+    },
+    "guard": {
+      "$ref": "common.schema.json#/$defs/GuardStatus"
+    },
+    "stderr": {
+      "type": "string"
+    },
+    "elapsed_ms": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "block"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "required": [
+          "reason"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "rewrite"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "required": [
+          "updated_input"
+        ]
+      }
+    }
+  ]
+}

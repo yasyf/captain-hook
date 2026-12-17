@@ -1,0 +1,44 @@
+{
+  "fixture_kind": "frontend_roundtrip",
+  "source_fixture": "cc-unichat/pi-spike/tests/fixtures/codex-0.160.1-rollout.jsonl:1,12",
+  "harness": "codex",
+  "native_event": {
+    "timestamp": "2026-12-09T18:03:02.011Z",
+    "type": "event_msg",
+    "payload": {
+      "type": "task_complete",
+      "turn_id": "turn-1",
+      "last_agent_message": "Recorded the corrected constraints and queued the server and Android tool comparisons. Sam has the update; no decision is needed from him. The dashboard page refresh failed and was reported."
+    }
+  },
+  "neutral_request": {
+    "v": 1,
+    "type": "turn.stop",
+    "id": "cdx-ts-1",
+    "context": {
+      "harness": "codex",
+      "harness_version": "0.160.1",
+      "session_id": "01a25a8a-3cd0-7401-9cea-c5f5ca7d86e2",
+      "cwd": "/work/lane-sync",
+      "root": "/work/lane-sync",
+      "timestamp_ms": 1796839382011,
+      "native_event": "Stop"
+    },
+    "stop_hook_active": false,
+    "last_assistant_message": "Recorded the corrected constraints and queued the server and Android tool comparisons. Sam has the update; no decision is needed from him. The dashboard page refresh failed and was reported.",
+    "turn_id": "turn-1",
+    "outcome": "completed"
+  },
+  "neutral_response": {
+    "v": 1,
+    "type": "turn.stop.ok",
+    "id": "cdx-ts-1",
+    "action": "continue",
+    "reason": "Retry the failed dashboard page refresh or record a follow-up item before stopping.",
+    "elapsed_ms": 14.8
+  },
+  "native_response": {
+    "decision": "block",
+    "reason": "Retry the failed dashboard page refresh or record a follow-up item before stopping."
+  }
+}

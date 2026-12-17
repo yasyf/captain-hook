@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/session.registry.schema.json",
+  "title": "Session registry entry",
+  "type": "object",
+  "required": [
+    "v",
+    "id",
+    "harness",
+    "pid",
+    "cwd",
+    "session_file",
+    "deliver_socket",
+    "started_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "harness": {
+      "$ref": "common.schema.json#/$defs/Harness"
+    },
+    "pid": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "pid_started_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "cwd": {
+      "type": "string",
+      "minLength": 1
+    },
+    "session_file": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "deliver_socket": {
+      "$ref": "common.schema.json#/$defs/NullableSocketPath"
+    },
+    "rpc_socket": {
+      "$ref": "common.schema.json#/$defs/NullableSocketPath"
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "harness_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "starting",
+        "idle",
+        "busy",
+        "closing"
+      ]
+    },
+    "meta": {
+      "type": "object"
+    }
+  }
+}

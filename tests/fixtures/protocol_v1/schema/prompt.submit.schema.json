@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/prompt.submit.schema.json",
+  "title": "prompt.submit event request",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "context",
+    "prompt"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "prompt.submit"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "context": {
+      "$ref": "common.schema.json#/$defs/EventContext"
+    },
+    "prompt": {
+      "type": "string"
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "user",
+        "rpc",
+        "extension",
+        "channel",
+        "loop_wakeup",
+        "schedule_wakeup",
+        "other"
+      ]
+    },
+    "images": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/ImageAttachment"
+      }
+    },
+    "streaming_behavior": {
+      "type": "string",
+      "enum": [
+        "steer",
+        "follow_up"
+      ]
+    },
+    "is_meta": {
+      "type": "boolean"
+    },
+    "origin_server": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

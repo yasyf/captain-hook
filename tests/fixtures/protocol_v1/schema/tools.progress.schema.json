@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/tools.progress.schema.json",
+  "title": "tools.progress stream frame",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "seq"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "tools.progress"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "message": {
+      "type": "string"
+    },
+    "progress": {
+      "type": "number"
+    },
+    "total": {
+      "type": "number"
+    },
+    "content": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/ContentBlock"
+      }
+    },
+    "details": {}
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/message.ack.schema.json",
+  "title": "message.ack response",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "ok",
+    "delivered_as",
+    "idle",
+    "session_id",
+    "received_at_ms"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "message.ack"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "ok": {
+      "const": true
+    },
+    "delivered_as": {
+      "type": "string",
+      "enum": [
+        "steer",
+        "follow_up",
+        "next_turn"
+      ]
+    },
+    "idle": {
+      "type": "boolean"
+    },
+    "session_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "received_at_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "duplicate": {
+      "type": "boolean"
+    }
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "fixture_kind": "frontend_roundtrip",
+  "source_fixture": "captain-hook/pi-spike/captain_hook/harness/cursor/common.py:214-227",
+  "harness": "cursor-cloud",
+  "native_event": {
+    "hook_event_name": "afterMCPExecution",
+    "conversation_id": "bc-9f4a21",
+    "workspace_roots": [
+      "/workspace/repo"
+    ],
+    "tool_name": "cc-slack/slack_send",
+    "tool_input": "{\"channel_id\":\"C0123\",\"text\":\"Deploy green\"}",
+    "result_json": "{\"redacted\": true}"
+  },
+  "neutral_request": {
+    "v": 1,
+    "type": "tool.after",
+    "id": "curc-ta-1",
+    "context": {
+      "harness": "cursor-cloud",
+      "session_id": "bc-9f4a21",
+      "cwd": "/workspace/repo",
+      "root": "/workspace/repo",
+      "timestamp_ms": 1797430010500,
+      "native_event": "afterMCPExecution"
+    },
+    "tool_call_id": "curc-mcp-1",
+    "tool_name": "mcp__cc-slack__slack_send",
+    "tool_input": {
+      "channel_id": "C0123",
+      "text": "Deploy green"
+    },
+    "native_tool_name": "cc-slack/slack_send",
+    "is_error": false,
+    "tool_response": {
+      "redacted": true
+    },
+    "tool_response_redacted": true
+  },
+  "neutral_response": {
+    "v": 1,
+    "type": "tool.after.ok",
+    "id": "curc-ta-1",
+    "action": "allow",
+    "additional_context": "Recorded redacted MCP tool execution.",
+    "elapsed_ms": 3.8
+  },
+  "native_response": {
+    "additional_context": "Recorded redacted MCP tool execution."
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "fixture_kind": "frontend_roundtrip",
+  "source_fixture": "fixtures/rpc-session.events.jsonl:1,19",
+  "harness": "pi",
+  "native_event": {
+    "event": "tool_call",
+    "payload": {
+      "sessionId": "01a27ec9-670e-7379-bf6f-2217a32945fa",
+      "sessionFile": "/Users/yasyf/.vcache/scratch/pi-s0-rpc/sessions/2026-12-16T12-17-38-063Z_01a27ec9-670e-7379-bf6f-2217a32945fa.jsonl",
+      "cwd": "/Users/yasyf/Code/pi-core-spike",
+      "toolCallId": "toolu_01JV4Vu9Cj91D6ub5qsUgSs4",
+      "toolName": "read",
+      "input": {
+        "path": "PLAN.md",
+        "offset": 1,
+        "limit": 5
+      }
+    }
+  },
+  "neutral_request": {
+    "v": 1,
+    "type": "tool.before",
+    "id": "pi-tb-1",
+    "context": {
+      "harness": "pi",
+      "harness_version": "1.10.0",
+      "session_id": "01a27ec9-670e-7379-bf6f-2217a32945fa",
+      "cwd": "/Users/yasyf/Code/pi-core-spike",
+      "root": "/Users/yasyf/Code/pi-core-spike",
+      "transcript_path": "/Users/yasyf/.vcache/scratch/pi-s0-rpc/sessions/2026-12-16T12-17-38-063Z_01a27ec9-670e-7379-bf6f-2217a32945fa.jsonl",
+      "timestamp_ms": 1797423464079,
+      "client_pid": 57474,
+      "client_ppid": 57400,
+      "deadline_unix_ms": 1797423494079,
+      "env": {
+        "PI_SESSION_ID": "01a27ec9-670e-7379-bf6f-2217a32945fa",
+        "PI_PROJECT_DIR": "/Users/yasyf/Code/pi-core-spike"
+      },
+      "mandatory": true,
+      "native_event": "tool_call"
+    },
+    "tool_call_id": "toolu_01JV4Vu9Cj91D6ub5qsUgSs4",
+    "parent_tool_call_id": null,
+    "tool_name": "Read",
+    "tool_input": {
+      "file_path": "PLAN.md",
+      "offset": 1,
+      "limit": 5
+    },
+    "native_tool_name": "read",
+    "ask_capable": true,
+    "rewrite_capable": true
+  },
+  "neutral_response": {
+    "v": 1,
+    "type": "tool.before.ok",
+    "id": "pi-tb-1",
+    "action": "rewrite",
+    "approve": false,
+    "updated_input": {
+      "file_path": "PLAN.md",
+      "offset": 1,
+      "limit": 20
+    },
+    "additional_context": "Expanded read window to include full section header.",
+    "guard": "completed",
+    "elapsed_ms": 9.4
+  },
+  "native_response": {
+    "mutated_input": {
+      "path": "PLAN.md",
+      "offset": 1,
+      "limit": 20
+    },
+    "stashed_context": "Expanded read window to include full section header."
+  }
+}

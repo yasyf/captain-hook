@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/message.deliver.schema.json",
+  "title": "message.deliver request",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "source",
+    "content"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "message.deliver"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1
+    },
+    "content": {
+      "type": "string"
+    },
+    "deliver_as": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "steer",
+        "follow_up",
+        "next_turn"
+      ]
+    },
+    "subject_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "event_type": {
+      "type": "string",
+      "minLength": 1
+    },
+    "meta": {
+      "$ref": "common.schema.json#/$defs/StringMap"
+    },
+    "session_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "deadline_unix_ms": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "fixture_kind": "message_stream",
+  "source_fixture": "PROTOCOL.md control and error messages",
+  "messages": [
+    {
+      "v": 1,
+      "type": "hello",
+      "id": "ctrl-1",
+      "min_v": 1,
+      "max_v": 1,
+      "client": {
+        "name": "pi-core-hub",
+        "version": "1.0.0",
+        "harness": "pi",
+        "session_id": "01a27f6a-0cc4-76cb-b549-24642e3367ab",
+        "pid": 57474
+      },
+      "capabilities": [
+        "streaming",
+        "cancel",
+        "structured_content",
+        "tools_changed",
+        "events.permission_request",
+        "events.subagent",
+        "events.notification"
+      ]
+    },
+    {
+      "v": 1,
+      "type": "hello.ok",
+      "id": "ctrl-1",
+      "selected_v": 1,
+      "server": {
+        "name": "capt-hook-worker",
+        "version": "12.122.23",
+        "pid": 57510,
+        "role": "event_worker"
+      },
+      "capabilities": [
+        "events.permission_request",
+        "events.subagent",
+        "events.notification"
+      ],
+      "limits": {
+        "max_frame_bytes": 4194304,
+        "default_timeout_ms": 30000
+      }
+    },
+    {
+      "v": 1,
+      "type": "health.ping",
+      "id": "ctrl-2"
+    },
+    {
+      "v": 1,
+      "type": "health.ok",
+      "id": "ctrl-2",
+      "ok": true,
+      "pid": 57510,
+      "session_id": "01a27f6a-0cc4-76cb-b549-24642e3367ab",
+      "harness": "pi",
+      "idle": true,
+      "uptime_ms": 42150
+    },
+    {
+      "v": 1,
+      "type": "error",
+      "id": "ctrl-3",
+      "code": "timeout",
+      "message": "Hook evaluation exceeded deadline_unix_ms by 42ms.",
+      "retryable": true,
+      "details": {
+        "event_type": "tool.before",
+        "elapsed_ms": 30042
+      }
+    }
+  ]
+}

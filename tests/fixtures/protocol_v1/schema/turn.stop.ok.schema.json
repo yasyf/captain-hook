@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/turn.stop.ok.schema.json",
+  "title": "turn.stop.ok event response",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "action"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "turn.stop.ok"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "continue"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "system_message": {
+      "type": "string"
+    },
+    "guard": {
+      "$ref": "common.schema.json#/$defs/GuardStatus"
+    },
+    "stderr": {
+      "type": "string"
+    },
+    "elapsed_ms": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "if": {
+    "properties": {
+      "action": {
+        "const": "continue"
+      }
+    },
+    "required": [
+      "action"
+    ]
+  },
+  "then": {
+    "required": [
+      "reason"
+    ]
+  }
+}

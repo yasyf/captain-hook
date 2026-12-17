@@ -1,0 +1,194 @@
+{
+  "fixture_kind": "message_stream",
+  "source_fixture": "cc-context/internal/mcpserver + cc-inbox/internal/cli/mcp_stdio.go",
+  "messages": [
+    {
+      "v": 1,
+      "type": "tools.list",
+      "id": "tl-1",
+      "cwd": "/Users/yasyf/Code/pi-core-spike",
+      "session_id": "01a27f6a-0cc4-76cb-b549-24642e3367ab"
+    },
+    {
+      "v": 1,
+      "type": "tools.list.ok",
+      "id": "tl-1",
+      "namespace": {
+        "name": "cci",
+        "aliases": [
+          "cc-inbox"
+        ],
+        "description": "Coordination inbox for drives, peer messaging, and claims."
+      },
+      "tools": [
+        {
+          "name": "post",
+          "description": "Post a coordination record to a drive.",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "drive": {
+                "type": "string"
+              },
+              "lane": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "report",
+                  "ask",
+                  "answer",
+                  "done"
+                ]
+              },
+              "body": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "lane",
+              "kind",
+              "body"
+            ],
+            "additionalProperties": false
+          },
+          "annotations": {
+            "read_only": false,
+            "destructive": false,
+            "idempotent": false,
+            "open_world": false
+          },
+          "exposure": "direct",
+          "execution_mode": "sequential"
+        },
+        {
+          "name": "read",
+          "description": "Read coordination records from a drive since a sequence cursor.",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "drive": {
+                "type": "string"
+              },
+              "since": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          },
+          "annotations": {
+            "read_only": true,
+            "destructive": false,
+            "idempotent": true,
+            "open_world": false
+          },
+          "exposure": "direct",
+          "execution_mode": "parallel"
+        }
+      ]
+    },
+    {
+      "v": 1,
+      "type": "tools.call",
+      "id": "tc-1",
+      "name": "post",
+      "arguments": {
+        "drive": "stack-proof",
+        "lane": "pi-worker",
+        "kind": "answer",
+        "body": "PI_STACK_WAKE_OK"
+      },
+      "context": {
+        "harness": "pi",
+        "session_id": "01a27f6a-0cc4-76cb-b549-24642e3367ab",
+        "cwd": "/Users/yasyf/.vcache/scratch/pi-stack-live/repo",
+        "tool_call_id": "toolu_019DSsEehKyNGVnzAW2HjYTr",
+        "client_pid": 57474,
+        "deadline_unix_ms": 1797434121200,
+        "stream_progress": true
+      }
+    },
+    {
+      "v": 1,
+      "type": "tools.progress",
+      "id": "tc-1",
+      "seq": 1,
+      "message": "Appending record to drive stack-proof",
+      "progress": 1,
+      "total": 2,
+      "content": [
+        {
+          "type": "text",
+          "text": "wrote seq 2"
+        }
+      ]
+    },
+    {
+      "v": 1,
+      "type": "tools.result",
+      "id": "tc-1",
+      "is_error": false,
+      "content": [
+        {
+          "type": "text",
+          "text": "posted #2 on stack-proof"
+        }
+      ],
+      "structured_content": {
+        "drive": "stack-proof",
+        "seq": 2,
+        "kind": "answer"
+      },
+      "elapsed_ms": 18.4
+    },
+    {
+      "v": 1,
+      "type": "tools.call",
+      "id": "tc-2",
+      "name": "post",
+      "arguments": {
+        "drive": "missing-drive",
+        "lane": "pi-worker",
+        "kind": "report",
+        "body": "test"
+      },
+      "context": {
+        "harness": "pi",
+        "session_id": "01a27f6a-0cc4-76cb-b549-24642e3367ab",
+        "cwd": "/Users/yasyf/.vcache/scratch/pi-stack-live/repo"
+      }
+    },
+    {
+      "v": 1,
+      "type": "tools.cancel",
+      "target_id": "tc-2",
+      "reason": "user_abort"
+    },
+    {
+      "v": 1,
+      "type": "tools.result",
+      "id": "tc-2",
+      "is_error": true,
+      "content": [
+        {
+          "type": "text",
+          "text": "Tool call cancelled by caller."
+        }
+      ],
+      "error": {
+        "code": "cancelled",
+        "message": "Tool call tc-2 aborted due to user_abort.",
+        "retryable": false,
+        "hint": "Re-issue the call if you still want to post."
+      },
+      "elapsed_ms": 4.1
+    },
+    {
+      "v": 1,
+      "type": "tools.changed",
+      "reason": "drive_attached"
+    }
+  ]
+}

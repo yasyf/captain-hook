@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-core.local/protocol/v1/hello.schema.json",
+  "title": "hello request",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "id",
+    "min_v",
+    "max_v",
+    "client"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "$ref": "common.schema.json#/$defs/Version"
+    },
+    "type": {
+      "const": "hello"
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/RequestId"
+    },
+    "min_v": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "max_v": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "client": {
+      "type": "object",
+      "required": [
+        "name",
+        "version",
+        "pid"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "harness": {
+          "$ref": "common.schema.json#/$defs/Harness"
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/Capability"
+      }
+    }
+  }
+}
