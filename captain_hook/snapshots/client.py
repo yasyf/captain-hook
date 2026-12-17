@@ -399,6 +399,8 @@ class SnapshotClient:
         self._foreground_seconds = foreground_seconds
         self._retry_retained = retry_retained
         self.foreground_deadline_unix_ms: int | None = None
+        self._foreground_floor_unix_ms: int | None = None
+        self._foreground_windows: list[int] = []
         self._prefix = uuid.uuid4().hex
         self._counter = 0
         self._guard = threading.Lock()
@@ -469,14 +471,20 @@ class SnapshotClient:
         if self._foreground_seconds is None:
             yield
             return
+        window = int((time.time() + seconds) * 1000)
         with self._guard:
-            previous = self.foreground_deadline_unix_ms
-            self.foreground_deadline_unix_ms = max(previous or 0, int((time.time() + seconds) * 1000))
+            if not self._foreground_windows:
+                self._foreground_floor_unix_ms = self.foreground_deadline_unix_ms
+            self._foreground_windows.append(window)
+            self.foreground_deadline_unix_ms = max([self._foreground_floor_unix_ms or 0, *self._foreground_windows])
         try:
             yield
         finally:
             with self._guard:
-                self.foreground_deadline_unix_ms = previous
+                self._foreground_windows.remove(window)
+                self.foreground_deadline_unix_ms = (
+                    max([self._foreground_floor_unix_ms or 0, *self._foreground_windows]) or None
+                )
 
     def call(self, operation: str, *, domain: bool = False, **arguments: object) -> dict[str, Any]:
         observed: dict[str, int] = {}
