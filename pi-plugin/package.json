@@ -1,0 +1,21 @@
+{
+  "name": "@yasyf/pi-capt-hook",
+  "version": "0.2.0",
+  "type": "module",
+  "description": "Captain Hook Protocol v1 frontend extension for pi: runs capt-hook guardrails, input rewrites, context nudges, stop gates, and pre-compact checks through the neutral v1 worker.",
+  "keywords": [
+    "pi-package",
+    "hooks",
+    "guardrails",
+    "capt-hook",
+    "protocol-v1"
+  ],
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/capt-hook.ts"
+    ]
+  }
+}
