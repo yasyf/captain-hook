@@ -390,15 +390,18 @@ export function reverseMapPiToolInput(
 	originalToolInput: Record<string, unknown> | null,
 ): Record<string, unknown> {
 	const mapped: Record<string, unknown> = { ...updatedInput };
-	if (!originalToolInput) {
-		return mapped;
-	}
-	if ("path" in originalToolInput && !("file_path" in originalToolInput) && "file_path" in mapped) {
+	const orig = originalToolInput ?? {};
+	const usesPath =
+		originalToolName === "read" ||
+		originalToolName === "write" ||
+		originalToolName === "edit" ||
+		("path" in orig && !("file_path" in orig));
+	if (usesPath && "file_path" in mapped) {
 		mapped.path = mapped.file_path;
 		delete mapped.file_path;
 	}
 	if (originalToolName === "edit") {
-		if ("edits" in originalToolInput) {
+		if ("edits" in orig) {
 			if (Array.isArray(mapped.edits)) {
 				mapped.edits = mapped.edits.map((item) => reverseEditSpan(item));
 			} else if ("old_string" in mapped || "new_string" in mapped) {
@@ -412,26 +415,26 @@ export function reverseMapPiToolInput(
 				delete mapped.new_string;
 			}
 		} else {
-			if ("oldText" in originalToolInput && "old_string" in mapped) {
+			if ("old_string" in mapped) {
 				mapped.oldText = mapped.old_string;
 				delete mapped.old_string;
 			}
-			if ("newText" in originalToolInput && "new_string" in mapped) {
+			if ("new_string" in mapped) {
 				mapped.newText = mapped.new_string;
 				delete mapped.new_string;
 			}
 		}
 	}
 	if (originalToolName === "grep") {
-		if ("ignoreCase" in originalToolInput && "-i" in mapped) {
+		if ("-i" in mapped) {
 			mapped.ignoreCase = mapped["-i"];
 			delete mapped["-i"];
 		}
-		if ("context" in originalToolInput && "-C" in mapped) {
+		if ("-C" in mapped) {
 			mapped.context = mapped["-C"];
 			delete mapped["-C"];
 		}
-		if ("limit" in originalToolInput && "head_limit" in mapped) {
+		if ("head_limit" in mapped) {
 			mapped.limit = mapped.head_limit;
 			delete mapped.head_limit;
 		}
@@ -745,6 +748,8 @@ export function applyToolAfterResponse(
 		reply.action === "block" ? reply.reason : reply.additional_context,
 	].filter((v): v is string => typeof v === "string" && v.length > 0);
 
+	const isBlock = reply.action === "block";
+
 	if (reply.action === "replace" && Array.isArray(reply.replacement_content)) {
 		const content: unknown[] = [...reply.replacement_content];
 		if (notes.length > 0) {
@@ -767,14 +772,17 @@ export function applyToolAfterResponse(
 		};
 	}
 
-	if (notes.length === 0) {
+	if (notes.length === 0 && !isBlock) {
 		return undefined;
 	}
 
 	return {
-		content: [...event.content, { type: "text", text: notes.join("\n\n") }],
+		content:
+			notes.length > 0
+				? [...event.content, { type: "text", text: notes.join("\n\n") }]
+				: [...event.content],
 		...(event.structuredContent !== undefined ? { structuredContent: event.structuredContent } : {}),
 		...(event.details !== undefined ? { details: event.details } : {}),
-		isError: event.isError,
+		isError: isBlock ? true : event.isError,
 	};
 }

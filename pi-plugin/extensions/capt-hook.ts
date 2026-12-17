@@ -228,6 +228,9 @@ export default function captHookExtension(pi: ExtensionAPI): void {
 				["-m", "captain_hook.worker.v1"],
 				{ stdio: ["pipe", "pipe", "pipe"] },
 			);
+			child.stderr.on("data", (chunk: Buffer) => {
+				process.stderr.write(chunk);
+			});
 			let readyResolve: () => void = () => {};
 			let readyReject: (err: Error) => void = () => {};
 			const ready = new Promise<void>((res, rej) => {

@@ -199,12 +199,13 @@ def normalize_pi_tool(raw_name: str, raw_input: Any) -> tuple[str, dict[str, Any
 def reverse_map_pi_tool_input(updated: dict[str, Any] | None, context: NormalizedEvent | None) -> dict[str, Any]:
     if updated is None:
         return {}
-    if context is None or context.original_tool_input is None:
+    if context is None:
         return dict(updated)
-    orig = context.original_tool_input
+    orig = context.original_tool_input or {}
     orig_tool = context.original_tool_name
     mapped = dict(updated)
-    if "path" in orig and "file_path" not in orig and "file_path" in mapped:
+    uses_path = orig_tool in ("read", "write", "edit") or ("path" in orig and "file_path" not in orig)
+    if uses_path and "file_path" in mapped:
         mapped["path"] = mapped.pop("file_path")
     if orig_tool == "edit":
         if "edits" in orig:
@@ -214,16 +215,16 @@ def reverse_map_pi_tool_input(updated: dict[str, Any] | None, context: Normalize
                 span = {"oldText": mapped.pop("old_string", ""), "newText": mapped.pop("new_string", "")}
                 mapped["edits"] = [span]
         else:
-            if "oldText" in orig and "old_string" in mapped:
+            if "old_string" in mapped:
                 mapped["oldText"] = mapped.pop("old_string")
-            if "newText" in orig and "new_string" in mapped:
+            if "new_string" in mapped:
                 mapped["newText"] = mapped.pop("new_string")
     if orig_tool == "grep":
-        if "ignoreCase" in orig and "-i" in mapped:
+        if "-i" in mapped:
             mapped["ignoreCase"] = mapped.pop("-i")
-        if "context" in orig and "-C" in mapped:
+        if "-C" in mapped:
             mapped["context"] = mapped.pop("-C")
-        if "limit" in orig and "head_limit" in mapped:
+        if "head_limit" in mapped:
             mapped["limit"] = mapped.pop("head_limit")
     return mapped
 
