@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
@@ -51,6 +52,23 @@ def _normalize_codex_tool(name: str, tool_input: Mapping[str, Any]) -> tuple[str
     return name, inp
 
 
+def reverse_map_codex_tool_input(
+    updated: Mapping[str, Any],
+    original_tool_name: str | None,
+    original_tool_input: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    mapped = dict(updated)
+    uses_cmd = original_tool_name == "exec_command" or (
+        original_tool_name in CODEX_SHELL_TOOLS
+        and original_tool_input is not None
+        and "cmd" in original_tool_input
+        and "command" not in original_tool_input
+    )
+    if uses_cmd and "command" in mapped and "cmd" not in mapped:
+        mapped["cmd"] = mapped.pop("command")
+    return mapped
+
+
 class CodexAdapter(ClaudeCodeAdapter):
     provider: Provider = "codex"
     harness_name: HarnessName = "codex"
@@ -88,7 +106,8 @@ class CodexAdapter(ClaudeCodeAdapter):
             )
         normalized_raw = dict(raw)
         if isinstance(tool_name := normalized_raw.get("tool_name"), str) and tool_name in CODEX_SHELL_TOOLS:
-            canonical, norm_inp = _normalize_codex_tool(tool_name, _parse_codex_arguments(normalized_raw.get("tool_input")))
+            orig_inp = _parse_codex_arguments(normalized_raw.get("tool_input"))
+            canonical, norm_inp = _normalize_codex_tool(tool_name, orig_inp)
             normalized_raw["tool_name"] = canonical
             normalized_raw["tool_input"] = norm_inp
             call = super().to_v1_request(
@@ -105,8 +124,9 @@ class CodexAdapter(ClaudeCodeAdapter):
                 env=env,
                 harness_version=harness_version,
             )
-            call.request["native_tool_name"] = tool_name
-            return call
+            if "native_tool_name" in call.request:
+                call.request["native_tool_name"] = tool_name
+            return replace(call, original_tool_name=tool_name, original_tool_input=orig_inp)
         return super().to_v1_request(
             event_name,
             normalized_raw,
@@ -295,7 +315,11 @@ class CodexAdapter(ClaudeCodeAdapter):
                         hso: dict[str, Any] = {
                             "hookEventName": "PreToolUse",
                             "permissionDecision": "allow",
-                            "updatedInput": dict(cast(Mapping[str, Any], response["updated_input"])),
+                            "updatedInput": reverse_map_codex_tool_input(
+                                cast(Mapping[str, Any], response["updated_input"]),
+                                call.original_tool_name,
+                                call.original_tool_input,
+                            ),
                         }
                         if isinstance(ctx := response.get("additional_context"), str) and ctx:
                             hso["additionalContext"] = ctx
@@ -310,6 +334,18 @@ class CodexAdapter(ClaudeCodeAdapter):
                             envelope = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": ctx}}
                     case "ask":
                         envelope = block_permission_envelope("PreToolUse", cast(str | None, response.get("reason")))
+            case "permission.request.ok":
+                envelope = super().from_v1_response(response, call)
+                if (
+                    isinstance(envelope, dict)
+                    and isinstance(hso := envelope.get("hookSpecificOutput"), dict)
+                    and isinstance(decision := hso.get("decision"), dict)
+                    and isinstance(ui := decision.get("updatedInput"), Mapping)
+                ):
+                    decision["updatedInput"] = reverse_map_codex_tool_input(
+                        ui, call.original_tool_name, call.original_tool_input
+                    )
+                return envelope
             case _:
                 return super().from_v1_response(response, call)
 
@@ -328,6 +364,11 @@ class CodexAdapter(ClaudeCodeAdapter):
         if event is Event.PreCompact:
             return {"decision": "block", "reason": result.message} if result.action is Action.block else result.message
         if event is Event.PermissionRequest:
+            if result.action is Action.rewrite and result.updated_input is not None and context is not None:
+                mapped = reverse_map_codex_tool_input(
+                    result.updated_input, context.original_tool_name, context.original_tool_input
+                )
+                return format_permission_decision(replace(result, updated_input=mapped))
             return format_permission_decision(result)
         if event is Event.MessageDisplay:
             return (
@@ -352,11 +393,18 @@ class CodexAdapter(ClaudeCodeAdapter):
                     }
                 }
             case Action.rewrite:
+                updated = (
+                    reverse_map_codex_tool_input(
+                        result.updated_input, context.original_tool_name, context.original_tool_input
+                    )
+                    if result.updated_input is not None and context is not None
+                    else result.updated_input
+                )
                 return {
                     "hookSpecificOutput": {
                         "hookEventName": event.name,
                         **approval,
-                        "updatedInput": result.updated_input,
+                        "updatedInput": updated,
                         **({"additionalContext": result.note} if result.note else {}),
                     }
                 }

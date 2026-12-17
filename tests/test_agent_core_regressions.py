@@ -1106,3 +1106,219 @@ class TestClaudeCodeAskParity:
             }
         }
 
+
+class TestCodexRewriteReverseMapping:
+    def test_direct_hook_exec_command_preserves_metadata_and_reverse_maps_cmd(self, tmp_path: Path) -> None:
+        codex = adapter_for("codex")
+        call = codex.to_v1_request(
+            "PreToolUse",
+            {
+                "session_id": "s-cdx-direct",
+                "cwd": str(tmp_path),
+                "tool_name": "exec_command",
+                "tool_input": {"cmd": "echo old", "workdir": str(tmp_path)},
+            },
+            request_id="cdx-1",
+            timestamp_ms=1000,
+        )
+        validate_v1(call.request)
+        assert call.request["tool_name"] == "Bash"
+        assert call.request["tool_input"] == {"command": "echo old", "workdir": str(tmp_path)}
+        assert call.request["native_tool_name"] == "exec_command"
+        assert call.original_tool_name == "exec_command"
+        assert call.original_tool_input == {"cmd": "echo old", "workdir": str(tmp_path)}
+
+        reply = {
+            "v": 1,
+            "type": "tool.before.ok",
+            "id": "cdx-1",
+            "action": "rewrite",
+            "approve": True,
+            "updated_input": {"command": "echo new", "workdir": str(tmp_path)},
+            "additional_context": "rewrote cmd",
+        }
+        validate_v1(reply)
+        assert codex.from_v1_response(reply, call) == {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "allow",
+                "updatedInput": {"cmd": "echo new", "workdir": str(tmp_path)},
+                "additionalContext": "rewrote cmd",
+            }
+        }
+
+    def test_rollout_exec_command_reverse_maps_cmd(self, tmp_path: Path) -> None:
+        codex = adapter_for("codex")
+        call = codex.to_v1_request(
+            "PreToolUse",
+            {
+                "type": "response_item",
+                "session_id": "s-cdx-rollout",
+                "cwd": str(tmp_path),
+                "payload": {
+                    "type": "function_call",
+                    "name": "exec_command",
+                    "arguments": json.dumps({"cmd": "echo old"}),
+                    "call_id": "call_1",
+                },
+            },
+            request_id="cdx-2",
+            timestamp_ms=1000,
+        )
+        validate_v1(call.request)
+        assert call.original_tool_name == "exec_command"
+        assert call.original_tool_input == {"cmd": "echo old"}
+
+        reply = {
+            "v": 1,
+            "type": "tool.before.ok",
+            "id": "cdx-2",
+            "action": "rewrite",
+            "updated_input": {"command": "echo new"},
+        }
+        validate_v1(reply)
+        assert codex.from_v1_response(reply, call) == {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "allow",
+                "updatedInput": {"cmd": "echo new"},
+            }
+        }
+
+    @pytest.mark.parametrize(
+        ("tool_name", "tool_input", "expected_key"),
+        [
+            ("exec_command", {"cmd": "echo old"}, "cmd"),
+            ("exec_command", {}, "cmd"),
+            ("shell", {"cmd": "echo old"}, "cmd"),
+            ("shell_command", {"cmd": "echo old"}, "cmd"),
+            ("shell", {"command": "echo old"}, "command"),
+            ("Bash", {"command": "echo old"}, "command"),
+        ],
+    )
+    def test_reverse_mapping_respects_native_tool_and_input_shape(
+        self, tmp_path: Path, tool_name: str, tool_input: dict[str, Any], expected_key: str
+    ) -> None:
+        codex = adapter_for("codex")
+        call = codex.to_v1_request(
+            "PreToolUse",
+            {"session_id": "s-shape", "cwd": str(tmp_path), "tool_name": tool_name, "tool_input": tool_input},
+            request_id="cdx-shape",
+            timestamp_ms=1000,
+        )
+        reply = {
+            "v": 1,
+            "type": "tool.before.ok",
+            "id": "cdx-shape",
+            "action": "rewrite",
+            "updated_input": {"command": "echo rewritten"},
+        }
+        validate_v1(reply)
+        out = codex.from_v1_response(reply, call)
+        assert out == {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "allow",
+                "updatedInput": {expected_key: "echo rewritten"},
+            }
+        }
+
+    def test_permission_request_exec_command_rewrite_reverse_maps_cmd(self, tmp_path: Path) -> None:
+        codex = adapter_for("codex")
+        call = codex.to_v1_request(
+            "PermissionRequest",
+            {
+                "session_id": "s-perm",
+                "cwd": str(tmp_path),
+                "tool_name": "exec_command",
+                "tool_input": {"cmd": "echo old"},
+            },
+            request_id="cdx-perm",
+            timestamp_ms=1000,
+        )
+        reply = {
+            "v": 1,
+            "type": "permission.request.ok",
+            "id": "cdx-perm",
+            "action": "rewrite",
+            "updated_input": {"command": "echo safe"},
+        }
+        validate_v1(reply)
+        assert codex.from_v1_response(reply, call) == {
+            "hookSpecificOutput": {
+                "hookEventName": "PermissionRequest",
+                "decision": {"behavior": "allow", "updatedInput": {"cmd": "echo safe"}},
+            }
+        }
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"session_id": "s-rt", "tool_name": "exec_command", "tool_input": {"cmd": "echo old"}},
+            {
+                "type": "response_item",
+                "session_id": "s-rt",
+                "payload": {
+                    "type": "function_call",
+                    "name": "exec_command",
+                    "arguments": '{"cmd": "echo old"}',
+                    "call_id": "call_rt",
+                },
+            },
+        ],
+        ids=["direct", "rollout"],
+    )
+    def test_runtime_dispatch_reverse_maps_codex_exec_command_rewrite(
+        self, tmp_path: Path, payload: dict[str, Any]
+    ) -> None:
+        from captain_hook.worker.protocol import EventRequest
+
+        state = State(
+            hooks=[
+                RegisteredHook(
+                    spec=HookSpec(events=Event.PreToolUse),
+                    handler=lambda evt: HookResult(
+                        action=Action.rewrite,
+                        updated_input=dict(evt.input.raw) | {"command": "echo safe"},
+                        note="rewritten",
+                    ),
+                    name="rewrite-codex",
+                )
+            ]
+        )
+        registry = SimpleNamespace(
+            get=lambda **_: SimpleNamespace(state=state, tools={}, discovery_stdout="", discovery_stderr="")
+        )
+        runtime = ProductRuntime(
+            registry_factory=lambda *_: registry,
+            transcript_loader=lambda _path: None,
+            install_writer=False,
+        )
+        try:
+            response, _ = runtime.dispatch(
+                EventRequest(
+                    id=1,
+                    event="PreToolUse",
+                    root=str(tmp_path),
+                    cwd=str(tmp_path),
+                    env={"CAPT_HOOK_PROVIDER": "codex"},
+                    payload_raw=json.dumps(payload | {"cwd": str(tmp_path)}),
+                    client_pid=0,
+                    client_ppid=0,
+                    deadline_unix_ms=int(time.time() * 1000) + 30_000,
+                )
+            )
+        finally:
+            runtime.close()
+        assert response.status == "ok"
+        assert response.exit == 0
+        assert json.loads(response.stdout) == {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "allow",
+                "updatedInput": {"cmd": "echo safe"},
+                "additionalContext": "rewritten",
+            }
+        }
+
+

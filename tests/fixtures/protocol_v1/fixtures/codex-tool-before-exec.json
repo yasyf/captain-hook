@@ -51,7 +51,7 @@
       "hookEventName": "PreToolUse",
       "permissionDecision": "allow",
       "updatedInput": {
-        "command": "ccu show ask-8800 --json --include-history"
+        "cmd": "ccu show ask-8800 --json --include-history"
       },
       "additionalContext": "Added --include-history for complete context."
     }
