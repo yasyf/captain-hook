@@ -13,7 +13,10 @@ from captain_hook.conditions import is_waiting
 from captain_hook.events import SubagentStopEvent
 from captain_hook.harness.registry import adapter_for, use_dispatch
 from captain_hook.protocol.v1 import v1_request_to_dsl_raw
+from captain_hook.snapshots.client import CURRENT_CLIENT, EvidenceIncomplete
 from captain_hook.tasks import Tasks
+from captain_hook.testing.snapshots import FixtureOwner
+from captain_hook.transcripts import load_transcript, needle_forms, scan_excerpt, tail_transcript
 from captain_hook.types import Event
 from captain_hook.util import reqenv
 
@@ -209,3 +212,120 @@ class TestClaudeParentAndLaneTranscriptPaths:
                 assert loaded == [explicit_lane]
             finally:
                 transcript.release()
+
+
+class TestTranscriptFormatAdmission:
+    @pytest.mark.parametrize("first_record_pad", [64, 4 * 1024 * 1024])
+    def test_claude_tail_does_not_open_or_sniff_first_record(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first_record_pad: int
+    ) -> None:
+        transcript = tmp_path / f"claude-{first_record_pad}.jsonl"
+        first = json.dumps(
+            {
+                "type": "user",
+                "uuid": "u1",
+                "sessionId": "s-tail",
+                "timestamp": "2026-12-16T00:00:00Z",
+                "message": {"role": "user", "content": "x" * first_record_pad},
+            }
+        )
+        second = json.dumps(
+            {
+                "type": "user",
+                "uuid": "u2",
+                "sessionId": "s-tail",
+                "timestamp": "2026-12-16T00:00:01Z",
+                "message": {"role": "user", "content": "recent tail prompt"},
+            }
+        )
+        transcript.write_text(f"{first}\n{second}\n", encoding="utf-8")
+
+        opened: list[Path] = []
+        real_open = Path.open
+
+        def tracked_open(self: Path, *args: Any, **kwargs: Any) -> Any:
+            if self == transcript:
+                opened.append(self)
+            return real_open(self, *args, **kwargs)
+
+        owner = FixtureOwner()
+        token = CURRENT_CLIENT.set(owner.client)
+        try:
+            monkeypatch.setattr(Path, "open", tracked_open)
+            with reqenv.use_request(
+                reqenv.RequestOverrides(
+                    env={"CAPT_HOOK_PROVIDER": "claude"}, cwd=str(tmp_path), client_ppid=0, session_id="s-tail"
+                )
+            ):
+                session = tail_transcript(transcript, 1)
+            assert opened == []
+            assert len(session.events) == 1
+        finally:
+            CURRENT_CLIENT.reset(token)
+            owner.close()
+
+    def test_claude_load_without_client_fails_without_sniffing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        transcript = tmp_path / "claude.jsonl"
+        transcript.write_text('{"type":"user","message":{"role":"user","content":"hi"}}\n', encoding="utf-8")
+        opened: list[Path] = []
+        real_open = Path.open
+
+        def tracked_open(self: Path, *args: Any, **kwargs: Any) -> Any:
+            if self == transcript:
+                opened.append(self)
+            return real_open(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", tracked_open)
+        with reqenv.use_request(
+            reqenv.RequestOverrides(
+                env={"CAPT_HOOK_PROVIDER": "claude"}, cwd=str(tmp_path), client_ppid=0, session_id="s-no-client"
+            )
+        ):
+            with pytest.raises(EvidenceIncomplete, match="admitted snapshot client"):
+                load_transcript(transcript)
+        assert opened == []
+
+    def test_claude_scan_excerpt_opens_file_once_without_sniffing_first_record(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        transcript = tmp_path / "claude-excerpt.jsonl"
+        first = json.dumps(
+            {
+                "type": "user",
+                "uuid": "u1",
+                "sessionId": "s-ex",
+                "timestamp": "2026-12-16T00:00:00Z",
+                "message": {"role": "user", "content": "a" * (512 * 1024)},
+            }
+        )
+        last = json.dumps(
+            {
+                "type": "user",
+                "uuid": "u2",
+                "sessionId": "s-ex",
+                "timestamp": "2026-12-16T00:00:01Z",
+                "message": {"role": "user", "content": "needle_marker_tail"},
+            }
+        )
+        transcript.write_text(f"{first}\n{last}\n", encoding="utf-8")
+
+        opens = 0
+        real_open = Path.open
+
+        def tracked_open(self: Path, *args: Any, **kwargs: Any) -> Any:
+            nonlocal opens
+            if self == transcript:
+                opens += 1
+            return real_open(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", tracked_open)
+        with reqenv.use_request(
+            reqenv.RequestOverrides(
+                env={"CAPT_HOOK_PROVIDER": "claude"}, cwd=str(tmp_path), client_ppid=0, session_id="s-ex"
+            )
+        ):
+            session = scan_excerpt(transcript, frozenset((needle_forms("needle_marker_tail"),)), tail_bytes=4096)
+        assert opens == 1
+        assert len(session.events) == 1
