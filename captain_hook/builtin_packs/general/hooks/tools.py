@@ -28,15 +28,15 @@ PRELOADED = (
 )
 
 
-class CodexSession(CustomCondition):
+class NonClaudeSession(CustomCondition):
     def check(self, evt: BaseHookEvent) -> bool:
-        return reqenv.provider() == "codex"
+        return reqenv.provider() != "claude"
 
 
 @on(
     Event.SessionStart,
     only_if=[FreshSession()],
-    skip_if=[FromSubagent(), CodexSession()],
+    skip_if=[FromSubagent(), NonClaudeSession()],
     max_fires=1,
     tests={
         Input(source="startup"): Warn(pattern="select:TaskCreate"),
@@ -55,6 +55,8 @@ class CodexSession(CustomCondition):
         Input(source="startup", disallowed_tools=PRELOADED): Allow(),
         Input(source="startup", env={"CAPT_HOOK_PROVIDER": "codex"}): Allow(),
         Input(source="clear", env={"CAPT_HOOK_PROVIDER": "codex"}): Allow(),
+        Input(source="startup", env={"CAPT_HOOK_PROVIDER": "pi"}): Allow(),
+        Input(source="startup", env={"CAPT_HOOK_PROVIDER": "cursor"}): Allow(),
     },
 )
 def preload_tools(evt: BaseHookEvent) -> HookResult | None:
