@@ -941,3 +941,146 @@ for (const [type, expected] of [
         finally:
             shutil.rmtree(short_dir, ignore_errors=True)
 
+
+class TestIncrementalPiTranscript:
+    def _pi_line(self, obj: dict[str, Any]) -> str:
+        return json.dumps(obj) + "\n"
+
+    def _make_message(self, entry_id: str, parent_id: str | None, role: str, text: str) -> dict[str, Any]:
+        return {
+            "type": "message",
+            "id": entry_id,
+            "parentId": parent_id,
+            "timestamp": "2026-12-16T00:00:00Z",
+            "message": {
+                "role": role,
+                "content": [{"type": "text", "text": text}],
+            },
+        }
+
+    def test_append_ingests_only_new_bytes_and_serves_bounded_tail(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from captain_hook import transcripts as transcripts_mod
+        from captain_hook.harness import pi_transcript
+
+        path = tmp_path / "pi-session.jsonl"
+        lines = [
+            self._pi_line(
+                {
+                    "type": "session",
+                    "version": 3,
+                    "id": "pi-inc-1",
+                    "cwd": str(tmp_path),
+                    "timestamp": "2026-12-16T00:00:00Z",
+                }
+            )
+        ]
+        prev: str | None = None
+        for idx in range(250):
+            u_id = f"u-{idx}"
+            a_id = f"a-{idx}"
+            lines.append(self._pi_line(self._make_message(u_id, prev, "user", f"prompt {idx}")))
+            lines.append(self._pi_line(self._make_message(a_id, u_id, "assistant", f"reply {idx}")))
+            prev = a_id
+        path.write_text("".join(lines), encoding="utf-8")
+
+        initial = pi_transcript.load_pi_transcript(path, tail=10)
+        assert len(initial.events) == 10
+        assert list(initial.events) == pi_transcript.parse_pi_transcript_bytes(path.read_bytes())[-10:]
+
+        loads_calls = 0
+        parse_bytes_sizes: list[int] = []
+        lifted_lengths: list[int] = []
+        real_loads = pi_transcript.orjson.loads
+        real_parse = pi_transcript.parse_events_from_bytes
+        real_lift = transcripts_mod.lift_session
+
+        def counting_loads(data: bytes | bytearray | memoryview | str) -> Any:
+            nonlocal loads_calls
+            loads_calls += 1
+            return real_loads(data)
+
+        def counting_parse(raw: bytes) -> Any:
+            parse_bytes_sizes.append(len(raw))
+            return real_parse(raw)
+
+        def counting_lift(events: Any, *, path: Path | None = None) -> Any:
+            lifted_lengths.append(len(events))
+            return real_lift(events, path=path)
+
+        monkeypatch.setattr(pi_transcript, "orjson", SimpleNamespace(loads=counting_loads, dumps=pi_transcript.orjson.dumps, JSONDecodeError=pi_transcript.orjson.JSONDecodeError))
+        monkeypatch.setattr(pi_transcript, "parse_events_from_bytes", counting_parse)
+        monkeypatch.setattr(transcripts_mod, "lift_session", counting_lift)
+
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(self._pi_line(self._make_message("u-250", prev, "user", "brand new prompt")))
+
+        after_append = pi_transcript.load_pi_transcript(path, tail=10)
+        assert loads_calls == 1
+        assert len(parse_bytes_sizes) == 1
+        assert parse_bytes_sizes[0] < 1024
+        assert lifted_lengths == [10]
+        assert len(after_append.events) == 10
+        assert list(after_append.events) == pi_transcript.parse_pi_transcript_bytes(path.read_bytes())[-10:]
+
+        loads_calls = 0
+        parse_bytes_sizes.clear()
+        lifted_lengths.clear()
+        cached_hit = pi_transcript.load_pi_transcript(path, tail=10)
+        assert cached_hit is after_append
+        assert loads_calls == 0
+        assert parse_bytes_sizes == []
+        assert lifted_lengths == []
+
+    def test_partial_line_branch_switch_truncation_and_replacement(self, tmp_path: Path) -> None:
+        from captain_hook.harness.pi_transcript import load_pi_transcript, parse_pi_transcript_bytes
+
+        path = tmp_path / "pi-branch.jsonl"
+        header = self._pi_line(
+            {
+                "type": "session",
+                "version": 3,
+                "id": "pi-branch-1",
+                "cwd": str(tmp_path),
+                "timestamp": "2026-12-16T00:00:00Z",
+            }
+        )
+        e1 = self._pi_line(self._make_message("e1", None, "user", "root prompt"))
+        e2 = self._pi_line(self._make_message("e2", "e1", "assistant", "branch A reply"))
+        e3 = self._pi_line(self._make_message("e3", "e2", "user", "branch A follow-up"))
+        path.write_text(header + e1 + e2 + e3, encoding="utf-8")
+
+        assert list(load_pi_transcript(path).events) == parse_pi_transcript_bytes(path.read_bytes())
+
+        e4 = self._pi_line(self._make_message("e4", "e3", "assistant", "partial then complete"))
+        split = len(e4) // 2
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(e4[:split])
+        assert len(load_pi_transcript(path).events) == 3
+
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(e4[split:])
+        assert list(load_pi_transcript(path).events) == parse_pi_transcript_bytes(path.read_bytes())
+        assert len(load_pi_transcript(path).events) == 4
+
+        e5 = self._pi_line(self._make_message("e5", "e1", "assistant", "switched to branch B"))
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(e5)
+        switched = load_pi_transcript(path)
+        assert list(switched.events) == parse_pi_transcript_bytes(path.read_bytes())
+        assert len(switched.events) == 2
+
+        path.write_text(header + e1, encoding="utf-8")
+        truncated = load_pi_transcript(path)
+        assert list(truncated.events) == parse_pi_transcript_bytes(path.read_bytes())
+        assert len(truncated.events) == 1
+
+        replacement = tmp_path / "pi-branch-new.jsonl"
+        e_new = self._pi_line(self._make_message("n1", None, "user", "atomic replacement"))
+        replacement.write_text(header + e_new, encoding="utf-8")
+        replacement.replace(path)
+        replaced = load_pi_transcript(path)
+        assert list(replaced.events) == parse_pi_transcript_bytes(path.read_bytes())
+        assert len(replaced.events) == 1
+

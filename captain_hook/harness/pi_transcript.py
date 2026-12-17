@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-import math
 import re
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -10,7 +12,6 @@ import orjson
 from cc_transcript.parser import parse_events_from_bytes
 
 from captain_hook.harness.pi import extract_pi_content_text, normalize_pi_tool
-from captain_hook.util.caching import StampedCache
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -25,7 +26,33 @@ PI_SYSTEM_SKILL_RE = re.compile(
     r"<skill>\s*<name>([^<]+)</name>.*?<location>([^<]+)</location>\s*</skill>",
     re.DOTALL,
 )
-PI_SESSIONS: StampedCache[Path, tuple[int, int], Session] = StampedCache(32)
+PI_INDEX_MAX_ENTRIES = 32
+PI_INDEX_LOCK = threading.Lock()
+PI_INDEXES: OrderedDict[Path, PiTranscriptIndex] = OrderedDict()
+
+
+@dataclass(slots=True)
+class PiTranscriptIndex:
+    path: Path
+    dev: int
+    ino: int
+    header_sid: str
+    header_cwd: str = ""
+    header_ts: str = ""
+    offset: int = 0
+    size: int = 0
+    mtime_ns: int = 0
+    entries: list[dict[str, Any]] = field(default_factory=list)
+    by_id: dict[str, dict[str, Any]] = field(default_factory=dict)
+    has_tree_ids: bool = False
+    active_leaf_id: str | None = None
+    branch_length: int = 0
+    skill_locations: dict[str, str] = field(default_factory=dict)
+    synthetic_skill_ids: set[str] = field(default_factory=set)
+    branch_events: list[TranscriptEvent] = field(default_factory=list)
+    full_session: Session | None = None
+    tail_sessions: dict[int, Session] = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 def is_pi_header(obj: object) -> bool:
@@ -129,6 +156,256 @@ def normalize_user_blocks(content: Any) -> list[dict[str, Any]]:
     return blocks
 
 
+def translate_pi_entry(
+    entry: dict[str, Any],
+    index: int,
+    *,
+    session_id: str,
+    cwd: str,
+    header_ts: str,
+    skill_locations: dict[str, str],
+    synthetic_skill_ids: set[str],
+) -> list[dict[str, Any]]:
+    entry_id = str(entry.get("id") or f"pi-{index}")
+    parent_id = entry.get("parentId") if isinstance(entry.get("parentId"), str) else None
+    ts = iso_timestamp(entry.get("timestamp"), header_ts)
+    entry_type = entry.get("type")
+
+    if entry_type == "compaction":
+        lines: list[dict[str, Any]] = [
+            {
+                "type": "system",
+                "subtype": "compact_boundary",
+                "uuid": entry_id,
+                "parentUuid": parent_id,
+                "sessionId": session_id,
+                "timestamp": ts,
+                "cwd": cwd,
+                "content": "Conversation compacted",
+                "compactMetadata": {"trigger": "auto", "preTokens": int(entry.get("tokensBefore") or 0)},
+            }
+        ]
+        if isinstance(summary := entry.get("summary"), str) and summary:
+            lines.append(
+                {
+                    "type": "user",
+                    "uuid": f"{entry_id}-summary",
+                    "parentUuid": entry_id,
+                    "sessionId": session_id,
+                    "timestamp": ts,
+                    "cwd": cwd,
+                    "isCompactSummary": True,
+                    "message": {"role": "user", "content": [{"type": "text", "text": summary}]},
+                }
+            )
+        return lines
+
+    if entry_type == "custom_message":
+        text = extract_pi_content_text(entry.get("content"))
+        return [
+            {
+                "type": "user",
+                "uuid": entry_id,
+                "parentUuid": parent_id,
+                "sessionId": session_id,
+                "timestamp": ts,
+                "cwd": cwd,
+                "isMeta": True,
+                "message": {"role": "user", "content": [{"type": "text", "text": text}]},
+            }
+        ]
+
+    if entry_type != "message" or not isinstance(msg := entry.get("message"), dict):
+        return []
+
+    role = msg.get("role")
+    msg_ts = iso_timestamp(entry.get("timestamp") or msg.get("timestamp"), header_ts)
+
+    if role == "system":
+        skill_locations.update(parse_system_skills(msg.get("sections")))
+        return []
+
+    if role == "user":
+        blocks = normalize_user_blocks(msg.get("content"))
+        text = extract_pi_content_text(msg.get("content"))
+        if match := PI_SKILL_BLOCK_RE.match(text):
+            skill_name = match.group(1)
+            trailing = (match.group(4) or "").strip()
+            user_prompt = f"/skill:{skill_name} {trailing}".strip()
+            skill_call_id = f"pi-skill-{entry_id}"
+            return [
+                {
+                    "type": "user",
+                    "uuid": entry_id,
+                    "parentUuid": parent_id,
+                    "sessionId": session_id,
+                    "timestamp": msg_ts,
+                    "cwd": cwd,
+                    "message": {"role": "user", "content": [{"type": "text", "text": user_prompt}]},
+                },
+                {
+                    "type": "assistant",
+                    "uuid": f"{entry_id}-skill-call",
+                    "parentUuid": entry_id,
+                    "sessionId": session_id,
+                    "timestamp": msg_ts,
+                    "cwd": cwd,
+                    "message": {
+                        "role": "assistant",
+                        "model": "",
+                        "content": [
+                            {
+                                "type": "tool_use",
+                                "id": skill_call_id,
+                                "name": "Skill",
+                                "input": {"skill": skill_name, **({"args": trailing} if trailing else {})},
+                            }
+                        ],
+                    },
+                },
+                {
+                    "type": "user",
+                    "uuid": f"{entry_id}-skill-result",
+                    "parentUuid": f"{entry_id}-skill-call",
+                    "sessionId": session_id,
+                    "timestamp": msg_ts,
+                    "cwd": cwd,
+                    "message": {
+                        "role": "user",
+                        "content": [
+                            {"type": "tool_result", "tool_use_id": skill_call_id, "content": "", "is_error": False}
+                        ],
+                    },
+                },
+            ]
+        return [
+            {
+                "type": "user",
+                "uuid": entry_id,
+                "parentUuid": parent_id,
+                "sessionId": session_id,
+                "timestamp": msg_ts,
+                "cwd": cwd,
+                "message": {"role": "user", "content": blocks},
+            }
+        ]
+
+    if role == "assistant":
+        claude_blocks: list[dict[str, Any]] = []
+        for block in msg.get("content") or ():
+            if not isinstance(block, dict):
+                continue
+            match block.get("type"):
+                case "text" if isinstance(text := block.get("text"), str):
+                    claude_blocks.append({"type": "text", "text": text})
+                case "thinking":
+                    claude_blocks.append({"type": "thinking", "thinking": str(block.get("thinking") or "")})
+                case "toolCall" if isinstance(call_id := block.get("id"), str) and isinstance(
+                    raw_name := block.get("name"), str
+                ):
+                    canonical_tool, normalized_inp = normalize_pi_tool(raw_name, block.get("arguments"))
+                    claude_blocks.append(
+                        {
+                            "type": "tool_use",
+                            "id": call_id,
+                            "name": canonical_tool,
+                            "input": normalized_inp,
+                        }
+                    )
+                    if (
+                        canonical_tool == "Read"
+                        and isinstance(file_path := normalized_inp.get("file_path"), str)
+                        and (skill_name := resolve_skill_name(file_path, skill_locations, cwd)) is not None
+                    ):
+                        skill_id = f"{call_id}__skill"
+                        synthetic_skill_ids.add(skill_id)
+                        claude_blocks.append(
+                            {
+                                "type": "tool_use",
+                                "id": skill_id,
+                                "name": "Skill",
+                                "input": {"skill": skill_name},
+                            }
+                        )
+        return [
+            {
+                "type": "assistant",
+                "uuid": entry_id,
+                "parentUuid": parent_id,
+                "sessionId": session_id,
+                "timestamp": msg_ts,
+                "cwd": cwd,
+                "message": {
+                    "role": "assistant",
+                    "model": str(msg.get("model") or ""),
+                    "content": claude_blocks,
+                },
+            }
+        ]
+
+    if role == "toolResult" and isinstance(call_id := msg.get("toolCallId"), str):
+        text = extract_pi_content_text(msg.get("content"))
+        is_error = bool(msg.get("isError", False))
+        result_blocks: list[dict[str, Any]] = [
+            {"type": "tool_result", "tool_use_id": call_id, "content": text, "is_error": is_error}
+        ]
+        skill_id = f"{call_id}__skill"
+        if skill_id in synthetic_skill_ids:
+            result_blocks.append(
+                {"type": "tool_result", "tool_use_id": skill_id, "content": "", "is_error": is_error}
+            )
+        return [
+            {
+                "type": "user",
+                "uuid": entry_id,
+                "parentUuid": parent_id,
+                "sessionId": session_id,
+                "timestamp": msg_ts,
+                "cwd": cwd,
+                "message": {"role": "user", "content": result_blocks},
+            }
+        ]
+
+    if role == "bashExecution" and isinstance(command := msg.get("command"), str):
+        bash_id = f"pi-bash-{entry_id}"
+        return [
+            {
+                "type": "assistant",
+                "uuid": f"{entry_id}-bash-call",
+                "parentUuid": parent_id,
+                "sessionId": session_id,
+                "timestamp": msg_ts,
+                "cwd": cwd,
+                "message": {
+                    "role": "assistant",
+                    "model": "",
+                    "content": [{"type": "tool_use", "id": bash_id, "name": "Bash", "input": {"command": command}}],
+                },
+            },
+            {
+                "type": "user",
+                "uuid": entry_id,
+                "parentUuid": f"{entry_id}-bash-call",
+                "sessionId": session_id,
+                "timestamp": msg_ts,
+                "cwd": cwd,
+                "message": {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": bash_id,
+                            "content": str(msg.get("output") or ""),
+                            "is_error": bool(msg.get("exitCode")),
+                        }
+                    ],
+                },
+            },
+        ]
+
+    return []
+
+
 def pi_entries_to_claude_lines(
     raw_entries: Sequence[dict[str, Any]],
     *,
@@ -141,256 +418,25 @@ def pi_entries_to_claude_lines(
     skill_locations: dict[str, str] = {}
     synthetic_skill_ids: set[str] = set()
     out: list[dict[str, Any]] = []
-
     for index, entry in enumerate(entries):
-        entry_id = str(entry.get("id") or f"pi-{index}")
-        parent_id = entry.get("parentId") if isinstance(entry.get("parentId"), str) else None
-        ts = iso_timestamp(entry.get("timestamp"), header_ts)
-        entry_type = entry.get("type")
-
-        if entry_type == "compaction":
-            out.append(
-                {
-                    "type": "system",
-                    "subtype": "compact_boundary",
-                    "uuid": entry_id,
-                    "parentUuid": parent_id,
-                    "sessionId": session_id,
-                    "timestamp": ts,
-                    "cwd": cwd,
-                    "content": "Conversation compacted",
-                    "compactMetadata": {"trigger": "auto", "preTokens": int(entry.get("tokensBefore") or 0)},
-                }
+        out.extend(
+            translate_pi_entry(
+                entry,
+                index,
+                session_id=session_id,
+                cwd=cwd,
+                header_ts=header_ts,
+                skill_locations=skill_locations,
+                synthetic_skill_ids=synthetic_skill_ids,
             )
-            if isinstance(summary := entry.get("summary"), str) and summary:
-                out.append(
-                    {
-                        "type": "user",
-                        "uuid": f"{entry_id}-summary",
-                        "parentUuid": entry_id,
-                        "sessionId": session_id,
-                        "timestamp": ts,
-                        "cwd": cwd,
-                        "isCompactSummary": True,
-                        "message": {"role": "user", "content": [{"type": "text", "text": summary}]},
-                    }
-                )
-            continue
-
-        if entry_type == "custom_message":
-            text = extract_pi_content_text(entry.get("content"))
-            out.append(
-                {
-                    "type": "user",
-                    "uuid": entry_id,
-                    "parentUuid": parent_id,
-                    "sessionId": session_id,
-                    "timestamp": ts,
-                    "cwd": cwd,
-                    "isMeta": True,
-                    "message": {"role": "user", "content": [{"type": "text", "text": text}]},
-                }
-            )
-            continue
-
-        if entry_type != "message" or not isinstance(msg := entry.get("message"), dict):
-            continue
-
-        role = msg.get("role")
-        msg_ts = iso_timestamp(entry.get("timestamp") or msg.get("timestamp"), header_ts)
-
-        if role == "system":
-            skill_locations.update(parse_system_skills(msg.get("sections")))
-            continue
-
-        if role == "user":
-            blocks = normalize_user_blocks(msg.get("content"))
-            text = extract_pi_content_text(msg.get("content"))
-            if match := PI_SKILL_BLOCK_RE.match(text):
-                skill_name = match.group(1)
-                trailing = (match.group(4) or "").strip()
-                user_prompt = f"/skill:{skill_name} {trailing}".strip()
-                skill_call_id = f"pi-skill-{entry_id}"
-                out.append(
-                    {
-                        "type": "user",
-                        "uuid": entry_id,
-                        "parentUuid": parent_id,
-                        "sessionId": session_id,
-                        "timestamp": msg_ts,
-                        "cwd": cwd,
-                        "message": {"role": "user", "content": [{"type": "text", "text": user_prompt}]},
-                    }
-                )
-                out.append(
-                    {
-                        "type": "assistant",
-                        "uuid": f"{entry_id}-skill-call",
-                        "parentUuid": entry_id,
-                        "sessionId": session_id,
-                        "timestamp": msg_ts,
-                        "cwd": cwd,
-                        "message": {
-                            "role": "assistant",
-                            "model": "",
-                            "content": [
-                                {
-                                    "type": "tool_use",
-                                    "id": skill_call_id,
-                                    "name": "Skill",
-                                    "input": {"skill": skill_name, **({"args": trailing} if trailing else {})},
-                                }
-                            ],
-                        },
-                    }
-                )
-                out.append(
-                    {
-                        "type": "user",
-                        "uuid": f"{entry_id}-skill-result",
-                        "parentUuid": f"{entry_id}-skill-call",
-                        "sessionId": session_id,
-                        "timestamp": msg_ts,
-                        "cwd": cwd,
-                        "message": {
-                            "role": "user",
-                            "content": [
-                                {"type": "tool_result", "tool_use_id": skill_call_id, "content": "", "is_error": False}
-                            ],
-                        },
-                    }
-                )
-                continue
-            out.append(
-                {
-                    "type": "user",
-                    "uuid": entry_id,
-                    "parentUuid": parent_id,
-                    "sessionId": session_id,
-                    "timestamp": msg_ts,
-                    "cwd": cwd,
-                    "message": {"role": "user", "content": blocks},
-                }
-            )
-            continue
-
-        if role == "assistant":
-            claude_blocks: list[dict[str, Any]] = []
-            for block in msg.get("content") or ():
-                if not isinstance(block, dict):
-                    continue
-                match block.get("type"):
-                    case "text" if isinstance(text := block.get("text"), str):
-                        claude_blocks.append({"type": "text", "text": text})
-                    case "thinking":
-                        claude_blocks.append({"type": "thinking", "thinking": str(block.get("thinking") or "")})
-                    case "toolCall" if isinstance(call_id := block.get("id"), str) and isinstance(
-                        raw_name := block.get("name"), str
-                    ):
-                        canonical_tool, normalized_inp = normalize_pi_tool(raw_name, block.get("arguments"))
-                        claude_blocks.append(
-                            {
-                                "type": "tool_use",
-                                "id": call_id,
-                                "name": canonical_tool,
-                                "input": normalized_inp,
-                            }
-                        )
-                        if (
-                            canonical_tool == "Read"
-                            and isinstance(file_path := normalized_inp.get("file_path"), str)
-                            and (skill_name := resolve_skill_name(file_path, skill_locations, cwd)) is not None
-                        ):
-                            skill_id = f"{call_id}__skill"
-                            synthetic_skill_ids.add(skill_id)
-                            claude_blocks.append(
-                                {
-                                    "type": "tool_use",
-                                    "id": skill_id,
-                                    "name": "Skill",
-                                    "input": {"skill": skill_name},
-                                }
-                            )
-            out.append(
-                {
-                    "type": "assistant",
-                    "uuid": entry_id,
-                    "parentUuid": parent_id,
-                    "sessionId": session_id,
-                    "timestamp": msg_ts,
-                    "cwd": cwd,
-                    "message": {
-                        "role": "assistant",
-                        "model": str(msg.get("model") or ""),
-                        "content": claude_blocks,
-                    },
-                }
-            )
-            continue
-
-        if role == "toolResult" and isinstance(call_id := msg.get("toolCallId"), str):
-            text = extract_pi_content_text(msg.get("content"))
-            is_error = bool(msg.get("isError", False))
-            result_blocks: list[dict[str, Any]] = [
-                {"type": "tool_result", "tool_use_id": call_id, "content": text, "is_error": is_error}
-            ]
-            skill_id = f"{call_id}__skill"
-            if skill_id in synthetic_skill_ids:
-                result_blocks.append(
-                    {"type": "tool_result", "tool_use_id": skill_id, "content": "", "is_error": is_error}
-                )
-            out.append(
-                {
-                    "type": "user",
-                    "uuid": entry_id,
-                    "parentUuid": parent_id,
-                    "sessionId": session_id,
-                    "timestamp": msg_ts,
-                    "cwd": cwd,
-                    "message": {"role": "user", "content": result_blocks},
-                }
-            )
-            continue
-
-        if role == "bashExecution" and isinstance(command := msg.get("command"), str):
-            bash_id = f"pi-bash-{entry_id}"
-            out.append(
-                {
-                    "type": "assistant",
-                    "uuid": f"{entry_id}-bash-call",
-                    "parentUuid": parent_id,
-                    "sessionId": session_id,
-                    "timestamp": msg_ts,
-                    "cwd": cwd,
-                    "message": {
-                        "role": "assistant",
-                        "model": "",
-                        "content": [{"type": "tool_use", "id": bash_id, "name": "Bash", "input": {"command": command}}],
-                    },
-                }
-            )
-            out.append(
-                {
-                    "type": "user",
-                    "uuid": entry_id,
-                    "parentUuid": f"{entry_id}-bash-call",
-                    "sessionId": session_id,
-                    "timestamp": msg_ts,
-                    "cwd": cwd,
-                    "message": {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "tool_result",
-                                "tool_use_id": bash_id,
-                                "content": str(msg.get("output") or ""),
-                                "is_error": bool(msg.get("exitCode")),
-                            }
-                        ],
-                    },
-                }
-            )
+        )
     return out
+
+
+def parse_claude_lines(claude_lines: Sequence[dict[str, Any]]) -> list[TranscriptEvent]:
+    if not claude_lines:
+        return []
+    return parse_events_from_bytes(b"\n".join(orjson.dumps(item) for item in claude_lines))
 
 
 def parse_pi_transcript_bytes(
@@ -427,26 +473,210 @@ def parse_pi_transcript_bytes(
         header_ts=header_ts,
         walk_tree=walk_tree,
     )
-    if not claude_lines:
-        return []
-    return parse_events_from_bytes(b"\n".join(orjson.dumps(item) for item in claude_lines))
+    return parse_claude_lines(claude_lines)
+
+
+def reset_pi_index(index: PiTranscriptIndex, dev: int, ino: int) -> None:
+    index.dev = dev
+    index.ino = ino
+    index.header_sid = index.path.stem
+    index.header_cwd = ""
+    index.header_ts = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    index.offset = 0
+    index.size = 0
+    index.mtime_ns = 0
+    index.entries.clear()
+    index.by_id.clear()
+    index.has_tree_ids = False
+    index.active_leaf_id = None
+    index.branch_length = 0
+    index.skill_locations.clear()
+    index.synthetic_skill_ids.clear()
+    index.branch_events.clear()
+    index.full_session = None
+    index.tail_sessions.clear()
+
+
+def ingest_pi_chunk(index: PiTranscriptIndex, chunk: bytes) -> int:
+    consumed = 0
+    needs_rebuild = False
+    pending_claude_lines: list[dict[str, Any]] = []
+
+    for raw_line in chunk.splitlines(keepends=True):
+        terminated = raw_line.endswith(b"\n")
+        if not raw_line.strip():
+            if terminated:
+                consumed += len(raw_line)
+            continue
+        try:
+            obj = orjson.loads(raw_line)
+        except orjson.JSONDecodeError:
+            if terminated:
+                consumed += len(raw_line)
+                continue
+            break
+        if not terminated and not isinstance(obj, dict):
+            break
+        consumed += len(raw_line)
+        if not isinstance(obj, dict):
+            continue
+        if is_pi_header(obj):
+            index.header_sid = str(obj["id"])
+            index.header_cwd = str(obj.get("cwd") or "")
+            index.header_ts = iso_timestamp(obj.get("timestamp"), index.header_ts)
+            if index.entries:
+                needs_rebuild = True
+            continue
+
+        index.entries.append(obj)
+        entry_id = obj.get("id")
+        if isinstance(entry_id, str):
+            if not index.has_tree_ids and len(index.entries) > 1:
+                index.has_tree_ids = True
+                index.by_id[entry_id] = obj
+                index.active_leaf_id = entry_id
+                needs_rebuild = True
+                continue
+            index.has_tree_ids = True
+            prev_leaf = index.active_leaf_id
+            parent_id = obj.get("parentId") if isinstance(obj.get("parentId"), str) else None
+            overwrites = entry_id in index.by_id
+            index.by_id[entry_id] = obj
+            index.active_leaf_id = entry_id
+            extends_leaf = (
+                not needs_rebuild
+                and not overwrites
+                and (
+                    (prev_leaf is None and (parent_id is None or parent_id not in index.by_id))
+                    or (prev_leaf is not None and parent_id == prev_leaf)
+                )
+            )
+            if extends_leaf:
+                pending_claude_lines.extend(
+                    translate_pi_entry(
+                        obj,
+                        index.branch_length,
+                        session_id=index.header_sid,
+                        cwd=index.header_cwd,
+                        header_ts=index.header_ts,
+                        skill_locations=index.skill_locations,
+                        synthetic_skill_ids=index.synthetic_skill_ids,
+                    )
+                )
+                index.branch_length += 1
+            else:
+                needs_rebuild = True
+        elif not index.has_tree_ids:
+            if not needs_rebuild:
+                pending_claude_lines.extend(
+                    translate_pi_entry(
+                        obj,
+                        index.branch_length,
+                        session_id=index.header_sid,
+                        cwd=index.header_cwd,
+                        header_ts=index.header_ts,
+                        skill_locations=index.skill_locations,
+                        synthetic_skill_ids=index.synthetic_skill_ids,
+                    )
+                )
+                index.branch_length += 1
+
+    if needs_rebuild:
+        branch = active_branch(index.entries)
+        index.skill_locations.clear()
+        index.synthetic_skill_ids.clear()
+        rebuilt_lines: list[dict[str, Any]] = []
+        for pos, entry in enumerate(branch):
+            rebuilt_lines.extend(
+                translate_pi_entry(
+                    entry,
+                    pos,
+                    session_id=index.header_sid,
+                    cwd=index.header_cwd,
+                    header_ts=index.header_ts,
+                    skill_locations=index.skill_locations,
+                    synthetic_skill_ids=index.synthetic_skill_ids,
+                )
+            )
+        index.branch_length = len(branch)
+        index.branch_events = parse_claude_lines(rebuilt_lines)
+        index.full_session = None
+        index.tail_sessions.clear()
+    elif pending_claude_lines:
+        index.branch_events.extend(parse_claude_lines(pending_claude_lines))
+        index.full_session = None
+        index.tail_sessions.clear()
+
+    return consumed
+
+
+def sync_pi_index(index: PiTranscriptIndex) -> None:
+    from captain_hook.snapshots.client import EvidenceIncomplete
+
+    try:
+        stat = index.path.stat()
+    except FileNotFoundError as exc:
+        raise EvidenceIncomplete("missing", f"pi transcript does not exist: {index.path}") from exc
+
+    same_inode = index.dev == stat.st_dev and index.ino == stat.st_ino
+    if same_inode and index.size == stat.st_size and index.mtime_ns == stat.st_mtime_ns and index.offset == stat.st_size:
+        return
+    if not same_inode or stat.st_size < index.offset or (stat.st_size == index.offset and stat.st_mtime_ns != index.mtime_ns):
+        reset_pi_index(index, stat.st_dev, stat.st_ino)
+
+    try:
+        with index.path.open("rb") as handle:
+            if index.offset:
+                handle.seek(index.offset)
+            chunk = handle.read()
+    except FileNotFoundError as exc:
+        raise EvidenceIncomplete("missing", f"pi transcript does not exist: {index.path}") from exc
+
+    consumed = ingest_pi_chunk(index, chunk)
+    index.offset += consumed
+    index.size = stat.st_size
+    index.mtime_ns = stat.st_mtime_ns
+
+
+def get_pi_index(path: Path) -> PiTranscriptIndex:
+    from captain_hook.snapshots.client import EvidenceIncomplete
+
+    with PI_INDEX_LOCK:
+        index = PI_INDEXES.get(path)
+        if index is not None:
+            PI_INDEXES.move_to_end(path)
+            return index
+        try:
+            stat = path.stat()
+        except FileNotFoundError as exc:
+            raise EvidenceIncomplete("missing", f"pi transcript does not exist: {path}") from exc
+        index = PiTranscriptIndex(
+            path=path,
+            dev=stat.st_dev,
+            ino=stat.st_ino,
+            header_sid=path.stem,
+            header_ts=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        )
+        PI_INDEXES[path] = index
+        if len(PI_INDEXES) > PI_INDEX_MAX_ENTRIES:
+            PI_INDEXES.popitem(last=False)
+        return index
 
 
 def load_pi_transcript(path: Path, *, tail: int | None = None) -> Session:
     """Load a pi v3 session JSONL file into a ``cc_transcript.query.Session``."""
-    from captain_hook.snapshots.client import EvidenceIncomplete
     from captain_hook.transcripts import lift_session
 
-    try:
-        stat = path.stat()
-    except FileNotFoundError as exc:
-        raise EvidenceIncomplete("missing", f"pi transcript does not exist: {path}") from exc
-
-    def read() -> Session:
-        events = parse_pi_transcript_bytes(path.read_bytes(), session_id=path.stem)
-        return lift_session(events, path=path)
-
-    session = PI_SESSIONS.get(path, (stat.st_size, stat.st_mtime_ns), math.inf, read)
-    if tail is None or len(session.events) <= tail:
+    index = get_pi_index(path)
+    with index.lock:
+        sync_pi_index(index)
+        if tail is None or tail <= 0 or len(index.branch_events) <= tail:
+            if index.full_session is None:
+                index.full_session = lift_session(index.branch_events, path=path)
+            return index.full_session
+        cached = index.tail_sessions.get(tail)
+        if cached is not None:
+            return cached
+        session = lift_session(index.branch_events[-tail:], path=path)
+        index.tail_sessions[tail] = session
         return session
-    return lift_session(session.events[-tail:], path=path)
