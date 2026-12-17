@@ -443,7 +443,10 @@ class TestRmTrashRewrite:
         ("platform", "binaries", "command", "advice"),
         [
             pytest.param("darwin", {"trash"}, "bash -c 'rm {victim}'", "Run `trash <path>` instead.", id="macos-trash"),
-            pytest.param("linux", {"gio"}, "rm {victim}", "Run `gio trash <path>` instead.", id="linux-gio"),
+            pytest.param("linux", {"gio"}, "rm {victim}", "Run `gio trash -- <path>` instead.", id="linux-gio"),
+            pytest.param(
+                "linux", {"gio"}, "rm -- -victim.txt", "Run `gio trash -- <path>` instead.", id="linux-gio-dash-name"
+            ),
             pytest.param(
                 "linux",
                 set(),
@@ -476,6 +479,28 @@ class TestRmTrashRewrite:
         assert output["permissionDecision"] == "deny"
         assert output["permissionDecisionReason"] == f"`rm` cannot be undone outside a git/jj repository. {advice}"
         assert "updatedInput" not in output
+
+    def test_lookup_error_keeps_denial(
+        self,
+        isolate_modules: None,
+        monkeypatch: pytest.MonkeyPatch,
+        no_scratch: None,
+        tmp_path: Path,
+    ) -> None:
+        def unreadable(name: str, **kw: object) -> str | None:
+            raise PermissionError(name)
+
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.setattr("captain_hook.util.fs.resolve_binary", unreadable)
+        discover_pack("general", PACKS_DIR / "general" / "hooks")
+        result = self.decision(f"rm {tmp_path / 'outside' / 'victim.txt'}", Path("/"), tmp_path)
+        assert result is not None
+        output = result["hookSpecificOutput"]
+        assert output["permissionDecision"] == "deny"
+        assert output["permissionDecisionReason"] == (
+            "`rm` cannot be undone outside a git/jj repository. "
+            "Leave it in place, or ask the user to run the `rm` themselves."
+        )
 
     def test_repo_root_still_blocks(
         self,

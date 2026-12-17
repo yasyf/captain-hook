@@ -97,13 +97,14 @@ export interface WidgetCase extends EventInput {
 }
 
 // A declared virtual filesystem the world engine walks: an absolute cwd, relative file paths
-// (a trailing "/" marks an empty directory), relative git/jj repo roots, and the trash binary
-// path (null models a machine with no `trash`). Materialized to a real tmpdir for CI parity.
+// (a trailing "/" marks an empty directory), relative git/jj repo roots, and the trash and gio binary
+// paths (null models a machine without one). Materialized to a real tmpdir for CI parity.
 export interface WorldSpec {
   cwd: string;
   files: string[];
   repos: string[];
   trash: string | null;
+  gio: string | null;
 }
 
 export interface WidgetData {

@@ -26,10 +26,10 @@ RM_WORLD_TESTS_MJS = SRC / "tests" / "rm_world.test.mjs"
 LLM_TESTS_MJS = SRC / "tests" / "llm.test.mjs"
 MATRIX = json.loads((SRC / "matrix.json").read_text())
 BUNDLE_SHA256 = {
-    "compiler.js": "1a5ab26994e69b0a1757acd2ee85a6345c06f009de9a5a0309e1a47fb68aaded",
-    "editor.js": "e77de22c456eea474f2fb00d80f847b71b523441acc88fdf7478e8a5da86ca0b",
-    "emulator.js": "38786fea26d469f6212bfadffa1fa00dc0e01365cc3fe50ee598b22ab358a9d7",
-    "llm.js": "e6f3e57a9cecdf9ed5e83e7177398f4123161296454ec72695542a2d270a0a27",
+    "compiler.js": "53eb59ed3e67ecc6a0af1a4e64543994666063d5c9871ee1b44305e77e199d9e",
+    "editor.js": "c0b5df0d4d0704700807947dae6b096a8df22b917dd91e8f7bb416980fb471fb",
+    "emulator.js": "53f22b51fd6da0f1f95b5db40a9ca9933dd90b4e121aed2a2013b36a1692d4b5",
+    "llm.js": "1c52df7267170357dec6bb9432d6283d8102d4077c15d4f57eb927c1549d2902",
 }
 WLLAMA_WASM_SHA256 = "4197ce6d3dc9240c42ee52b4197dc99638875a06b0083901f8a57767338a0cfa"
 
@@ -228,12 +228,16 @@ def _widget_cases(mode: str) -> list[Any]:
 
 def _world_cases() -> list[Any]:
     """Every rm_walk case at the world's declared trash, plus the recoverable-rewrite case again with
-    trash absent — the one case whose verdict flips (rewrite ↔ unrecoverable block) on trash presence."""
+    trash absent, with and without gio — the one case whose verdict flips (rewrite ↔ unrecoverable block)
+    on trash presence and whose block advice turns on gio presence."""
     widget = MATRIX["widgets"]["rm_walk"]
-    trash = widget["world"]["trash"]
-    return [pytest.param(c, trash, id=f"{c['id']}:trash") for c in widget["cases"]] + [
-        pytest.param(c, None, id=f"{c['id']}:no-trash") for c in widget["cases"] if c["id"] == "recoverable-rewrite"
-    ]
+    world = widget["world"]
+    recoverable = [c for c in widget["cases"] if c["id"] == "recoverable-rewrite"]
+    return (
+        [pytest.param(c, world["trash"], world["gio"], id=f"{c['id']}:trash") for c in widget["cases"]]
+        + [pytest.param(c, None, None, id=f"{c['id']}:no-trash") for c in recoverable]
+        + [pytest.param(c, None, "/usr/bin/gio", id=f"{c['id']}:gio") for c in recoverable]
+    )
 
 
 @pytest.mark.parametrize("bundle", BUNDLES, ids=lambda b: b.outfile.name)
@@ -296,21 +300,21 @@ def rm_world_cwd() -> Iterator[Path]:
 
 
 @requires_node
-@pytest.mark.parametrize(("case", "trash"), _world_cases())
+@pytest.mark.parametrize(("case", "trash", "gio"), _world_cases())
 def test_rm_world_parity(
-    case: dict[str, Any], trash: str | None, rm_world_cwd: Path, monkeypatch: pytest.MonkeyPatch
+    case: dict[str, Any], trash: str | None, gio: str | None, rm_world_cwd: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Each rm_walk case is byte-equal between the real general-pack ``guard_rm`` — dispatched over a
     materialized tmpdir of the declared filesystem, with ``trash_binary`` pinned to the world's trash —
     and parity.mjs's world engine on the same declaration, across both trash-present and trash-absent."""
-    world = MATRIX["widgets"]["rm_walk"]["world"] | {"trash": trash}
+    world = MATRIX["widgets"]["rm_walk"]["world"] | {"trash": trash, "gio": gio}
     saved = list(_state.hooks)
     try:
         _state.hooks.clear()
         discover_pack("general", PACKS_DIR / "general" / "hooks")
         deletions = sys.modules[next(h.handler.__module__ for h in _state.hooks if h.name == "guard_rm")]
         monkeypatch.setattr(deletions, "trash_binary", lambda: trash)
-        monkeypatch.setattr("captain_hook.util.fs.resolve_binary", lambda name, **kw: None)
+        monkeypatch.setattr("captain_hook.util.fs.resolve_binary", lambda name, **kw: gio if name == "gio" else None)
         with isolated_state_root():
             evt = input_to_event(Event.PreToolUse, Input(**case["input"], cwd=str(rm_world_cwd)))
             real = normalize(dispatch(Event.PreToolUse, evt))

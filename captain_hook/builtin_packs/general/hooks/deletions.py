@@ -36,7 +36,10 @@ def trash_binary() -> str | None:
 
 
 def recover_command() -> str | None:
-    return "trash" if trash_binary() else "gio trash" if fs.resolve_binary("gio") else None
+    try:
+        return "trash" if trash_binary() else "gio trash --" if fs.resolve_binary("gio") else None
+    except OSError:
+        return None
 
 
 def unrecoverable(evt: PreToolUseEvent) -> Recoverable:
