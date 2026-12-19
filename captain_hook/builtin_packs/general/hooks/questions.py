@@ -178,6 +178,28 @@ LAND_ASK = T.assistant(
     )
 )
 
+DECIDE_LATER = (
+    "The smoke-check fix merged and staging's builds passed.\n"
+    "\n"
+    "- **Prod release:** the release lane checks the dry run against the items you already said to ship, "
+    "and comes back to me if anything new appears.\n"
+    "\n"
+    "One thing for you to decide later: the api tests never run at 1,000 items anywhere, and four files fail "
+    "when they do. The options are to make the api step run at scale and fix the four, or leave it."
+)
+
+WONT_WITHOUT_YOUR_WORD = (
+    "One thing for you later: the bench harness PR (#412) is red and unreviewed, and it reads the old index "
+    'shapes that are about to be deleted. You picked "merge after round 2"; I\'d close it instead and keep the '
+    "results, but I won't without your word."
+)
+
+WAITS_ON_YOU = "One thing waits on you: whether to close the bench harness PR (#412) instead of merging it."
+
+CLOSE_ASK = T.assistant(
+    T.tool("AskUserQuestion", questions=[{"question": "Close the bench harness PR (#412) instead of merging it?"}])
+)
+
 DESK_WAKE = (
     'Another Claude session sent a message: <agent-message from="landing-desk"> Two PRs landed '
     "as squashes on dev. </agent-message>"
@@ -186,8 +208,9 @@ DESK_WAKE = (
 
 NARRATE_SIGNALS = Signals(
     [
-        Signal(pattern=r"(?i)\bone decision for you\b", weight=2),
-        Signal(pattern=rf"(?i)\b(?:holding|waiting) (?:for|on) (?:your|you)\b{NO_COMMAND_FOR_YOU}", weight=2),
+        Signal(pattern=r"(?i)\bone (?:decision|thing) for you\b", weight=2),
+        Signal(pattern=r"(?i)\bfor you to (?:decide|pick|choose)\b", weight=2),
+        Signal(pattern=rf"(?i)\b(?:holding|waiting|waits) (?:for|on) (?:your|you)\b{NO_COMMAND_FOR_YOU}", weight=2),
         Signal(pattern=r"(?i)\b(?:still|now|back) (?:with|on) you\b", weight=2),
         Signal(pattern=r"(?i)\bheld (?:for|on|until) (?:your|you)\b", weight=2),
         Signal(pattern=rf"(?i)\b(?:needs?|awaits?|awaiting|requires?) (?:your|you)\b{NO_COMMAND_FOR_YOU}", weight=2),
@@ -372,7 +395,6 @@ def narration(evt: BaseHookEvent) -> dict[str, object]:
         UsedSkill("present", scope="session", subagents=False),
         RanCommand(Regex(r"^(?:\S*/)?cc-present start\b"), subagents=False),
     ],
-    max_fires=1,
     tests={
         Input(decide=BLOCKING, transcript=[T.assistant(PROSE_DECISION)]): Warn(pattern="AskUserQuestion"),
         Input(
@@ -595,6 +617,39 @@ def narration(evt: BaseHookEvent) -> dict[str, object]:
             ]
         ): Allow(),
         Input(transcript=[T.assistant("I approve only an update-only plan; anything else comes to you.")]): Allow(),
+        Input(decide=BLOCKING, transcript=[T.user(DESK_WAKE), T.assistant(DECIDE_LATER)]): Warn(
+            pattern="AskUserQuestion"
+        ),
+        Input(decide=BLOCKING, transcript=[T.user(DESK_WAKE), T.assistant(WONT_WITHOUT_YOUR_WORD)]): Warn(
+            pattern="AskUserQuestion"
+        ),
+        Input(decide=BLOCKING, transcript=[T.user("anything else?"), T.assistant(WAITS_ON_YOU)]): Warn(
+            pattern="AskUserQuestion"
+        ),
+        Input(transcript=[T.user("anything else?"), T.assistant(WAITS_ON_YOU), CLOSE_ASK]): Allow(),
+        Input(
+            decide=BLOCKING | {"asked_covered": YES},
+            transcript=[T.user("anything else?"), CLOSE_ASK, T.assistant(WAITS_ON_YOU)],
+        ): Allow(),
+        Input(
+            transcript=[
+                T.assistant(
+                    "The release lane checks the dry run against the items you already said to ship, "
+                    "and comes back to me if anything new appears."
+                )
+            ]
+        ): Allow(),
+        Input(
+            transcript=[T.assistant("The chat PR waits on the run-search PR and rebases once that one lands.")]
+        ): Allow(),
+        Input(
+            transcript=[
+                T.assistant('You picked "merge after round 2", so the bench harness PR merges once round 2 lands.')
+            ]
+        ): Allow(),
+        Input(
+            transcript=[T.assistant('I check the builder\'s diff when its run ends, then bring you "Merge #N?".')]
+        ): Allow(),
     },
 )
 def narrate_then_wait(evt: BaseHookEvent) -> HookResult | None:
