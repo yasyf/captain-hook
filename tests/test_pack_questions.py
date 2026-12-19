@@ -20,11 +20,12 @@ from captain_hook.builtin_packs.general.hooks.questions import (
     narrate_then_wait,
 )
 from captain_hook.conditions import matches_conditions
+from captain_hook.dispatch import execute_hook
 from captain_hook.events import StopEvent
 from captain_hook.testing.fixtures import T
 from captain_hook.testing.helpers import fixture_session
 from captain_hook.testing.snapshots import FixtureOwner
-from captain_hook.types import Action
+from captain_hook.types import Action, RegisteredHook
 from tests.helpers import build_ctx, make_event, raw_text, raw_tool_msg
 
 QUESTIONS = "captain_hook.builtin_packs.general.hooks.questions"
@@ -77,6 +78,14 @@ def write_lines(path: Path, lines: list[dict[str, Any]]) -> Path:
     return path
 
 
+def registered_narrate_gate() -> RegisteredHook:
+    if (module := sys.modules.get(QUESTIONS)) is not None:
+        importlib.reload(module)
+    else:
+        importlib.import_module(QUESTIONS)
+    return next(registered for registered in _state.hooks if registered.name.endswith("narrate_then_wait"))
+
+
 def narrate_gate_runs(
     tmp_path: Path,
     owner: FixtureOwner,
@@ -84,15 +93,11 @@ def narrate_gate_runs(
     sidechain: list[dict[str, Any]],
     raw: dict[str, Any] | None = None,
 ) -> bool:
-    if (module := sys.modules.get(QUESTIONS)) is not None:
-        importlib.reload(module)
-    else:
-        importlib.import_module(QUESTIONS)
+    gate = registered_narrate_gate()
     if sidechain:
         (subagents := tmp_path / "session" / "subagents").mkdir(parents=True)
         write_lines(subagents / "agent-a1.jsonl", sidechain)
     session = write_lines(tmp_path / "session.jsonl", root)
-    gate = next(registered for registered in _state.hooks if registered.name.endswith("narrate_then_wait"))
     evt = make_event(StopEvent, raw, ctx=build_ctx(transcript=owner.load(session)))
     evt.__dict__["disallowed_tools"] = frozenset()
     return matches_conditions(gate.spec, evt)
@@ -178,3 +183,21 @@ def test_narrate_then_wait_ignores_board_pushes_from_earlier_turns(
     narrate_then_wait(make_event(StopEvent, {}, ctx=ctx))
     state, _ = decide.call_args.args
     assert state["asked_with_tool_this_turn"] == []
+
+
+def test_narrate_then_wait_warns_on_every_turn_that_narrates_a_decision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = registered_narrate_gate()
+    first_turn = [T.user("status?"), T.assistant("Still yours to decide: the pool PRs.")]
+    later_turn = [
+        *first_turn,
+        T.user("and now?"),
+        T.assistant("Holding for your pick: rebase onto dev or cherry-pick the fix?"),
+    ]
+    for lines in (first_turn, later_turn):
+        ctx = build_ctx(transcript=fixture_session(lines), session_dir=tmp_path)
+        monkeypatch.setattr(ctx, "decide", MagicMock(return_value=Decision(BLOCKING, "jev-1.13.0", 0, 0.0)))
+        result = execute_hook(gate, make_event(StopEvent, {}, ctx=ctx), tmp_path)
+        assert result is not None
+        assert result.action is Action.warn
