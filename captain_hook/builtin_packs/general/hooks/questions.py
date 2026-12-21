@@ -4,14 +4,18 @@ import re
 from typing import TYPE_CHECKING
 
 from cc_transcript.models import AssistantEvent, UserEvent, tool_uses
-from cc_transcript.tools import BashCall, parse_tool_call, tool_name_matches
+from cc_transcript.notifications import Notifications
+from cc_transcript.tools import BashCall, TaskCall, parse_tool_call, tool_name_matches
 from spawnllm import Binary, BinaryAnswer, Refused
 
 from captain_hook import (
+    CONFIRMED,
+    UNCONFIRMED,
     Allow,
     BaseHookEvent,
     Block,
     Cmd,
+    Confirm,
     CustomCondition,
     Event,
     FromSubagent,
@@ -33,7 +37,7 @@ from captain_hook.signals import matching_signals
 from captain_hook.state import PrimitiveState, record_fire
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 ASK_TOOLS = "AskUserQuestion|ExitPlanMode"
 BOARD_ASK_VERBS: dict[str, str] = {
@@ -204,6 +208,38 @@ DESK_WAKE = (
     'Another Claude session sent a message: <agent-message from="landing-desk"> Two PRs landed '
     "as squashes on dev. </agent-message>"
 )
+
+
+STALLED_RELEASE = (
+    "No change since the last check: the staging release failed its runner switch again, with 21 of 24 runners "
+    "ready, so staging still serves the old build. The next check is in 20 minutes."
+)
+
+BLOCKED_RELEASE = (
+    "Nothing new: the test lane went idle and holds its test chats for the rerun.\n"
+    "\n"
+    "Production waits on a staging release passing its runner switch, which is blocked on instance capacity "
+    "while a batch runs. The 20-minute check wakes me when staging serves the new build."
+)
+
+RUNNING_RELEASE = (
+    "Two of the three staging services now run the new build. The release is still applying, with no approve "
+    "gate, and the runner has not applied yet.\n"
+    "\n"
+    "Its applied record wakes me, with a timer as fallback. I then start the test lane on the fork case."
+)
+
+RERUN_RUNNING = (
+    "The build failed once on a flaky test and its rerun is running now. The watch on the rerun wakes me, and I "
+    "merge on green."
+)
+
+DIAGNOSING = (
+    "The staging release failed at one step: the runner switch gave up with 20 of 25 runners ready. The test "
+    "lane is now diagnosing why those 5 never became ready, and its report wakes me."
+)
+
+TIMER_WAKE = "Recurring check: read whether staging serves the new build, and start the test lane if it does."
 
 
 NARRATE_SIGNALS = Signals(
@@ -382,6 +418,14 @@ def narration(evt: BaseHookEvent) -> dict[str, object]:
         "asked_with_tool_this_turn": asked_this_turn(events),
         "closing_message": evt.ctx.t.assistant_text(1, max_per_msg=20000)[-6000:],
     }
+
+
+def judged(evt: BaseHookEvent, signals: Signals, hook: str, questions: Mapping[str, Binary]) -> Mapping[str, object]:
+    if not matched_signals(evt, signals, hook):
+        return {}
+    if (decision := evt.decide(narration(evt), questions)) is None:
+        return {}
+    return decision.answers if consume_signals(evt, signals, hook) is not None else {}
 
 
 @on(
@@ -653,19 +697,93 @@ def narration(evt: BaseHookEvent) -> dict[str, object]:
     },
 )
 def narrate_then_wait(evt: BaseHookEvent) -> HookResult | None:
-    if not matched_signals(evt, NARRATE_SIGNALS, "narrate_then_wait"):
-        return None
-    if (decision := evt.decide(narration(evt), NARRATE_QUESTIONS)) is None:
-        return None
-    claimed = consume_signals(evt, NARRATE_SIGNALS, "narrate_then_wait") is not None
-    match decision.answers:
+    match judged(evt, NARRATE_SIGNALS, "narrate_then_wait", NARRATE_QUESTIONS):
         case {
             "leaves_on_user": BinaryAnswer(p_yes=leaves),
             "still_produced": BinaryAnswer(p_yes=produced),
             "asked_covered": BinaryAnswer(p_yes=covered),
-        } if claimed and leaves >= LEAVES_ON_USER and max(produced, covered) < EXEMPT:
+        } if leaves >= LEAVES_ON_USER and max(produced, covered) < EXEMPT:
             record_fire(evt)
             return evt.warn(NARRATE_MESSAGE)
+        case _:
+            return None
+
+
+STALLED_SIGNALS = Signals(
+    [
+        Signal(
+            pattern=(
+                r"(?i)\b(?:wait(?:s|ing)? (?:on|for)|wakes? me|next check|fallback (?:timer|wake)"
+                r"|re-?arm(?:ed|ing)?)\b"
+            ),
+            weight=1,
+        ),
+        Signal(
+            pattern=(
+                r"(?i)\b(?:no change|nothing (?:new|has changed|changed)|unchanged|has not (?:moved|changed)"
+                r"|still (?:failing|blocked|red|stuck|down)|failed|is blocked|blocked (?:on|by)|gave up"
+                r"|timed out|stuck)\b"
+            ),
+            weight=1,
+        ),
+    ],
+    threshold=2,
+    window=1,
+    scope="text",
+    thinking=False,
+)
+STALLED_QUESTIONS = {
+    "stalled": Binary(
+        "Does the closing message end the turn waiting on a step that it says failed, is blocked, or has not changed "
+        "since the last check, rather than on work that is still running?",
+        yes=(
+            "The awaited step failed, is blocked, or is unchanged since the last check, and nothing is running "
+            "toward it."
+        ),
+        no="What the turn waits on is still running, or the message waits on nothing.",
+    ),
+    "moved": Binary(
+        "Does the closing message say this turn started something that can move that step, or other work that does "
+        "not depend on it: a fix, a diagnosis, another route, work handed to an agent, or a question put to the user?",
+        yes="The turn started a fix, a diagnosis, another route, independent work, or asked the user.",
+        no="The turn only checked, re-armed a check or a timer, and kept waiting.",
+    ),
+}
+STALLED = 0.5
+MOVED = 0.45
+STALLED_MESSAGE = (
+    "A turn never ends waiting on a step that failed, is blocked, or has not moved since the last check. "
+    "Start its fix or the work that does not depend on it now, or put what only the user can unblock on the "
+    "board with `cc-present`."
+)
+IDLE = {"stalled": YES, "moved": NO}
+
+
+@on(
+    Event.Stop,
+    skip_if=[FromSubagent(), ContinuingStop()],
+    tests={
+        Input(decide=IDLE, transcript=[T.assistant(STALLED_RELEASE)]): Warn(pattern="Start its fix"),
+        Input(decide=IDLE, transcript=[T.user(TIMER_WAKE), T.assistant(BLOCKED_RELEASE)]): Warn(
+            pattern="Start its fix"
+        ),
+        Input(transcript=[T.assistant(RUNNING_RELEASE)]): Allow(),
+        Input(decide={"stalled": NO, "moved": NO}, transcript=[T.assistant(RERUN_RUNNING)]): Allow(),
+        Input(decide={"stalled": YES, "moved": YES}, transcript=[T.assistant(DIAGNOSING)]): Allow(),
+        Input(decide={"stalled": Refused(), "moved": NO}, transcript=[T.assistant(STALLED_RELEASE)]): Allow(),
+        Input(decide={"error": TimeoutError()}, transcript=[T.assistant(STALLED_RELEASE)]): Allow(),
+        Input(agent_id="tm1", transcript=[T.assistant(STALLED_RELEASE)]): Allow(),
+        Input(transcript=[T.assistant("The build failed on a lint error; I fixed it and CI is green.")]): Allow(),
+        Input(transcript=[T.assistant("Waiting on the CI run, which the watch on #412 reports.")]): Allow(),
+    },
+)
+def wait_on_stalled_step(evt: BaseHookEvent) -> HookResult | None:
+    match judged(evt, STALLED_SIGNALS, "wait_on_stalled_step", STALLED_QUESTIONS):
+        case {"stalled": BinaryAnswer(p_yes=stalled), "moved": BinaryAnswer(p_yes=moved)} if (
+            stalled >= STALLED and moved < MOVED
+        ):
+            record_fire(evt)
+            return evt.warn(STALLED_MESSAGE)
         case _:
             return None
 
@@ -710,6 +828,100 @@ def land_ask(question: str, *options: tuple[str, str]) -> Input:
         },
     )
 
+
+WATCH = T.tool("Monitor", id="toolu_watch", description="CI on #411", command="ci watch 411")
+BACKGROUND_WAIT = T.tool("Bash", id="toolu_wait", command="ci agent wait a1", run_in_background=True)
+BACKGROUND_AGENT = T.tool("Agent", id="toolu_agent", prompt="Fix the red test on #411.", run_in_background=True)
+WATCH_ENDED = (
+    "<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_watch</tool-use-id>\n"
+    "<status>completed</status>\n<summary>Monitor stream ended</summary>\n</task-notification>"
+)
+
+
+def merge_ask(*transcript: dict[str, object], decide: dict[str, BinaryAnswer] | None = None) -> Input:
+    return Input(
+        tool="AskUserQuestion",
+        tool_input={"questions": [{"question": "Merge #412?", "options": [{"label": "Merge"}, {"label": "Hold"}]}]},
+        transcript=list(transcript),
+        decide=decide,
+    )
+
+
+class WatchOpen(CustomCondition):
+    """True when a watch or background command this turn started has not reported its end."""
+
+    def check(self, evt: BaseHookEvent) -> bool:
+        if not (transcript := evt.ctx.t):
+            return False
+        notifications = Notifications.from_events(transcript.events)
+        return any(
+            not notifications.completed(use.ref.tool_use_id)
+            for use in transcript.current_turn.tool_calls.items
+            if use.result is not None
+            and not use.result.is_error
+            and (
+                tool_name_matches(use.call.name, "Monitor")
+                or (isinstance(use.call, BashCall | TaskCall) and use.call.run_in_background)
+            )
+        )
+
+
+hook(
+    Event.PreToolUse,
+    only_if=[Tool("AskUserQuestion"), WatchOpen()],
+    message=(
+        "`AskUserQuestion` holds the session until it is answered, so nothing a running watch or background "
+        "command reports reaches it. Put the question on the board with `cc-present` and keep working, or ask once "
+        "nothing else is running."
+    ),
+    block=True,
+    confirm=Confirm(
+        rule=(
+            "A question that holds the session is asked while a watch or background command it started is still "
+            "running on work the answer does not decide."
+        )
+    ),
+    tests={
+        merge_ask(
+            T.assistant(WATCH),
+            T.user(T.result("Monitor started", of=WATCH)),
+            T.assistant("The watch on #411 is armed."),
+            decide=CONFIRMED,
+        ): Block(pattern="cc-present"),
+        merge_ask(
+            T.assistant(BACKGROUND_WAIT),
+            T.user(T.result("Command running in background", of=BACKGROUND_WAIT)),
+            decide=CONFIRMED,
+        ): Block(pattern="cc-present"),
+        merge_ask(
+            T.assistant(BACKGROUND_AGENT),
+            T.user(T.result("Async agent launched", of=BACKGROUND_AGENT)),
+            decide=CONFIRMED,
+        ): Block(pattern="cc-present"),
+        merge_ask(
+            T.assistant(WATCH),
+            T.user(T.result("Monitor started", of=WATCH)),
+            T.assistant("The watch on #412 is armed."),
+            decide=UNCONFIRMED,
+        ): Allow(),
+        merge_ask(
+            T.assistant(WATCH),
+            T.user(T.result("Monitor started", of=WATCH)),
+            T.assistant("The watch on #411 is armed."),
+            T.user("and #413?"),
+            T.assistant("#413 is green."),
+        ): Allow(),
+        merge_ask(
+            T.assistant(WATCH),
+            T.user(T.result("Monitor started", of=WATCH)),
+            T.user(WATCH_ENDED),
+            T.assistant("CI is green on #411."),
+        ): Allow(),
+        merge_ask(T.assistant(WATCH), T.user(T.result("Monitor refused", of=WATCH, is_error=True))): Allow(),
+        merge_ask(*T.tool_turn("Bash", command="gh pr view 412")): Allow(),
+        merge_ask(T.user("land it"), T.assistant("#412 is green and approved.")): Allow(),
+    },
+)
 
 hook(
     Event.PreToolUse,
