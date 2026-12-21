@@ -369,8 +369,8 @@ LEAVES_ON_USER = 0.65
 EXEMPT = 0.45
 NARRATE_MESSAGE = (
     "Your closing message leaves something waiting on the user in prose. "
-    "Put it on the board (cc-present) or ask it with `AskUserQuestion`, or state what it waits on "
-    "and who is producing it."
+    "Put it on the board with `cc-present`, ask it with `AskUserQuestion` only when nothing else is in flight, "
+    "or state what it waits on and who is producing it."
 )
 YES = BinaryAnswer(p_yes=0.97, confidence=0.94)
 NO = BinaryAnswer(p_yes=0.03, confidence=0.94)
@@ -642,7 +642,7 @@ def judged(evt: BaseHookEvent, signals: Signals, hook: str, questions: Mapping[s
         Input(
             decide=BLOCKING,
             transcript=[T.assistant("Holding for your pick: merge now or wait for the follow-up?")],
-        ): Warn(pattern=r"board \(cc-present\)"),
+        ): Warn(pattern="board with `cc-present`"),
         Input(
             decide=BLOCKING,
             transcript=[
@@ -759,11 +759,56 @@ STALLED_MESSAGE = (
 IDLE = {"stalled": YES, "moved": NO}
 
 
+WATCH = T.tool("Monitor", id="toolu_watch", description="CI on #411", command="ci watch 411")
+BACKGROUND_WAIT = T.tool("Bash", id="toolu_wait", command="ci agent wait a1", run_in_background=True)
+BACKGROUND_AGENT = T.tool("Agent", id="toolu_agent", prompt="Fix the red test on #411.", run_in_background=True)
+WATCH_ENDED = (
+    "<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_watch</tool-use-id>\n"
+    "<status>completed</status>\n<summary>Monitor stream ended</summary>\n</task-notification>"
+)
+
+
+class WatchOpen(CustomCondition):
+    """True when a watch or background command this turn started has not reported its end."""
+
+    def check(self, evt: BaseHookEvent) -> bool:
+        if not (transcript := evt.ctx.t):
+            return False
+        notifications = Notifications.from_events(transcript.events)
+        return any(
+            not notifications.completed(use.ref.tool_use_id)
+            for use in transcript.current_turn.tool_calls.items
+            if use.result is not None
+            and not use.result.is_error
+            and (
+                tool_name_matches(use.call.name, "Monitor")
+                or (isinstance(use.call, BashCall | TaskCall) and use.call.run_in_background)
+            )
+        )
+
+
 @on(
     Event.Stop,
-    skip_if=[FromSubagent(), ContinuingStop()],
+    skip_if=[FromSubagent(), ContinuingStop(), WatchOpen()],
     tests={
         Input(decide=IDLE, transcript=[T.assistant(STALLED_RELEASE)]): Warn(pattern="Start its fix"),
+        Input(
+            decide=IDLE,
+            transcript=[
+                T.assistant(BACKGROUND_WAIT),
+                T.user(T.result("Command running in background", of=BACKGROUND_WAIT)),
+                T.assistant(STALLED_RELEASE),
+            ],
+        ): Allow(),
+        Input(
+            decide=IDLE,
+            transcript=[
+                T.assistant(WATCH),
+                T.user(T.result("Monitor started", of=WATCH)),
+                T.user(WATCH_ENDED),
+                T.assistant(STALLED_RELEASE),
+            ],
+        ): Warn(pattern="Start its fix"),
         Input(decide=IDLE, transcript=[T.user(TIMER_WAKE), T.assistant(BLOCKED_RELEASE)]): Warn(
             pattern="Start its fix"
         ),
@@ -829,15 +874,6 @@ def land_ask(question: str, *options: tuple[str, str]) -> Input:
     )
 
 
-WATCH = T.tool("Monitor", id="toolu_watch", description="CI on #411", command="ci watch 411")
-BACKGROUND_WAIT = T.tool("Bash", id="toolu_wait", command="ci agent wait a1", run_in_background=True)
-BACKGROUND_AGENT = T.tool("Agent", id="toolu_agent", prompt="Fix the red test on #411.", run_in_background=True)
-WATCH_ENDED = (
-    "<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_watch</tool-use-id>\n"
-    "<status>completed</status>\n<summary>Monitor stream ended</summary>\n</task-notification>"
-)
-
-
 def merge_ask(*transcript: dict[str, object], decide: dict[str, BinaryAnswer] | None = None) -> Input:
     return Input(
         tool="AskUserQuestion",
@@ -845,25 +881,6 @@ def merge_ask(*transcript: dict[str, object], decide: dict[str, BinaryAnswer] | 
         transcript=list(transcript),
         decide=decide,
     )
-
-
-class WatchOpen(CustomCondition):
-    """True when a watch or background command this turn started has not reported its end."""
-
-    def check(self, evt: BaseHookEvent) -> bool:
-        if not (transcript := evt.ctx.t):
-            return False
-        notifications = Notifications.from_events(transcript.events)
-        return any(
-            not notifications.completed(use.ref.tool_use_id)
-            for use in transcript.current_turn.tool_calls.items
-            if use.result is not None
-            and not use.result.is_error
-            and (
-                tool_name_matches(use.call.name, "Monitor")
-                or (isinstance(use.call, BashCall | TaskCall) and use.call.run_in_background)
-            )
-        )
 
 
 hook(
