@@ -157,8 +157,8 @@ def test_narrate_then_wait_passes_board_pushes_to_decide(
     assert result.message == NARRATE_MESSAGE
     assert result.message == (
         "Your closing message leaves something waiting on the user in prose. "
-        "Put it on the board (cc-present) or ask it with `AskUserQuestion`, or state what it waits on "
-        "and who is producing it."
+        "Put it on the board with `cc-present`, ask it with `AskUserQuestion` only when nothing else is in flight, "
+        "or state what it waits on and who is producing it."
     )
     state, questions = decide.call_args.args
     assert questions.keys() == NARRATE_QUESTIONS.keys()
