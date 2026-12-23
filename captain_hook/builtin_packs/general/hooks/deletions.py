@@ -8,7 +8,7 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from pydantic import BaseModel, Field
 
@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 
 SCRATCH_GLOB_LIMIT = 2000
 MKTEMP_EXECUTABLES = frozenset({"mktemp", "/bin/mktemp", "/usr/bin/mktemp"})
+
+type TrashStatus = Literal["present", "absent", "unknown"]
 
 
 class RecordedTempDir(BaseModel):
@@ -51,22 +53,26 @@ def trash_binary() -> str | None:
     return fs.resolve_binary("trash") if sys.platform == "darwin" else None
 
 
-def trash_state() -> tuple[str | None, bool]:
+def trash_state() -> tuple[str | None, TrashStatus]:
     try:
         if (trash := trash_binary()) is not None:
-            return trash, True
-        return None, sys.platform != "darwin" and fs.resolve_binary("trash") is not None
+            return trash, "present"
+        return None, "present" if sys.platform != "darwin" and fs.resolve_binary("trash") is not None else "absent"
     except (OSError, ValueError):
-        return None, True
+        return None, "unknown"
 
 
-def unrecoverable(evt: PreToolUseEvent, *, has_trash: bool) -> Recoverable:
-    message = (
-        "`rm` cannot be undone outside a git/jj repository. Run `trash <path>` instead."
-        if has_trash
-        else "`rm` cannot be undone outside a git/jj repository, and no `trash` command is available here. "
-        "Ask the user to run the `rm` themselves."
-    )
+def unrecoverable(evt: PreToolUseEvent, *, trash_status: TrashStatus) -> Recoverable:
+    match trash_status:
+        case "present":
+            message = "`rm` cannot be undone outside a git/jj repository. Run `trash <path>` instead."
+        case "absent":
+            message = (
+                "`rm` cannot be undone outside a git/jj repository, and no `trash` command is available here. "
+                "Ask the user to run the `rm` themselves."
+            )
+        case "unknown":
+            message = "`rm` cannot be undone outside a git/jj repository. Ask the user to run the `rm` themselves."
     return Recoverable(
         evt.block(message),
         "Rewrote `rm` to `trash` because the target is outside any git/jj repository. "
@@ -178,7 +184,7 @@ def check_resolved(
     target: Target,
     *,
     rewritable: bool,
-    has_trash: bool,
+    trash_status: TrashStatus,
     allow_recorded: bool,
 ) -> HookResult | Recoverable | None:
     if (path := target.path) is None or target.is_scratch:
@@ -208,7 +214,7 @@ def check_resolved(
                 f"'{token}' contains git/jj repositories, and deleting it destroys them with their history. "
                 "Delete a narrower path instead."
             )
-    return None if recorded else unrecoverable(evt, has_trash=has_trash)
+    return None if recorded else unrecoverable(evt, trash_status=trash_status)
 
 
 def literal_spelling(target: Target, cwd: Path | None) -> Target:
@@ -227,7 +233,7 @@ def check_target(
     cwd: Path | None,
     *,
     rewritable: bool,
-    has_trash: bool,
+    trash_status: TrashStatus,
     allow_recorded: bool,
 ) -> HookResult | Recoverable | None:
     if not target.verified and glob.has_magic(target.raw):
@@ -242,7 +248,7 @@ def check_target(
             evt,
             target,
             rewritable=rewritable,
-            has_trash=has_trash,
+            trash_status=trash_status,
             allow_recorded=allow_recorded and verified,
         )
     expansion = target.expand()
@@ -270,7 +276,7 @@ def check_target(
             evt,
             Target(match, match, cwd),
             rewritable=rewritable,
-            has_trash=has_trash,
+            trash_status=trash_status,
             allow_recorded=False,
         )
         match result:
@@ -286,7 +292,7 @@ def splits_a_word(call: Call) -> bool:
 
 
 def check_call(
-    evt: PreToolUseEvent, call: Call, *, rewritable: bool, has_trash: bool
+    evt: PreToolUseEvent, call: Call, *, rewritable: bool, trash_status: TrashStatus
 ) -> HookResult | Recoverable | None:
     if not call.targets.complete:
         return evt.block(
@@ -294,14 +300,14 @@ def check_call(
             "Expand it to explicit paths first."
         )
     recovery: Recoverable | None = None
-    allow_recorded = not has_trash and not splits_a_word(call)
+    allow_recorded = trash_status == "absent" and not splits_a_word(call)
     for target in call.targets:
         match check_target(
             evt,
             target,
             call.cwd,
             rewritable=rewritable,
-            has_trash=has_trash,
+            trash_status=trash_status,
             allow_recorded=allow_recorded,
         ):
             case HookResult() as blocked:
@@ -323,7 +329,7 @@ def reemits_as_classified(target: Target) -> bool:
     skip_planning_agents=False,
 )
 def record_mktemp_dir(evt: PostToolUseEvent) -> HookResult | None:
-    if trash_state()[1]:
+    if trash_state()[1] != "absent":
         return None
     slot = evt.ctx.session[RecordedTempDirs]
     if slot.path is None or not is_standalone_mktemp_d(evt.cmd):
@@ -394,11 +400,11 @@ ROOT_RM: Block = Block(pattern="filesystem root") if trash_state()[0] else Block
     },
 )
 def guard_rm(evt: PreToolUseEvent) -> HookResult | None:
-    trash, has_trash = trash_state()
+    trash, trash_status = trash_state()
     result: HookResult | None = None
     for call in evt.cmd.calls("rm"):
         rewritable = trash is not None and call.spliceable and not call.nested and not splits_a_word(call)
-        match check_call(evt, call, rewritable=rewritable, has_trash=has_trash):
+        match check_call(evt, call, rewritable=rewritable, trash_status=trash_status):
             case HookResult() as blocked:
                 return blocked
             case Recoverable() as recovery:

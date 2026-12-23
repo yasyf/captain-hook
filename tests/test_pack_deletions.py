@@ -1024,15 +1024,19 @@ class TestRmTrashRewrite:
         post(session_dir)
         assert (session_dir / "recorded_temp_dirs.json").exists()
 
-        for resolver in (found_trash, fail_lookup):
+        for resolver, expected, forbidden in (
+            (found_trash, "Run `trash <path>` instead.", "no `trash` command"),
+            (fail_lookup, "Ask the user to run the `rm` themselves.", "trash"),
+        ):
             monkeypatch.setattr("captain_hook.util.fs.resolve_binary", resolver)
             result = pre(session_dir)
             assert result is not None
             output = result["hookSpecificOutput"]
+            reason = output["permissionDecisionReason"]
             assert output["permissionDecision"] == "deny"
             assert "updatedInput" not in output
-            assert "Run `trash <path>` instead." in output["permissionDecisionReason"]
-            assert "no `trash` command" not in output["permissionDecisionReason"]
+            assert expected in reason
+            assert forbidden not in reason
 
         post(err_session)
         assert not (err_session / "recorded_temp_dirs.json").exists()
