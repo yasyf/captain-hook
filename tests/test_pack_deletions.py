@@ -931,6 +931,48 @@ class TestRmTrashRewrite:
         victim.write_text("")
         assert self.decision(f"rm {victim}", Path("/"), tmp_path) is None
 
+    def test_mktemp_dir_skipped_and_rewrites_with_trash(
+        self,
+        isolate_modules: None,
+        monkeypatch: pytest.MonkeyPatch,
+        no_scratch: None,
+        tmp_path: Path,
+    ) -> None:
+        self.load_with_trash(monkeypatch)
+        deletions = sys.modules["captain_hook._packs.general.deletions"]
+        session_dir = tmp_path / "session"
+        work = tmp_path / "work"
+        root = work / "tmp.abc123"
+        root.mkdir(parents=True)
+
+        post = mock_tool_event(
+            "Bash",
+            event=Event.PostToolUse,
+            command=f"mktemp -d {work}/tmp.XXXXXX",
+            cwd=str(work),
+            session_dir=session_dir,
+        )
+        post._raw["tool_response"] = {"stdout": f"{root}\n", "stderr": "", "interrupted": False}
+        assert dispatch(Event.PostToolUse, post, session_dir=session_dir) is None
+        assert not (session_dir / "recorded_temp_dirs.json").exists()
+
+        monkeypatch.setattr(deletions, "trash_binary", lambda: None)
+        assert dispatch(Event.PostToolUse, post, session_dir=session_dir) is None
+        assert (session_dir / "recorded_temp_dirs.json").exists()
+
+        monkeypatch.setattr(deletions, "trash_binary", lambda: "/opt/fake/trash")
+        pre = mock_tool_event(
+            "Bash",
+            event=Event.PreToolUse,
+            command=f"rm -rf {root}",
+            cwd=str(work),
+            session_dir=session_dir,
+        )
+        self.assert_rewrite(
+            dispatch(Event.PreToolUse, pre, session_dir=session_dir),
+            f"/opt/fake/trash {root}",
+        )
+
 
 class TestBlastRadius:
     @pytest.mark.parametrize("command", ["rm -rf --no-preserve-root /", "rm -rf /", "rm -rf /.."])

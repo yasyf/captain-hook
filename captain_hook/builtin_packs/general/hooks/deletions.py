@@ -285,7 +285,7 @@ def check_call(
             "Expand it to explicit paths first."
         )
     recovery: Recoverable | None = None
-    allow_recorded = not splits_a_word(call)
+    allow_recorded = not has_trash and not splits_a_word(call)
     for target in call.targets:
         match check_target(
             evt,
@@ -314,6 +314,8 @@ def reemits_as_classified(target: Target) -> bool:
     skip_planning_agents=False,
 )
 def record_mktemp_dir(evt: PostToolUseEvent) -> HookResult | None:
+    if trash_binary() is not None:
+        return None
     slot = evt.ctx.session[RecordedTempDirs]
     if slot.path is None or not is_standalone_mktemp_d(evt.cmd):
         return None
