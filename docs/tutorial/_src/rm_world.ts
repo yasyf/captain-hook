@@ -37,6 +37,9 @@ const containsRepoBlock = (token: string): string =>
   "Delete a narrower path instead.";
 
 const UNRECOVERABLE_BLOCK = "`rm` cannot be undone outside a git/jj repository. Run `trash <path>` instead.";
+const NO_TRASH_BLOCK =
+  "`rm` cannot be undone outside a git/jj repository, and no `trash` command is available here. " +
+  "Ask the user to run the `rm` themselves.";
 
 const RECOVERABLE_NOTE =
   "Rewrote `rm` to `trash` because the target is outside any git/jj repository. " +
@@ -542,7 +545,7 @@ export function evaluateRmWorld(world: WorldSpec, command: string): Verdict {
       };
       continue;
     }
-    return block(UNRECOVERABLE_BLOCK);
+    return block(rewritable ? UNRECOVERABLE_BLOCK : NO_TRASH_BLOCK);
   }
   return result ?? { action: "pass", message: null, rewritten: null };
 }

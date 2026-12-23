@@ -3,10 +3,14 @@ from __future__ import annotations
 import glob
 import os
 import shlex
+import stat
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
+
+from pydantic import BaseModel, Field
 
 from captain_hook import Allow, Block, CommandMatches, CommandSchema, Event, HookResult, Input, Rewrite, Tool, on
 from captain_hook.cmd import Target
@@ -19,10 +23,22 @@ from captain_hook.util.shell import emit_token, unescape_shell
 from captain_hook.util.vcs import contains_repo
 
 if TYPE_CHECKING:
-    from captain_hook.cmd import Call
-    from captain_hook.events import PreToolUseEvent
+    from captain_hook.cmd import Call, Cmd
+    from captain_hook.events import PostToolUseEvent, PreToolUseEvent
 
 SCRATCH_GLOB_LIMIT = 2000
+MKTEMP_EXECUTABLES = frozenset({"mktemp", "/bin/mktemp", "/usr/bin/mktemp"})
+
+
+class RecordedTempDir(BaseModel):
+    path: str
+    dev: int
+    ino: int
+    uid: int
+
+
+class RecordedTempDirs(BaseModel):
+    roots: dict[str, list[RecordedTempDir]] = Field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -35,15 +51,127 @@ def trash_binary() -> str | None:
     return fs.resolve_binary("trash") if sys.platform == "darwin" else None
 
 
-def unrecoverable(evt: PreToolUseEvent) -> Recoverable:
+def unrecoverable(evt: PreToolUseEvent, *, has_trash: bool) -> Recoverable:
+    message = (
+        "`rm` cannot be undone outside a git/jj repository. Run `trash <path>` instead."
+        if has_trash
+        else "`rm` cannot be undone outside a git/jj repository, and no `trash` command is available here. "
+        "Ask the user to run the `rm` themselves."
+    )
     return Recoverable(
-        evt.block("`rm` cannot be undone outside a git/jj repository. Run `trash <path>` instead."),
+        evt.block(message),
         "Rewrote `rm` to `trash` because the target is outside any git/jj repository. "
         "Restore it from the Trash in Finder.",
     )
 
 
-def check_resolved(evt: PreToolUseEvent, target: Target, *, rewritable: bool) -> HookResult | Recoverable | None:
+def live_dir_identity(path: Path) -> tuple[int, int, int] | None:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_uid) if stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() else None
+
+
+def is_standalone_mktemp_d(cmd: Cmd) -> bool:
+    calls = cmd.calls()
+    if len(calls) != 1:
+        return False
+    call = calls[0]
+    words = call.command.words
+    if (
+        call.nested
+        or call.wrappers
+        or call.source.env
+        or call.redirects
+        or call.substituted
+        or call.occurrence.quote_contexts
+        or splits_a_word(call)
+        or cmd.raw.strip() != call.source.raw.strip()
+        or not words
+        or words[0].value not in MKTEMP_EXECUTABLES
+    ):
+        return False
+    has_dir = False
+    skip_value = False
+    for word in words[1:]:
+        if skip_value:
+            skip_value = False
+            continue
+        if (arg := word.value) is None:
+            if word.raw.startswith('"') and word.raw.endswith('"') and "/" in word.raw:
+                continue
+            return False
+        if arg == "--":
+            break
+        if arg in ("-u", "--dry-run", "--help", "--version") or arg.startswith("--dry-run"):
+            return False
+        if arg == "--directory":
+            has_dir = True
+        elif arg in ("-p", "--suffix"):
+            skip_value = True
+        elif arg.startswith("-") and not arg.startswith("--") and len(arg) > 1:
+            before_p, has_p, after_p = arg[1:].partition("p")
+            if "u" in before_p:
+                return False
+            if "d" in before_p:
+                has_dir = True
+            skip_value = has_p and not after_p
+    return has_dir
+
+
+def mktemp_output_path(evt: PostToolUseEvent) -> Path | None:
+    if evt.tool_response_redacted:
+        return None
+    response: object = evt.tool_response
+    if isinstance(response, Mapping):
+        resp = cast("Mapping[str, object]", response)
+        exit_code = resp.get("exit_code", 0)
+        if (
+            resp.get("interrupted")
+            or resp.get("is_error")
+            or resp.get("stderr")
+            or isinstance(exit_code, bool)
+            or exit_code != 0
+            or not isinstance(stdout := resp.get("stdout"), str)
+        ):
+            return None
+    elif isinstance(response, str):
+        stdout = response
+    else:
+        return None
+    text = stdout.removesuffix("\n").removesuffix("\r")
+    if not text or "\n" in text or "\r" in text or "\x00" in text:
+        return None
+    raw_path = Path(text)
+    if not raw_path.is_absolute():
+        if evt.cwd is None:
+            return None
+        raw_path = evt.cwd / raw_path
+    if os.path.basename(text.rstrip("/")) in ("", ".", ".."):
+        return None
+    return raw_path.parent.resolve() / raw_path.name
+
+
+def is_recorded_mktemp_root(evt: PreToolUseEvent, target: Target, path: Path) -> bool:
+    if target.value is None or os.path.basename(target.value.rstrip("/")) in ("", ".", ".."):
+        return False
+    slot = evt.ctx.session[RecordedTempDirs]
+    if slot.path is None or not slot.path.exists():
+        return False
+    key = evt.agent_id or "main"
+    entry = next((item for item in slot.get(RecordedTempDirs()).roots.get(key, ()) if item.path == str(path)), None)
+    return entry is not None and live_dir_identity(path) == (entry.dev, entry.ino, entry.uid)
+
+
+def check_resolved(
+    evt: PreToolUseEvent,
+    target: Target,
+    *,
+    rewritable: bool,
+    has_trash: bool,
+    allow_recorded: bool,
+) -> HookResult | Recoverable | None:
     if (path := target.path) is None or target.is_scratch:
         return None
     token = target.value or target.raw
@@ -54,7 +182,8 @@ def check_resolved(evt: PreToolUseEvent, target: Target, *, rewritable: bool) ->
         )
     if target.in_repo:
         return None
-    if rewritable:
+    recorded = allow_recorded and is_recorded_mktemp_root(evt, target, path)
+    if rewritable or recorded:
         if target.is_fs_root:
             return evt.block(
                 f"'{token}' is the filesystem root, and deleting it destroys the system. "
@@ -70,7 +199,7 @@ def check_resolved(evt: PreToolUseEvent, target: Target, *, rewritable: bool) ->
                 f"'{token}' contains git/jj repositories, and deleting it destroys them with their history. "
                 "Delete a narrower path instead."
             )
-    return unrecoverable(evt)
+    return None if recorded else unrecoverable(evt, has_trash=has_trash)
 
 
 def literal_spelling(target: Target, cwd: Path | None) -> Target:
@@ -84,16 +213,29 @@ def scratch_glob(target: Target) -> bool:
 
 
 def check_target(
-    evt: PreToolUseEvent, target: Target, cwd: Path | None, *, rewritable: bool
+    evt: PreToolUseEvent,
+    target: Target,
+    cwd: Path | None,
+    *,
+    rewritable: bool,
+    has_trash: bool,
+    allow_recorded: bool,
 ) -> HookResult | Recoverable | None:
     if not target.verified and glob.has_magic(target.raw):
         return evt.block(
             f"The glob '{target.raw}' is built at run time, so no expansion can be checked before deleting. "
             "Expand it to explicit paths first."
         )
+    verified = target.verified
     target = literal_spelling(target, cwd)
     if not target.has_glob:
-        return check_resolved(evt, target, rewritable=rewritable)
+        return check_resolved(
+            evt,
+            target,
+            rewritable=rewritable,
+            has_trash=has_trash,
+            allow_recorded=allow_recorded and verified,
+        )
     expansion = target.expand()
     token = target.value or target.raw
     if expansion.exhausted:
@@ -115,7 +257,13 @@ def check_target(
             )
     recovery: Recoverable | None = None
     for match in expansion:
-        result = check_resolved(evt, Target(match, match, cwd), rewritable=rewritable)
+        result = check_resolved(
+            evt,
+            Target(match, match, cwd),
+            rewritable=rewritable,
+            has_trash=has_trash,
+            allow_recorded=False,
+        )
         match result:
             case HookResult() as blocked:
                 return blocked
@@ -128,15 +276,25 @@ def splits_a_word(call: Call) -> bool:
     return "\\\n" in call.source.raw
 
 
-def check_call(evt: PreToolUseEvent, call: Call, *, rewritable: bool) -> HookResult | Recoverable | None:
+def check_call(
+    evt: PreToolUseEvent, call: Call, *, rewritable: bool, has_trash: bool
+) -> HookResult | Recoverable | None:
     if not call.targets.complete:
         return evt.block(
             "A command substitution supplies the `rm` targets, so no git/jj repository check can verify them. "
             "Expand it to explicit paths first."
         )
     recovery: Recoverable | None = None
+    allow_recorded = not splits_a_word(call)
     for target in call.targets:
-        match check_target(evt, target, call.cwd, rewritable=rewritable):
+        match check_target(
+            evt,
+            target,
+            call.cwd,
+            rewritable=rewritable,
+            has_trash=has_trash,
+            allow_recorded=allow_recorded,
+        ):
             case HookResult() as blocked:
                 return blocked
             case Recoverable() as recoverable if recovery is None:
@@ -147,6 +305,30 @@ def check_call(evt: PreToolUseEvent, call: Call, *, rewritable: bool) -> HookRes
 def reemits_as_classified(target: Target) -> bool:
     token = target.value if target.value is not None else target.raw
     return emit_token(token, plain_words=target.raw == target.value) is not None
+
+
+@on(
+    Event.PostToolUse,
+    only_if=[Tool("Bash"), CommandMatches(CommandSchema("mktemp"))],
+    respect_gitignore=False,
+    skip_planning_agents=False,
+)
+def record_mktemp_dir(evt: PostToolUseEvent) -> HookResult | None:
+    slot = evt.ctx.session[RecordedTempDirs]
+    if slot.path is None or not is_standalone_mktemp_d(evt.cmd):
+        return None
+    if (path := mktemp_output_path(evt)) is None:
+        return None
+    target = Target(str(path), str(path), None)
+    if target.is_scratch or target.is_repo_root or target.is_fs_root or target.is_home:
+        return None
+    if (identity := live_dir_identity(path)) is None:
+        return None
+    entry = RecordedTempDir(path=str(path), dev=identity[0], ino=identity[1], uid=identity[2])
+    key = evt.agent_id or "main"
+    with slot.mutate() as state:
+        state.roots[key] = [*(item for item in state.roots.get(key, ()) if item.path != entry.path), entry]
+    return None
 
 
 RECOVERABLE_RM: Block | Rewrite = Rewrite(pattern="trash") if trash_binary() else Block(pattern="repository")
@@ -202,15 +384,17 @@ ROOT_RM: Block = Block(pattern="filesystem root") if trash_binary() else Block(p
 )
 def guard_rm(evt: PreToolUseEvent) -> HookResult | None:
     trash = trash_binary()
+    has_trash = trash is not None
     result: HookResult | None = None
     for call in evt.cmd.calls("rm"):
-        rewritable = trash is not None and call.spliceable and not call.nested and not splits_a_word(call)
-        match check_call(evt, call, rewritable=rewritable):
+        rewritable = has_trash and call.spliceable and not call.nested and not splits_a_word(call)
+        match check_call(evt, call, rewritable=rewritable, has_trash=has_trash):
             case HookResult() as blocked:
                 return blocked
             case Recoverable() as recovery:
                 if (
-                    rewritable
+                    trash is not None
+                    and rewritable
                     and all(reemits_as_classified(target) for target in call.targets)
                     and (rewritten := call.sub("rm", shlex.quote(trash), args=call.targets, note=recovery.note))
                     is not None

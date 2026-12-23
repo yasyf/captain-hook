@@ -14,7 +14,7 @@ from captain_hook.builtin_packs.general.hooks.deletions import trash_binary
 from captain_hook.cmd import Cmd
 from captain_hook.dispatch import dispatch
 from captain_hook.loader import discover_pack
-from captain_hook.testing.helpers import input_to_event
+from captain_hook.testing.helpers import input_to_event, mock_tool_event
 from captain_hook.testing.types import Input
 from captain_hook.types import Event
 from captain_hook.util import globbing
@@ -376,6 +376,115 @@ class TestBlockRiskyRm:
         for command in ("cd /tmp && rm x", "cd $SOMEWHERE && rm x"):
             evt = input_to_event(Event.PreToolUse, Input(command=command, cwd=str(repo)))
             assert dispatch(Event.PreToolUse, evt, session_dir=tmp_path) is None
+
+    def test_recorded_mktemp_dir_root_and_no_trash_guidance(
+        self,
+        isolate_modules: None,
+        no_scratch: None,
+        no_trash: None,
+        tmp_path: Path,
+    ) -> None:
+        discover_pack("general", PACKS_DIR / "general" / "hooks")
+        session_dir = tmp_path / "session"
+        other_session = tmp_path / "other-session"
+        work = tmp_path / "work"
+        work.mkdir()
+
+        def post(
+            command: str,
+            response: str | dict[str, Any],
+            *,
+            cwd: Path = work,
+            session: Path = session_dir,
+            agent_id: str | None = None,
+        ) -> None:
+            evt = mock_tool_event(
+                "Bash",
+                event=Event.PostToolUse,
+                command=command,
+                cwd=str(cwd),
+                session_dir=session,
+                agent_id=agent_id,
+            )
+            evt._raw["tool_response"] = response
+            assert dispatch(Event.PostToolUse, evt, session_dir=session) is None
+
+        def pre(
+            command: str,
+            *,
+            cwd: Path = work,
+            session: Path = session_dir,
+            agent_id: str | None = None,
+        ) -> dict[str, Any] | None:
+            evt = mock_tool_event(
+                "Bash",
+                event=Event.PreToolUse,
+                command=command,
+                cwd=str(cwd),
+                session_dir=session,
+                agent_id=agent_id,
+            )
+            return dispatch(Event.PreToolUse, evt, session_dir=session)
+
+        def assert_no_trash_deny(result: dict[str, Any] | None) -> None:
+            assert result is not None
+            output = result["hookSpecificOutput"]
+            assert output["permissionDecision"] == "deny"
+            reason = output["permissionDecisionReason"]
+            assert "repository" in reason
+            assert "no `trash` command" in reason
+            assert "Run `trash" not in reason
+
+        root = work / "tmp.abc123"
+        root.mkdir()
+        child = root / "file.txt"
+        child.write_text("x")
+
+        assert_no_trash_deny(pre(f"rm -rf {root}"))
+
+        post(f"mktemp -d {work}/tmp.XXXXXX", {"stdout": f"{root}\n", "stderr": "", "interrupted": False})
+        assert pre(f"rm -rf {root}") is None
+
+        assert_no_trash_deny(pre(f"rm {child}"))
+        assert_no_trash_deny(pre(f"rm -rf {work}"))
+        assert_no_trash_deny(pre(f"rm -rf {root}", session=other_session))
+        assert_no_trash_deny(pre(f"rm -rf {root}", agent_id="other-agent"))
+
+        other = work / "other"
+        other.mkdir()
+        post(f"mkdir {other}", {"stdout": f"{other}\n", "stderr": "", "interrupted": False})
+        assert_no_trash_deny(pre(f"rm -rf {other}"))
+
+        compound = work / "tmp.comp12"
+        compound.mkdir()
+        post(f"mktemp -d -p {work} && echo ok", {"stdout": f"{compound}\n", "stderr": "", "interrupted": False})
+        assert_no_trash_deny(pre(f"rm -rf {compound}"))
+
+        failed = work / "tmp.fail12"
+        failed.mkdir()
+        post(f"mktemp -d -p {work}", {"stdout": f"{failed}\n", "stderr": "boom", "interrupted": False})
+        assert_no_trash_deny(pre(f"rm -rf {failed}"))
+
+        dry = work / "tmp.dry123"
+        dry.mkdir()
+        post(f"mktemp -du -p {work}", {"stdout": f"{dry}\n", "stderr": "", "interrupted": False})
+        assert_no_trash_deny(pre(f"rm -rf {dry}"))
+
+        swapped = work / "tmp.swap12"
+        swapped.mkdir()
+        post(f"mktemp -d -p {work}", f"{swapped}\n")
+        assert pre(f"rm -rf {swapped}") is None
+        swapped.rmdir()
+        swapped.symlink_to(other, target_is_directory=True)
+        assert_no_trash_deny(pre(f"rm -rf {swapped}"))
+
+        with_repo = work / "tmp.repo12"
+        with_repo.mkdir()
+        post(f"mktemp -d -p {work}", f"{with_repo}\n")
+        (with_repo / "nested" / ".git").mkdir(parents=True)
+        repo_block = pre(f"rm -rf {with_repo}")
+        assert repo_block is not None
+        assert "contains git/jj repositories" in repo_block["hookSpecificOutput"]["permissionDecisionReason"]
 
 
 class TestRmTrashRewrite:
