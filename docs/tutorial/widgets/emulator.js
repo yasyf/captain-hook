@@ -1,4 +1,4 @@
-// capt-hook-widget src-sha256: e1c58bcc2561b802937fb57670c2f6a5dc072cc811394403720247d4074cdb66
+// capt-hook-widget src-sha256: 6605f24c951d9860cc3a245f76708016a3003373d3b0fbc19de52d304df8a741
 
 // autocomplete.ts
 var counter = 0;
@@ -530,7 +530,7 @@ var globOverLimitBlock = (token) => `The glob '${token}' matches more than ${GLO
 var repoRootBlock = (token) => `'${token}' is a git/jj repository root, and deleting it destroys the repo and its history. Delete a path inside it, or ask the user to run the \`rm\` themselves.`;
 var fsRootBlock = (token) => `'${token}' is the filesystem root, and deleting it destroys the system. Ask the user to run the \`rm\` themselves.`;
 var containsRepoBlock = (token) => `'${token}' contains git/jj repositories, and deleting it destroys them with their history. Delete a narrower path instead.`;
-var UNRECOVERABLE_BLOCK = "`rm` cannot be undone outside a git/jj repository. Run `trash <path>` instead.";
+var unrecoverableBlock = (world) => "`rm` cannot be undone outside a git/jj repository. " + (world.trash !== null ? "Run `trash <path>` instead." : "Leave it in place, or ask the user to run the `rm` themselves.");
 var RECOVERABLE_NOTE = "Rewrote `rm` to `trash` because the target is outside any git/jj repository. Restore it from the Trash in Finder.";
 function norm(p) {
   const abs = p.startsWith("/");
@@ -929,7 +929,7 @@ function evaluateRmWorld(world, command) {
       };
       continue;
     }
-    return block(UNRECOVERABLE_BLOCK);
+    return block(unrecoverableBlock(world));
   }
   return result ?? { action: "pass", message: null, rewritten: null };
 }

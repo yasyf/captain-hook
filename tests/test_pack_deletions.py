@@ -14,6 +14,7 @@ from captain_hook.builtin_packs.general.hooks.deletions import trash_binary
 from captain_hook.cmd import Cmd
 from captain_hook.dispatch import dispatch
 from captain_hook.loader import discover_pack
+from captain_hook.session import SessionStore
 from captain_hook.testing.helpers import input_to_event
 from captain_hook.testing.types import Input
 from captain_hook.types import Event
@@ -452,7 +453,10 @@ class TestRmTrashRewrite:
         assert result is not None
         output = result["hookSpecificOutput"]
         assert output["permissionDecision"] == "deny"
-        assert "repository" in output["permissionDecisionReason"]
+        assert output["permissionDecisionReason"] == (
+            "`rm` cannot be undone outside a git/jj repository. "
+            "Leave it in place, or ask the user to run the `rm` themselves."
+        )
         assert "updatedInput" not in output
 
     def test_repo_root_still_blocks(
@@ -1142,6 +1146,152 @@ def test_trash_binary(
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr("captain_hook.util.fs.resolve_binary", lambda name: resolved)
     assert trash_binary() == expected
+
+
+def test_trash_binary_lookup_error_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unreadable(name: str) -> str | None:
+        raise PermissionError(name)
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr("captain_hook.util.fs.resolve_binary", unreadable)
+    assert trash_binary() is None
+
+
+class TestSelfCreatedDirectories:
+    @staticmethod
+    def run_event(
+        event: Event,
+        command: str,
+        cwd: Path,
+        session_dir: Path,
+        *,
+        tool_use_id: str = "toolu_1",
+        agent_id: str | None = None,
+        output: str | None = None,
+    ) -> dict[str, Any] | None:
+        evt = input_to_event(
+            event,
+            Input(command=command, cwd=str(cwd), tool_use_id=tool_use_id, agent_id=agent_id, output=output),
+        )
+        evt.ctx.session = SessionStore(session_dir)
+        return dispatch(event, evt, session_dir=session_dir)
+
+    def test_same_run_mkdir_and_mktemp_allow_without_trash(
+        self,
+        isolate_modules: None,
+        monkeypatch: pytest.MonkeyPatch,
+        no_scratch: None,
+        no_trash: None,
+        tmp_path: Path,
+    ) -> None:
+        monkeypatch.setattr(sys, "platform", "linux")
+        discover_pack("general", PACKS_DIR / "general" / "hooks")
+        session = tmp_path / "session-a"
+        session.mkdir()
+        parent = tmp_path / "outside"
+        parent.mkdir()
+
+        created = parent / "work" / "nested"
+        cmd = f"mkdir -p {created}"
+        assert self.run_event(Event.PreToolUse, cmd, Path("/"), session, tool_use_id="toolu_mkdir") is None
+        created.mkdir(parents=True)
+        (created / "file.txt").write_text("x")
+        assert self.run_event(Event.PostToolUse, cmd, Path("/"), session, tool_use_id="toolu_mkdir") is None
+
+        assert self.run_event(Event.PreToolUse, f"rm {created / 'file.txt'}", Path("/"), session) is None
+        assert self.run_event(Event.PreToolUse, f"rm -rf {parent / 'work'}", Path("/"), session) is None
+
+        mk_cmd = f"mktemp -d {parent / 'run.XXXXXX'}"
+        assert self.run_event(Event.PreToolUse, mk_cmd, Path("/"), session, tool_use_id="toolu_mktemp") is None
+        mk_dir = parent / "run.a1b2c3"
+        mk_dir.mkdir()
+        assert (
+            self.run_event(
+                Event.PostToolUse, mk_cmd, Path("/"), session, tool_use_id="toolu_mktemp", output=str(mk_dir)
+            )
+            is None
+        )
+        assert self.run_event(Event.PreToolUse, f"rm -rf {mk_dir}", Path("/"), session) is None
+
+        mk_dir.rmdir()
+        assert self.run_event(Event.PostToolUse, f"rm -rf {mk_dir}", Path("/"), session) is None
+        mk_dir.mkdir()
+        recreated = self.run_event(Event.PreToolUse, f"rm -rf {mk_dir}", Path("/"), session)
+        assert recreated is not None
+        assert recreated["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+    def test_uncreated_foreign_replaced_and_repo_dirs_stay_blocked(
+        self,
+        isolate_modules: None,
+        monkeypatch: pytest.MonkeyPatch,
+        no_scratch: None,
+        no_trash: None,
+        tmp_path: Path,
+    ) -> None:
+        monkeypatch.setattr(sys, "platform", "linux")
+        discover_pack("general", PACKS_DIR / "general" / "hooks")
+        session_a = tmp_path / "session-a"
+        session_b = tmp_path / "session-b"
+        session_a.mkdir()
+        session_b.mkdir()
+        parent = tmp_path / "outside"
+        parent.mkdir()
+
+        preexisting = parent / "preexisting"
+        preexisting.mkdir()
+        assert (
+            self.run_event(Event.PreToolUse, f"mkdir -p {preexisting}", Path("/"), session_a, tool_use_id="toolu_pre")
+            is None
+        )
+        assert (
+            self.run_event(Event.PostToolUse, f"mkdir -p {preexisting}", Path("/"), session_a, tool_use_id="toolu_pre")
+            is None
+        )
+        blocked_pre = self.run_event(Event.PreToolUse, f"rm -rf {preexisting}", Path("/"), session_a)
+        assert blocked_pre is not None
+        assert "trash" not in blocked_pre["hookSpecificOutput"]["permissionDecisionReason"]
+
+        created = parent / "mine"
+        assert (
+            self.run_event(Event.PreToolUse, f"mkdir {created}", Path("/"), session_a, tool_use_id="toolu_mine") is None
+        )
+        created.mkdir()
+        assert (
+            self.run_event(Event.PostToolUse, f"mkdir {created}", Path("/"), session_a, tool_use_id="toolu_mine")
+            is None
+        )
+
+        for command, sess, agent in (
+            (f"rm -rf {parent}", session_a, None),
+            (f"rm -rf {created / '..'}", session_a, None),
+            (f"rm -rf {created}", session_b, None),
+            (f"rm -rf {created}", session_a, "sub-1"),
+        ):
+            denied = self.run_event(Event.PreToolUse, command, Path("/"), sess, agent_id=agent)
+            assert denied is not None
+            assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+        (created / "inner" / ".git").mkdir(parents=True)
+        with_repo = self.run_event(Event.PreToolUse, f"rm -rf {created}", Path("/"), session_a)
+        assert with_repo is not None
+        assert "contains git/jj repositories" in with_repo["hookSpecificOutput"]["permissionDecisionReason"]
+
+        swapped = parent / "swapped"
+        assert (
+            self.run_event(Event.PreToolUse, f"mkdir {swapped}", Path("/"), session_a, tool_use_id="toolu_swap") is None
+        )
+        swapped.mkdir()
+        assert (
+            self.run_event(Event.PostToolUse, f"mkdir {swapped}", Path("/"), session_a, tool_use_id="toolu_swap")
+            is None
+        )
+        swapped.rmdir()
+        other = parent / "other"
+        other.mkdir()
+        swapped.symlink_to(other, target_is_directory=True)
+        blocked_link = self.run_event(Event.PreToolUse, f"rm -rf {swapped}", Path("/"), session_a)
+        assert blocked_link is not None
+        assert blocked_link["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
 class TestIsScratchPath:
