@@ -51,6 +51,15 @@ def trash_binary() -> str | None:
     return fs.resolve_binary("trash") if sys.platform == "darwin" else None
 
 
+def trash_state() -> tuple[str | None, bool]:
+    try:
+        if (trash := trash_binary()) is not None:
+            return trash, True
+        return None, sys.platform != "darwin" and fs.resolve_binary("trash") is not None
+    except (OSError, ValueError):
+        return None, True
+
+
 def unrecoverable(evt: PreToolUseEvent, *, has_trash: bool) -> Recoverable:
     message = (
         "`rm` cannot be undone outside a git/jj repository. Run `trash <path>` instead."
@@ -314,7 +323,7 @@ def reemits_as_classified(target: Target) -> bool:
     skip_planning_agents=False,
 )
 def record_mktemp_dir(evt: PostToolUseEvent) -> HookResult | None:
-    if trash_binary() is not None:
+    if trash_state()[1]:
         return None
     slot = evt.ctx.session[RecordedTempDirs]
     if slot.path is None or not is_standalone_mktemp_d(evt.cmd):
@@ -333,8 +342,8 @@ def record_mktemp_dir(evt: PostToolUseEvent) -> HookResult | None:
     return None
 
 
-RECOVERABLE_RM: Block | Rewrite = Rewrite(pattern="trash") if trash_binary() else Block(pattern="repository")
-ROOT_RM: Block = Block(pattern="filesystem root") if trash_binary() else Block(pattern="repository")
+RECOVERABLE_RM: Block | Rewrite = Rewrite(pattern="trash") if trash_state()[0] else Block(pattern="repository")
+ROOT_RM: Block = Block(pattern="filesystem root") if trash_state()[0] else Block(pattern="repository")
 
 
 @on(
@@ -385,11 +394,10 @@ ROOT_RM: Block = Block(pattern="filesystem root") if trash_binary() else Block(p
     },
 )
 def guard_rm(evt: PreToolUseEvent) -> HookResult | None:
-    trash = trash_binary()
-    has_trash = trash is not None
+    trash, has_trash = trash_state()
     result: HookResult | None = None
     for call in evt.cmd.calls("rm"):
-        rewritable = has_trash and call.spliceable and not call.nested and not splits_a_word(call)
+        rewritable = trash is not None and call.spliceable and not call.nested and not splits_a_word(call)
         match check_call(evt, call, rewritable=rewritable, has_trash=has_trash):
             case HookResult() as blocked:
                 return blocked

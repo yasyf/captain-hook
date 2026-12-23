@@ -310,6 +310,7 @@ def test_rm_world_parity(
         discover_pack("general", PACKS_DIR / "general" / "hooks")
         deletions = sys.modules[next(h.handler.__module__ for h in _state.hooks if h.name == "guard_rm")]
         monkeypatch.setattr(deletions, "trash_binary", lambda: trash)
+        monkeypatch.setattr("captain_hook.util.fs.resolve_binary", lambda name, **kw: trash)
         with isolated_state_root():
             evt = input_to_event(Event.PreToolUse, Input(**case["input"], cwd=str(rm_world_cwd)))
             real = normalize(dispatch(Event.PreToolUse, evt))

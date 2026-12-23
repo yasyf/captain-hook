@@ -936,6 +936,7 @@ class TestRmTrashRewrite:
         isolate_modules: None,
         monkeypatch: pytest.MonkeyPatch,
         no_scratch: None,
+        no_trash: None,
         tmp_path: Path,
     ) -> None:
         self.load_with_trash(monkeypatch)
@@ -972,6 +973,69 @@ class TestRmTrashRewrite:
             dispatch(Event.PreToolUse, pre, session_dir=session_dir),
             f"/opt/fake/trash {root}",
         )
+
+    def test_linux_with_trash_and_lookup_error_stay_inert(
+        self,
+        isolate_modules: None,
+        monkeypatch: pytest.MonkeyPatch,
+        no_scratch: None,
+        tmp_path: Path,
+    ) -> None:
+        def found_trash(name: str, **kw: object) -> str | None:
+            return "/usr/bin/trash"
+
+        def fail_lookup(name: str, **kw: object) -> str | None:
+            raise PermissionError("denied")
+
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.setattr("captain_hook.util.fs.resolve_binary", found_trash)
+        discover_pack("general", PACKS_DIR / "general" / "hooks")
+        session_dir = tmp_path / "session"
+        err_session = tmp_path / "err-session"
+        work = tmp_path / "work"
+        root = work / "tmp.abc123"
+        root.mkdir(parents=True)
+
+        def post(sdir: Path) -> None:
+            evt = mock_tool_event(
+                "Bash",
+                event=Event.PostToolUse,
+                command=f"mktemp -d {work}/tmp.XXXXXX",
+                cwd=str(work),
+                session_dir=sdir,
+            )
+            evt._raw["tool_response"] = {"stdout": f"{root}\n", "stderr": "", "interrupted": False}
+            assert dispatch(Event.PostToolUse, evt, session_dir=sdir) is None
+
+        def pre(sdir: Path) -> dict[str, Any] | None:
+            evt = mock_tool_event(
+                "Bash",
+                event=Event.PreToolUse,
+                command=f"rm -rf {root}",
+                cwd=str(work),
+                session_dir=sdir,
+            )
+            return dispatch(Event.PreToolUse, evt, session_dir=sdir)
+
+        post(session_dir)
+        assert not (session_dir / "recorded_temp_dirs.json").exists()
+
+        monkeypatch.setattr("captain_hook.util.fs.resolve_binary", lambda name, **kw: None)
+        post(session_dir)
+        assert (session_dir / "recorded_temp_dirs.json").exists()
+
+        for resolver in (found_trash, fail_lookup):
+            monkeypatch.setattr("captain_hook.util.fs.resolve_binary", resolver)
+            result = pre(session_dir)
+            assert result is not None
+            output = result["hookSpecificOutput"]
+            assert output["permissionDecision"] == "deny"
+            assert "updatedInput" not in output
+            assert "Run `trash <path>` instead." in output["permissionDecisionReason"]
+            assert "no `trash` command" not in output["permissionDecisionReason"]
+
+        post(err_session)
+        assert not (err_session / "recorded_temp_dirs.json").exists()
 
 
 class TestBlastRadius:
