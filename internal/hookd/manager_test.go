@@ -321,8 +321,9 @@ func TestWorkerBaseEnvironmentSeedsDiscoveryWithoutLeakingFirstClientScope(t *te
 	t.Parallel()
 	base := workerBaseEnvironment([]string{
 		"PATH=/opt/homebrew/bin:/bin", "LANG=en_US.UTF-8", "HOME=/tmp/home",
-		"CLAUDE_CONFIG_DIR=/account/18", "CLAUDE_CODE_SESSION_ID=session-a",
+		"CLAUDE_CONFIG_DIR=/account/18", "CLAUDE_CODE_SESSION_ID=session-a", "CLAUDECODE=1",
 		"HOOKS_PROFILE=strict", "CAPT_HOOK_RUN_DIR=/old", "ORCA_TERMINAL_HANDLE=term-a",
+		"CURSOR_VERSION=1.0", "PI_SESSION_ID=pi-1", "AI_AGENT=pi",
 	})
 	want := map[string]bool{"PATH=/opt/homebrew/bin:/bin": true, "LANG=C": true, "HOME=/tmp/home": true}
 	if len(base) != len(want) {

@@ -31,6 +31,7 @@ from captain_hook.dispatch_metrics import collect_dispatch, measured_call, note_
 from captain_hook.packs import manager, plugins
 from captain_hook.protocol.v1 import (
     HARNESS_TO_PROVIDER,
+    ErrorCode,
     build_error,
     format_v1_response,
     resolve_deadline_unix_ms,
@@ -43,7 +44,7 @@ from captain_hook.protocol.v1 import (
 from captain_hook.session import ensure_session
 from captain_hook.snapshots.client import CURRENT_CLIENT, EvidenceIncomplete, fails_open
 from captain_hook.transcripts import load_transcript
-from captain_hook.types import Event, RegisteredHook
+from captain_hook.types import Event, HookResult, RegisteredHook
 from captain_hook.util import proc, reqenv
 from captain_hook.worker.fail_open import ALL_HOOKS, fail_open_envelope, tally_fail_open, with_warning
 from captain_hook.worker.protocol import GUARD_COMPLETED, EventRequest, EventResponse, GuardCompletion
@@ -57,7 +58,7 @@ if TYPE_CHECKING:
 
     from captain_hook.cli import CliState
     from captain_hook.dispatch import Envelope
-    from captain_hook.harness.registry import V1FrontendCall
+    from captain_hook.harness.registry import HarnessAdapter, NormalizedEvent
 
     class RegistryLike(Protocol):
         def get(self, *, stale_after: float | None = None) -> Any: ...
@@ -80,6 +81,95 @@ class _ScopedRequest:
     abandon: threading.Event
 
 
+@dataclass(frozen=True, slots=True)
+class NeutralOutcome:
+    req_type: str
+    req_id: str
+    event: Event
+    result: HookResult | None
+    notices: tuple[str, ...] = ()
+    had_verdict: bool = False
+    unfinished: tuple[RegisteredHook, ...] = ()
+    unfinished_cause: str = ""
+    fail_open_warning: str | None = None
+    ask_capable: bool = False
+    session_env: Mapping[str, str] | None = None
+    guard: GuardCompletion = ""
+    stderr: str = ""
+    elapsed_ms: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class NeutralError:
+    code: ErrorCode
+    message: str
+    req_id: str
+    stderr: str = ""
+    exit_code: int | None = None
+
+
+def encode_v1_outcome(outcome: NeutralOutcome | NeutralError) -> dict[str, Any]:
+    if isinstance(outcome, NeutralError):
+        details: dict[str, Any] = {"stderr": outcome.stderr}
+        if outcome.exit_code is not None:
+            details["exit"] = outcome.exit_code
+        return build_error(outcome.code, outcome.message, request_id=outcome.req_id, details=details)
+    if outcome.unfinished:
+        base = (
+            format_v1_response(
+                outcome.req_type,
+                outcome.req_id,
+                outcome.result,
+                notices=outcome.notices,
+                ask_capable=outcome.ask_capable,
+                session_env=outcome.session_env,
+            )
+            if outcome.result is not None or outcome.notices
+            else None
+        )
+        resp = mandatory_skip_v1(outcome.req_type, outcome.req_id, base, outcome.unfinished, outcome.unfinished_cause)
+    else:
+        resp = format_v1_response(
+            outcome.req_type,
+            outcome.req_id,
+            outcome.result,
+            notices=outcome.notices,
+            ask_capable=outcome.ask_capable,
+            session_env=outcome.session_env,
+        )
+    if outcome.fail_open_warning:
+        resp = (
+            v1_with_warning(resp, outcome.fail_open_warning)
+            if outcome.had_verdict
+            else v1_fail_open_response(outcome.req_type, outcome.req_id, outcome.fail_open_warning)
+        )
+    if outcome.guard:
+        resp["guard"] = outcome.guard
+    if outcome.stderr:
+        resp["stderr"] = outcome.stderr
+    if outcome.elapsed_ms is not None:
+        resp["elapsed_ms"] = round(max(0.0, outcome.elapsed_ms), 3)
+    return resp
+
+
+def format_claude_outcome(
+    outcome: NeutralOutcome,
+    adapter: HarnessAdapter,
+    normalized: NormalizedEvent,
+) -> Envelope | None:
+    output = (
+        adapter.format_output(outcome.event, outcome.result, context=normalized)
+        if outcome.result is not None
+        else None
+    )
+    output = adapter.attach_notices(outcome.event, output, outcome.notices)
+    if outcome.unfinished:
+        output = mandatory_skip(outcome.event, output, outcome.unfinished, outcome.unfinished_cause)
+    if outcome.fail_open_warning:
+        output = adapter.with_warning(outcome.event, output, outcome.fail_open_warning)
+    return attributed(outcome.event, normalized.raw, output)
+
+
 class ProductRuntime:
     def __init__(
         self,
@@ -92,20 +182,24 @@ class ProductRuntime:
         self._registry_factory = registry_factory
         self._dispatcher = dispatcher
         self._transcript_loader = transcript_loader
-        self._registries: dict[tuple[str, tuple[str, ...] | None, tuple[Path, ...]], RegistryLike] = {}
+        self._registries: dict[tuple[str, str, tuple[str, ...] | None, tuple[Path, ...]], RegistryLike] = {}
         self._registries_guard = threading.Lock()
-        self._guarded_events: dict[str, frozenset[str]] = {}
+        self._guarded_events: dict[tuple[str, str], frozenset[str]] = {}
         self._writer = decision_writer.install() if install_writer else None
 
     def guarded(self, request: EventRequest) -> bool:
         """Whether *request* takes the reserved lane: the client flagged it, or the loaded registry guards its event."""
         if request.mandatory:
             return True
-        guarded = self._guarded_events.get(request.root, frozenset())
+        from captain_hook.harness.registry import detect_provider, resolve_event_name
+
+        with reqenv.use_request(
+            reqenv.RequestOverrides(env=request.env, cwd=request.cwd, client_ppid=request.client_ppid, session_id="")
+        ):
+            scope = "pi" if detect_provider(request.event) == "pi" else "claude"
+        guarded = self._guarded_events.get((request.root, scope), frozenset())
         if request.event in guarded:
             return True
-        from captain_hook.harness.registry import resolve_event_name
-
         try:
             return resolve_event_name(request.event).name in guarded
         except KeyError:
@@ -119,7 +213,8 @@ class ProductRuntime:
         if not isinstance(ctx, Mapping):
             return False
         root = str(ctx.get("root") or ctx.get("cwd") or "")
-        guarded = self._guarded_events.get(root, frozenset())
+        scope = "pi" if ctx.get("harness") == "pi" else "claude"
+        guarded = self._guarded_events.get((root, scope), frozenset())
         if not guarded:
             return False
         try:
@@ -149,7 +244,7 @@ class ProductRuntime:
         warmups: list[str] = []
         with collect_dispatch(req_type, req_id) as metrics:
             try:
-                response, background = self._respond_v1(
+                outcome, background = self._respond_neutral(
                     msg,
                     started=started,
                     env_override=env_override,
@@ -160,7 +255,7 @@ class ProductRuntime:
                     warmups=warmups,
                     discovery_stdout=discovery_stdout,
                 )
-                return response, background
+                return encode_v1_outcome(outcome), background
             finally:
                 finished = time.perf_counter()
                 elapsed_ms = (finished - started) * 1000
@@ -175,7 +270,7 @@ class ProductRuntime:
                     **(metrics.summary((finished - arrival) * 1000) if metrics is not None else {}),
                 ).info("dispatch_v1")
 
-    def _respond_v1(
+    def _respond_neutral(
         self,
         msg: Mapping[str, Any],
         *,
@@ -190,7 +285,7 @@ class ProductRuntime:
         agent_transcript_path: str | None = None,
         ephemeral_cwd: bool = False,
         omitted_fields: frozenset[str] = frozenset(),
-    ) -> tuple[dict[str, Any], Background | None]:
+    ) -> tuple[NeutralOutcome | NeutralError, Background | None]:
         req_type = str(msg["type"])
         req_id = str(msg["id"])
         ctx = cast(Mapping[str, Any], msg["context"])
@@ -215,10 +310,13 @@ class ProductRuntime:
         root = str(ctx.get("root") or cwd)
         session_id = None if ephemeral_session else str(ctx["session_id"])
         raw_deadline = ctx.get("deadline_unix_ms")
+        client_pid = int(ctx.get("client_pid") or 0)
+        client_ppid = int(ctx.get("client_ppid") or 0)
+        walk_start_pid = client_pid if harness == "pi" and client_pid > 0 else client_ppid
         scoped = _ScopedRequest(
             env=env,
             cwd=cwd,
-            client=_Client(int(ctx.get("client_ppid") or 0)),
+            client=_Client(walk_start_pid),
             deadline_unix_ms=resolve_deadline_unix_ms(
                 req_type, raw_deadline if isinstance(raw_deadline, int) else None
             ),
@@ -229,7 +327,7 @@ class ProductRuntime:
         with request_scope(scoped, session_id) as buffers:
             note_session(session_id)
             try:
-                resp, background = self._dispatch_v1(
+                outcome, background = self._dispatch_neutral(
                     req_type=req_type,
                     req_id=req_id,
                     root=root,
@@ -248,11 +346,12 @@ class ProductRuntime:
                 if discovery_stdout is not None and (extra := buffers.stdout.getvalue()):
                     discovery_stdout.append(extra)
                 code = _exit_code(exc.code)
-                return build_error(
-                    "internal_error",
-                    f"hook exited with status {code}",
-                    request_id=req_id,
-                    details={"exit": code, "stderr": buffers.stderr.getvalue()},
+                return NeutralError(
+                    code="internal_error",
+                    message=f"hook exited with status {code}",
+                    req_id=req_id,
+                    stderr=buffers.stderr.getvalue(),
+                    exit_code=code,
                 ), None
             except EvidenceIncomplete as exc:
                 if discovery_stdout is not None and (extra := buffers.stdout.getvalue()):
@@ -264,52 +363,46 @@ class ProductRuntime:
                         if session_id
                         else None
                     )
-                    if warning:
-                        return v1_fail_open_response(
-                            req_type,
-                            req_id,
-                            warning,
-                            stderr=buffers.stderr.getvalue(),
-                            elapsed_ms=elapsed_ms,
-                        ), None
-                    return format_v1_response(
-                        req_type,
-                        req_id,
-                        None,
+                    return NeutralOutcome(
+                        req_type=req_type,
+                        req_id=req_id,
+                        event=event,
+                        result=None,
+                        had_verdict=False,
+                        fail_open_warning=warning,
+                        ask_capable=ask_capable,
+                        session_env=session_env,
                         stderr=buffers.stderr.getvalue(),
                         elapsed_ms=elapsed_ms,
                     ), None
                 logger.opt(exception=True).error("dispatch_v1 failed")
                 buffers.stderr.write(traceback.format_exc())
-                return build_error(
-                    "internal_error",
-                    f"{type(exc).__name__}: {exc}",
-                    request_id=req_id,
-                    details={"stderr": buffers.stderr.getvalue()},
+                return NeutralError(
+                    code="internal_error",
+                    message=f"{type(exc).__name__}: {exc}",
+                    req_id=req_id,
+                    stderr=buffers.stderr.getvalue(),
                 ), None
             except Exception as exc:
                 if discovery_stdout is not None and (extra := buffers.stdout.getvalue()):
                     discovery_stdout.append(extra)
                 logger.opt(exception=True).error("dispatch_v1 failed")
                 buffers.stderr.write(traceback.format_exc())
-                return build_error(
-                    "internal_error",
-                    f"{type(exc).__name__}: {exc}",
-                    request_id=req_id,
-                    details={"stderr": buffers.stderr.getvalue()},
+                return NeutralError(
+                    code="internal_error",
+                    message=f"{type(exc).__name__}: {exc}",
+                    req_id=req_id,
+                    stderr=buffers.stderr.getvalue(),
                 ), None
             finally:
                 abandoned.extend(reqenv.abandoned())
                 warmups.extend(reqenv.warmups())
             if discovery_stdout is not None and (extra := buffers.stdout.getvalue()):
                 discovery_stdout.append(extra)
-            if stderr_text := buffers.stderr.getvalue():
-                resp["stderr"] = stderr_text
-            if started is not None:
-                resp["elapsed_ms"] = round(max(0.0, (time.perf_counter() - started) * 1000), 3)
-            return resp, background
+            elapsed_ms = (time.perf_counter() - started) * 1000 if started is not None else None
+            return replace(outcome, stderr=buffers.stderr.getvalue(), elapsed_ms=elapsed_ms), background
 
-    def _dispatch_v1(
+    def _dispatch_neutral(
         self,
         *,
         req_type: str,
@@ -325,7 +418,7 @@ class ProductRuntime:
         session_env: Mapping[str, str] | None,
         buffers: RequestBuffers,
         discovery_stdout: list[str] | None,
-    ) -> tuple[dict[str, Any], Background]:
+    ) -> tuple[NeutralOutcome, Background]:
         from captain_hook.harness.registry import NormalizedEvent, use_dispatch
 
         session_dir = ensure_session(_session(session_id)) if session_id else None
@@ -333,82 +426,78 @@ class ProductRuntime:
         if event is Event.SessionStart and session_id:
             proc.SESSION_PLUGIN_DIRS.discard(session_id)
 
-        def get_snapshot() -> Any:
-            packs = plugins.session_packs()
-            dirs = () if packs is not None else proc.claude_plugin_dirs()
-            plugin_dirs = tuple(path for path in dirs if (path / manager.PLUGIN_PACK_DIRNAME).is_dir())
-            return self._registry(root, packs, plugin_dirs).get(stale_after=stale_after)
-
-        snapshot = measured_call("registry", "", get_snapshot)
-        if (foreground := CURRENT_CLIENT.get()) is not None:
-            foreground.bind_tool_registry(snapshot.tools)
-        if (background_client := BACKGROUND_SNAPSHOT_CLIENT.get()) is not None:
-            background_client.bind_tool_registry(snapshot.tools)
-        if discovery_stdout is not None and snapshot.discovery_stdout:
-            discovery_stdout.append(snapshot.discovery_stdout)
-        buffers.stderr.write(snapshot.discovery_stderr)
-        had_verdict = False
+        scope = "pi" if provider == "pi" else "claude"
         normalized = NormalizedEvent(provider=provider, event=event, raw=raw, source_event=native_event)
-        with app.use_state(snapshot.state), use_dispatch(normalized):
-            self._guarded_events[root] = guarded_events(snapshot.state)
-            required = mandatory_completions(event)
-            try:
-                verdict, background = dispatch_event_verdict(
-                    Path(root),
-                    event,
-                    raw,
-                    session_dir=session_dir,
-                    transcript_loader=self._transcript_loader,
-                )
-            except (Exception, SystemExit) as exc:
-                unfinished = unfinished_mandatory(required)
-                settled = reqenv.mandatory_phase().verdict
-                if not unfinished and settled is None:
-                    raise
-                logger.bind(hooks=[hook.name for hook in unfinished]).opt(exception=True).error(
-                    "dispatch failed; keeping the mandatory verdict and skipping unfinished hooks"
-                )
-                buffers.stderr.write(traceback.format_exc())
-                settled_resp = (
-                    format_v1_response(
-                        req_type, req_id, settled, ask_capable=ask_capable, session_env=session_env
+        unfinished_cause = ""
+        with use_dispatch(normalized):
+            def get_snapshot() -> Any:
+                packs = plugins.session_packs()
+                dirs = () if packs is not None else proc.agent_plugin_dirs()
+                plugin_dirs = tuple(path for path in dirs if (path / manager.PLUGIN_PACK_DIRNAME).is_dir())
+                return self._registry(root, provider, packs, plugin_dirs).get(stale_after=stale_after)
+
+            snapshot = measured_call("registry", "", get_snapshot)
+            if (foreground := CURRENT_CLIENT.get()) is not None:
+                foreground.bind_tool_registry(snapshot.tools)
+            if (background_client := BACKGROUND_SNAPSHOT_CLIENT.get()) is not None:
+                background_client.bind_tool_registry(snapshot.tools)
+            if discovery_stdout is not None and snapshot.discovery_stdout:
+                discovery_stdout.append(snapshot.discovery_stdout)
+            buffers.stderr.write(snapshot.discovery_stderr)
+            with app.use_state(snapshot.state):
+                self._guarded_events[(root, scope)] = guarded_events(snapshot.state)
+                required = mandatory_completions(event)
+                try:
+                    verdict, background = dispatch_event_verdict(
+                        Path(root),
+                        event,
+                        raw,
+                        session_dir=session_dir,
+                        transcript_loader=self._transcript_loader,
                     )
-                    if settled is not None
-                    else None
-                )
-                cause = f"{type(exc).__name__}: {exc}"
-                resp = (
-                    mandatory_skip_v1(req_type, req_id, settled_resp, unfinished, cause)
-                    if unfinished
-                    else (settled_resp or format_v1_response(req_type, req_id, None, session_env=session_env))
-                )
-                had_verdict = True
-                background = _nothing
-            else:
-                had_verdict = verdict.result is not None or bool(verdict.notices)
-                resp = format_v1_response(
-                    req_type,
-                    req_id,
-                    verdict.result,
-                    notices=verdict.notices,
-                    ask_capable=ask_capable,
-                    session_env=session_env,
-                )
-                if unfinished := unfinished_mandatory(required):
-                    resp = mandatory_skip_v1(req_type, req_id, resp, unfinished, "left unrun")
+                except (Exception, SystemExit) as exc:
+                    unfinished = unfinished_mandatory(required)
+                    settled = reqenv.mandatory_phase().verdict
+                    if not unfinished and settled is None:
+                        raise
+                    logger.bind(hooks=[hook.name for hook in unfinished]).opt(exception=True).error(
+                        "dispatch failed; keeping the mandatory verdict and skipping unfinished hooks"
+                    )
+                    buffers.stderr.write(traceback.format_exc())
+                    result = settled
+                    notices: tuple[str, ...] = ()
+                    unfinished_cause = f"{type(exc).__name__}: {exc}"
                     had_verdict = True
-            context = contextvars.copy_context()
-            guard = _guard_completion(event) if mandatory and not unfinished else ""
-        if guard:
-            resp["guard"] = guard
-        if session_id and (gaps := reqenv.evidence_gaps()) and (warning := tally_fail_open(event, session_id, gaps)):
-            if had_verdict:
-                resp = v1_with_warning(resp, warning)
-            else:
-                resp = v1_fail_open_response(req_type, req_id, warning)
-                if guard:
-                    resp["guard"] = guard
-        return resp, lambda: context.run(_run_detached, background, session_id)
+                    background = _nothing
+                else:
+                    result = verdict.result
+                    notices = verdict.notices
+                    had_verdict = result is not None or bool(notices)
+                    if unfinished := unfinished_mandatory(required):
+                        unfinished_cause = "left unrun"
+                        had_verdict = True
+                context = contextvars.copy_context()
+                guard = _guard_completion(event) if mandatory and not unfinished else ""
+        warning = (
+            tally_fail_open(event, session_id, gaps)
+            if session_id and (gaps := reqenv.evidence_gaps())
+            else None
+        )
+        outcome = NeutralOutcome(
+            req_type=req_type,
+            req_id=req_id,
+            event=event,
+            result=result,
+            notices=notices,
+            had_verdict=had_verdict,
+            unfinished=tuple(unfinished),
+            unfinished_cause=unfinished_cause,
+            fail_open_warning=warning,
+            ask_capable=ask_capable,
+            session_env=session_env,
+            guard=guard,
+        )
+        return outcome, lambda: context.run(_run_detached, background, session_id)
 
     def dispatch(self, request: EventRequest) -> tuple[EventResponse, Background | None]:
         started = time.perf_counter()
@@ -465,7 +554,6 @@ class ProductRuntime:
         ) or request.env.get("CURSOR_CONVERSATION_ID")
         initial_session_id = initial_session_id if isinstance(initial_session_id, str) and initial_session_id else None
 
-        v1_call: V1FrontendCall | None = None
         if (
             self._dispatcher is dispatch_event
             and parse_error is None
@@ -484,7 +572,7 @@ class ProductRuntime:
                 call = adapter.to_v1_request(
                     request.event,
                     raw_dict,
-                    request_id=request.id,
+                    request_id=str(request.id),
                     cwd=request.cwd,
                     root=request.root,
                     mandatory=request.mandatory,
@@ -493,59 +581,51 @@ class ProductRuntime:
                     deadline_unix_ms=request.deadline_unix_ms,
                     env=request.env,
                 )
-            if provider != "claude":
-                captured_stdout: list[str] = []
-                v1_resp, background = self._respond_v1(
-                    call.request,
-                    started=None,
-                    env_override=request.env,
-                    abandon=request.abandon,
-                    ephemeral_session=call.ephemeral_session,
-                    session_env=call.session_env,
-                    abandoned=abandoned,
-                    warmups=warmups,
-                    discovery_stdout=captured_stdout,
-                    agent_transcript_path=call.agent_transcript_path,
-                    ephemeral_cwd=call.ephemeral_cwd,
-                    omitted_fields=call.omitted_fields,
-                )
-                if v1_resp["type"] == "error":
-                    details = cast(Mapping[str, Any], v1_resp.get("details") or {})
-                    stderr = str(details.get("stderr") or "")
-                    stdout = "".join(captured_stdout)
-                    if isinstance(exit_code := details.get("exit"), int):
-                        return EventResponse(status="ok", stdout=stdout, stderr=stderr, exit=exit_code), None
-                    return EventResponse(status="error", stdout=stdout, stderr=stderr, exit=1), None
-                v1_event = resolve_v1_event(call.request)
-                canonical_raw = v1_request_to_dsl_raw(call)
-                reply_ctx = reqenv.RequestOverrides(
-                    env=request.env,
-                    cwd=request.cwd,
-                    client_ppid=request.client_ppid,
-                    session_id=call.session_id or "",
-                )
-                with reqenv.use_request(reply_ctx), use_dispatch(call.as_normalized(canonical_raw)):
-                    envelope = adapter.from_v1_response(v1_resp, call)
-                    envelope = attributed(v1_event, canonical_raw, envelope)
-                stdout = "".join(captured_stdout) + (envelope_text(envelope) + "\n" if envelope else "")
-                stderr = str(v1_resp.get("stderr") or "")
-                guard = cast(GuardCompletion, v1_resp.get("guard") or "")
-                return EventResponse(status="ok", stdout=stdout, stderr=stderr, exit=0, guard=guard), background
-            v1_call = call
-
-        raw_deadline = v1_call.request["context"].get("deadline_unix_ms") if v1_call is not None else None
-        deadline_unix_ms = (
-            resolve_deadline_unix_ms(
-                v1_call.request["type"], raw_deadline if isinstance(raw_deadline, int) else None
+            captured_stdout: list[str] = []
+            outcome, background = self._respond_neutral(
+                call.request,
+                started=None,
+                env_override=request.env,
+                abandon=request.abandon,
+                ephemeral_session=call.ephemeral_session,
+                session_env=call.session_env,
+                abandoned=abandoned,
+                warmups=warmups,
+                discovery_stdout=captured_stdout,
+                agent_transcript_path=call.agent_transcript_path,
+                ephemeral_cwd=call.ephemeral_cwd,
+                omitted_fields=call.omitted_fields,
             )
-            if v1_call is not None
-            else request.deadline_unix_ms
-        )
+            if isinstance(outcome, NeutralError):
+                stdout = "".join(captured_stdout)
+                if outcome.exit_code is not None:
+                    resp = EventResponse(status="ok", stdout=stdout, stderr=outcome.stderr, exit=outcome.exit_code)
+                    return resp, None
+                return EventResponse(status="error", stdout=stdout, stderr=outcome.stderr, exit=1), None
+            v1_event = resolve_v1_event(call.request)
+            canonical_raw = v1_request_to_dsl_raw(call)
+            normalized = call.as_normalized(canonical_raw)
+            reply_ctx = reqenv.RequestOverrides(
+                env=request.env,
+                cwd=request.cwd,
+                client_ppid=request.client_ppid,
+                session_id=call.session_id or "",
+            )
+            with reqenv.use_request(reply_ctx), use_dispatch(normalized):
+                if provider == "claude":
+                    envelope = format_claude_outcome(outcome, adapter, normalized)
+                else:
+                    envelope = adapter.from_v1_response(encode_v1_outcome(outcome), call)
+                    envelope = attributed(v1_event, canonical_raw, envelope)
+            stdout = "".join(captured_stdout) + (envelope_text(envelope) + "\n" if envelope else "")
+            resp = EventResponse(status="ok", stdout=stdout, stderr=outcome.stderr, exit=0, guard=outcome.guard)
+            return resp, background
+
         scoped = _ScopedRequest(
             env=request.env,
             cwd=request.cwd,
             client=_Client(request.client_ppid),
-            deadline_unix_ms=deadline_unix_ms,
+            deadline_unix_ms=request.deadline_unix_ms,
             abandon=request.abandon,
         )
         with request_scope(scoped, initial_session_id) as buffers:
@@ -553,17 +633,10 @@ class ProductRuntime:
                 note_session(initial_session_id)
                 buffers.stderr.write(f"Malformed stdin: {parse_error}\n")
                 return self._response(buffers), None
-            if v1_call is not None:
-                dispatch_event_kind = resolve_v1_event(v1_call.request)
-                canonical_raw = v1_request_to_dsl_raw(v1_call)
-                normalized = v1_call.as_normalized(canonical_raw)
-                dispatch_raw: Any = canonical_raw
-                session_id = v1_call.session_id
-            else:
-                normalized = normalize_event(request.event, raw_dict) if raw_dict is not None else None
-                session_id = normalized.session_id if normalized is not None else initial_session_id
-                dispatch_raw = normalized.raw if normalized is not None else raw
-                dispatch_event_kind = normalized.event if normalized is not None else event
+            normalized = normalize_event(request.event, raw_dict) if raw_dict is not None else None
+            session_id = normalized.session_id if normalized is not None else initial_session_id
+            dispatch_raw = normalized.raw if normalized is not None else raw
+            dispatch_event_kind = normalized.event if normalized is not None else event
             note_session(session_id)
             try:
                 if normalized is not None:
@@ -576,7 +649,6 @@ class ProductRuntime:
                                     dispatch_raw,
                                     session_id,
                                     buffers,
-                                    v1_call=v1_call,
                                 )
                         else:
                             background, guard = self._dispatch(
@@ -585,7 +657,6 @@ class ProductRuntime:
                                 dispatch_raw,
                                 session_id,
                                 buffers,
-                                v1_call=v1_call,
                             )
                 else:
                     background, guard = self._dispatch(request, dispatch_event_kind, dispatch_raw, session_id, buffers)
@@ -629,19 +700,21 @@ class ProductRuntime:
         raw: Any,
         session_id: str | None,
         buffers: RequestBuffers,
-        *,
-        v1_call: V1FrontendCall | None = None,
     ) -> tuple[Background, GuardCompletion]:
+        from captain_hook.harness.registry import current_provider
+
         session_dir = ensure_session(_session(session_id)) if session_id else None
         stale_after = PROMPT_REBUILD_WAIT_SECONDS if event is Event.UserPromptSubmit else None
         if event is Event.SessionStart and session_id:
             proc.SESSION_PLUGIN_DIRS.discard(session_id)
+        provider = current_provider() or "claude"
+        scope = "pi" if provider == "pi" else "claude"
 
         def get_snapshot() -> Any:
             packs = plugins.session_packs()
-            dirs = () if packs is not None else proc.claude_plugin_dirs()
+            dirs = () if packs is not None else proc.agent_plugin_dirs()
             plugin_dirs = tuple(path for path in dirs if (path / manager.PLUGIN_PACK_DIRNAME).is_dir())
-            return self._registry(request.root, packs, plugin_dirs).get(stale_after=stale_after)
+            return self._registry(request.root, provider, packs, plugin_dirs).get(stale_after=stale_after)
 
         snapshot = measured_call("registry", "", get_snapshot)
         if (foreground := CURRENT_CLIENT.get()) is not None:
@@ -651,26 +724,16 @@ class ProductRuntime:
         buffers.stdout.write(snapshot.discovery_stdout)
         buffers.stderr.write(snapshot.discovery_stderr)
         with app.use_state(snapshot.state):
-            self._guarded_events[request.root] = guarded_events(snapshot.state)
+            self._guarded_events[(request.root, scope)] = guarded_events(snapshot.state)
             required = mandatory_completions(event)
             try:
-                if v1_call is not None:
-                    output, background = self._dispatcher(
-                        Path(request.root),
-                        event,
-                        raw,
-                        session_dir=session_dir,
-                        transcript_loader=self._transcript_loader,
-                        v1_call=v1_call,
-                    )
-                else:
-                    output, background = self._dispatcher(
-                        Path(request.root),
-                        event,
-                        raw,
-                        session_dir=session_dir,
-                        transcript_loader=self._transcript_loader,
-                    )
+                output, background = self._dispatcher(
+                    Path(request.root),
+                    event,
+                    raw,
+                    session_dir=session_dir,
+                    transcript_loader=self._transcript_loader,
+                )
             except (Exception, SystemExit) as exc:
                 unfinished = unfinished_mandatory(required)
                 settled = reqenv.mandatory_phase().verdict
@@ -696,8 +759,10 @@ class ProductRuntime:
             buffers.stdout.write(envelope_text(output) + "\n")
         return lambda: context.run(_run_detached, background, session_id), guard
 
-    def _registry(self, root: str, packs: tuple[str, ...] | None, plugin_dirs: tuple[Path, ...]) -> RegistryLike:
-        key = (root, packs, plugin_dirs)
+    def _registry(
+        self, root: str, provider: str, packs: tuple[str, ...] | None, plugin_dirs: tuple[Path, ...]
+    ) -> RegistryLike:
+        key = (root, provider, packs, plugin_dirs)
         with self._registries_guard:
             if (registry := self._registries.get(key)) is None:
                 from captain_hook.cli import CliState

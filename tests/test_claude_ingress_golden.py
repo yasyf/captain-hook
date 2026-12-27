@@ -186,7 +186,7 @@ def _capture_worker_evt(
             patch("captain_hook.dispatch.record_fire"),
             patch("captain_hook.cli.after_reply"),
             patch("captain_hook.worker.runtime.plugins.session_packs", return_value=()),
-            patch("captain_hook.worker.runtime.proc.claude_plugin_dirs", return_value=()),
+            patch("captain_hook.worker.runtime.proc.agent_plugin_dirs", return_value=()),
             patch("captain_hook.worker.runtime._run_detached"),
         ):
             runtime.dispatch(

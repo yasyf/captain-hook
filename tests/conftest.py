@@ -23,7 +23,15 @@ from captain_hook.session import SessionStore
 from captain_hook.util.gitprobe import PROBES
 from captain_hook.util.http import github_token
 from captain_hook.util.model_cache import model_sha256, model_version
-from captain_hook.util.proc import ANCHORS, SESSION_PLUGIN_DIRS, _cold_claude_ancestor, _cold_claude_plugin_dirs
+from captain_hook.util.proc import (
+    AGENT_ANCHORS,
+    ANCHORS,
+    SESSION_PLUGIN_DIRS,
+    _cold_claude_ancestor,
+    _cold_claude_plugin_dirs,
+    cold_agent_ancestor,
+    cold_agent_plugin_dirs,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -96,16 +104,24 @@ def clean_state(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Mo
     # The SessionEnd reviewer skips headless entrypoints (sdk-*); scrub it so tests don't
     # inherit the ambient CLAUDE_CODE_ENTRYPOINT of a pytest run launched inside claude.
     monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    monkeypatch.delenv("CLAUDE_PLUGIN_ROOT", raising=False)
+    monkeypatch.delenv("CLAUDE_SESSION_ID", raising=False)
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     monkeypatch.delenv("ORCA_TERMINAL_HANDLE", raising=False)
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ATTENDED", raising=False)
     monkeypatch.delenv("CLAUDE_PLUGIN_DATA", raising=False)
     monkeypatch.delenv("CLAUDE_CODE_PLUGIN_CACHE_DIR", raising=False)
     monkeypatch.delenv("CAPT_HOOK_PROVIDER", raising=False)
-    for key in [k for k in os.environ if k.startswith("CURSOR_")]:
+    monkeypatch.delenv("AI_AGENT", raising=False)
+    for key in [k for k in os.environ if k.startswith(("CURSOR_", "PI_", "CODEX_"))]:
         monkeypatch.delenv(key, raising=False)
     config_dir = tmp_path_factory.mktemp("claude-config")
     (config_dir / "plugins").mkdir()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_dir))
+    pi_config_dir = tmp_path_factory.mktemp("pi-config")
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(pi_config_dir))
     reset()
     yield
     reset()
@@ -120,12 +136,15 @@ def clear_global_caches():
         resolve_repo_key,
         _cold_claude_ancestor,
         _cold_claude_plugin_dirs,
+        cold_agent_ancestor,
+        cold_agent_plugin_dirs,
         PLUGIN_WALKS,
         PROBES,
     )
     for cached in caches:
         cached.cache_clear()
     ANCHORS.clear()
+    AGENT_ANCHORS.clear()
     SESSION_PLUGIN_DIRS.clear()
     READINGS.clear()
     UNSUPPORTED_MODELS.clear()
@@ -139,6 +158,7 @@ def clear_global_caches():
     for cached in caches:
         cached.cache_clear()
     ANCHORS.clear()
+    AGENT_ANCHORS.clear()
     SESSION_PLUGIN_DIRS.clear()
     READINGS.clear()
     UNSUPPORTED_MODELS.clear()

@@ -161,8 +161,9 @@ class CodexAdapter(ClaudeCodeAdapter):
         ephemeral = not (isinstance(raw_sid, str) and bool(raw_sid))
         session_id = f"ephemeral-{uuid4().hex}" if ephemeral else cast(str, raw_sid)
         raw_cwd = raw.get("cwd")
-        ephemeral_cwd = not (isinstance(raw_cwd, str) and bool(raw_cwd))
-        effective_cwd = (cwd or str(reqenv.cwd())) if ephemeral_cwd else cast(str, raw_cwd)
+        explicit_cwd = raw_cwd if isinstance(raw_cwd, str) and raw_cwd else (cwd or None)
+        ephemeral_cwd = explicit_cwd is None
+        effective_cwd = str(reqenv.cwd()) if explicit_cwd is None else explicit_cwd
         req_id = request_id or f"cdx-{uuid4().hex[:12]}"
         ts = timestamp_ms if timestamp_ms is not None else (_parse_iso_ms(raw.get("timestamp")) or int(time.time() * 1000))
 
@@ -409,3 +410,8 @@ class CodexAdapter(ClaudeCodeAdapter):
                         **({"additionalContext": result.note} if result.note else {}),
                     }
                 }
+
+    def attribute_envelope(
+        self, event: Event, raw: dict[str, Any], envelope: Envelope | None
+    ) -> Envelope | None:
+        return envelope

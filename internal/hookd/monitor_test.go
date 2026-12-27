@@ -671,6 +671,13 @@ func TestIsClaudeArgvMirrorsThePythonClassifier(t *testing.T) {
 		"pty host argv":      {[]string{"claude", "bg-pty-host"}, false, true},
 		"bg-spare title":     {[]string{"claude bg-spare"}, true, true},
 		"other versioned":    {[]string{"/Users/me/.local/share/mise/versions/1.2.3"}, false, false},
+		"bare pi":            {[]string{"pi", "--session", "s1"}, false, true},
+		"absolute pi":        {[]string{"/opt/homebrew/bin/pi"}, false, true},
+		"node pi cli.js":     {[]string{"node", "/opt/node_modules/@mariozechner/pi-coding-agent/dist/cli.js"}, false, true},
+		"node pi rpc-entry":  {[]string{"node", "/opt/pi-coding-agent/dist/rpc-entry.js"}, false, true},
+		"node pi binary":     {[]string{"node", "/opt/homebrew/bin/pi", "-e", "/ext"}, false, true},
+		"node pi after dash": {[]string{"node", "script.js", "--", "/opt/homebrew/bin/pi"}, false, false},
+		"pi as argument":     {[]string{"grep", "pi"}, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

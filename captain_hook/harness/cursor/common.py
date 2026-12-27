@@ -299,8 +299,9 @@ class CursorCommonAdapter:
         ephemeral = not (isinstance(raw_sid, str) and bool(raw_sid))
         session_id = f"ephemeral-{uuid4().hex}" if ephemeral else cast(str, raw_sid)
         norm_cwd = data.get("cwd")
-        ephemeral_cwd = not (isinstance(norm_cwd, str) and bool(norm_cwd))
-        effective_cwd = (cwd or str(reqenv.cwd())) if ephemeral_cwd else cast(str, norm_cwd)
+        explicit_cwd = norm_cwd if isinstance(norm_cwd, str) and norm_cwd else (cwd or None)
+        ephemeral_cwd = explicit_cwd is None
+        effective_cwd = str(reqenv.cwd()) if explicit_cwd is None else explicit_cwd
         req_id = request_id or f"cur-{uuid4().hex[:12]}"
         ts = int(time.time() * 1000) if timestamp_ms is None else timestamp_ms
         version = harness_version or (cv if isinstance(cv := raw.get("cursor_version"), str) and cv else None)
@@ -631,6 +632,11 @@ class CursorCommonAdapter:
         existing = envelope.get("user_message")
         combined = f"{existing}\n\n{joined}" if existing else joined
         return envelope | {"user_message": combined}
+
+    def attribute_envelope(
+        self, event: Event, raw: dict[str, Any], envelope: Envelope | None
+    ) -> Envelope | None:
+        return envelope
 
     def denies(self, envelope: Envelope | None) -> bool:
         if not isinstance(envelope, dict):

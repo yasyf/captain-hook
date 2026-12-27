@@ -13,7 +13,6 @@ from captain_hook import (
     Warn,
     on,
 )
-from captain_hook.util import reqenv
 
 PRELOADED = (
     "TaskCreate",
@@ -30,7 +29,10 @@ PRELOADED = (
 
 class NonClaudeSession(CustomCondition):
     def check(self, evt: BaseHookEvent) -> bool:
-        return reqenv.provider() != "claude"
+        from captain_hook.harness.registry import current_provider
+
+        provider = current_provider()
+        return provider is not None and provider != "claude"
 
 
 @on(

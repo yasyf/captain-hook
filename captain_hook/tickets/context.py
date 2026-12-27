@@ -90,6 +90,10 @@ class Sources(Protocol):
 
 def tree_of(evt: BaseHookEvent) -> str:
     """The root session id of *evt*'s session tree: the spawning session for a lane, else its own."""
+    from captain_hook.harness.registry import current_provider
+
+    if current_provider() == "pi" and (parent_id := reqenv.getenv("PI_PARENT_SESSION_ID")):
+        return parent_id
     return evt.ctx.root_path.stem if evt.ctx.root_path is not None else evt.session_id
 
 

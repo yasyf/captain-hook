@@ -356,8 +356,14 @@ func eventRequest(event string, stdin io.Reader) (wireproto.EventRequest, error)
 	}
 	request := wireproto.EventRequest{
 		Schema: wireproto.Schema, Event: event,
-		Root: cmp.Or(os.Getenv("CLAUDE_PROJECT_DIR"), os.Getenv("FACTORY_PROJECT_DIR"), os.Getenv("CURSOR_PROJECT_DIR"), cwd),
-		CWD:  cwd, Env: requestEnvironment(os.Environ()), PayloadRaw: string(payload),
+		Root: cmp.Or(
+			os.Getenv("CLAUDE_PROJECT_DIR"),
+			os.Getenv("FACTORY_PROJECT_DIR"),
+			os.Getenv("CURSOR_PROJECT_DIR"),
+			os.Getenv("PI_PROJECT_DIR"),
+			cwd,
+		),
+		CWD: cwd, Env: requestEnvironment(os.Environ()), PayloadRaw: string(payload),
 		ClientPID: os.Getpid(), ClientPPID: os.Getppid(),
 	}
 	return request, request.Validate()
@@ -468,10 +474,12 @@ func requestEnvironment(environ []string) map[string]string {
 }
 
 func requestScoped(name string) bool {
-	return name == "XDG_CACHE_HOME" || name == "XDG_STATE_HOME" || name == "CEREBRAS_API_KEY" || strings.HasPrefix(name, "CAPT_HOOK_") ||
+	return name == "XDG_CACHE_HOME" || name == "XDG_STATE_HOME" || name == "CEREBRAS_API_KEY" ||
+		name == "AI_AGENT" || name == "CLAUDECODE" ||
+		strings.HasPrefix(name, "CAPT_HOOK_") ||
 		strings.HasPrefix(name, "CAPTAIN_HOOK_") || strings.HasPrefix(name, "HOOKS_") ||
 		strings.HasPrefix(name, "CLAUDE_") || strings.HasPrefix(name, "FACTORY_") || strings.HasPrefix(name, "ORCA_") ||
-		strings.HasPrefix(name, "CURSOR_")
+		strings.HasPrefix(name, "CURSOR_") || strings.HasPrefix(name, "PI_")
 }
 
 func durationFromEnvironment(name string, fallback time.Duration) time.Duration {

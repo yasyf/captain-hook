@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 import threading
 from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor, wait
@@ -17,7 +16,6 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from captain_hook.app import get_hook_candidates, get_mandatory_hooks, registration_ranks, skips_event
-from captain_hook.cmd import Cmd
 from captain_hook.conditions import matches_conditions, planned_predicates
 from captain_hook.confirm import confirmed
 from captain_hook.dispatch_metrics import measured_call
@@ -91,8 +89,6 @@ ASYNC_HOOK_TIMEOUT_SECONDS = 180.0
 HOOK_FANOUT_THREADS = 64
 BACKGROUND_FANOUT_THREADS = 8
 OFFLOAD_THREADS = 4
-AGENT_ID_VARIABLE = "CCI_AGENT_ID"
-AGENT_ID_READERS = frozenset({"cci", "drive"})
 FIRE_RESERVATIONS: Counter[tuple[Path | None, str]] = Counter()
 FIRE_RESERVATIONS_GUARD = threading.Lock()
 
@@ -821,37 +817,22 @@ def denies(envelope: Envelope | None) -> bool:
     """Whether *envelope* stops the call: a deny, a denied permission, or a blocked stop."""
     if not isinstance(envelope, dict):
         return False
-    specific = envelope.get("hookSpecificOutput") or {}
-    decision = specific.get("decision") or {}
-    return (
-        specific.get("permissionDecision") == "deny"
-        or decision.get("behavior") == "deny"
-        or envelope.get("decision") in ("block", "deny")
-        or envelope.get("permission") == "deny"
-        or envelope.get("continue") is False
-        or envelope.get("block") is True
-        or envelope.get("cancel") is True
-    )
+    from captain_hook.harness.registry import adapter_for, all_adapters, current_dispatch
+    from captain_hook.protocol.v1 import v1_response_denies
+
+    if (active := current_dispatch()) is not None:
+        if active.provider == "pi":
+            return v1_response_denies(envelope)
+        return adapter_for(active.provider).denies(envelope)
+    return v1_response_denies(envelope) or any(adapter.denies(envelope) for adapter in all_adapters())
 
 
 def attributed(event: Event, raw: dict[str, Any], envelope: Envelope | None) -> Envelope | None:
-    if (
-        event is not Event.PreToolUse
-        or raw.get("tool_name") != "Bash"
-        or not (agent_id := raw.get("agent_id"))
-        or reqenv.provider() != "claude"
-        or isinstance(envelope, str)
-        or denies(envelope)
-    ):
+    from captain_hook.harness.registry import current_adapter, current_provider
+
+    if current_provider() == "pi":
         return envelope
-    rendered = envelope or {}
-    specific = rendered.get("hookSpecificOutput", {"hookEventName": event.name})
-    tool_input = specific.get("updatedInput") or raw["tool_input"]
-    cmd = Cmd.parse(tool_input["command"])
-    if cmd is None or not any(call.name in AGENT_ID_READERS for call in cmd.calls()):
-        return envelope
-    command = f"export {AGENT_ID_VARIABLE}={shlex.quote(agent_id)}\n{tool_input['command']}"
-    return rendered | {"hookSpecificOutput": specific | {"updatedInput": tool_input | {"command": command}}}
+    return current_adapter().attribute_envelope(event, raw, envelope)
 
 
 def dispatch_hooks_verdict(

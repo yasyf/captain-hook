@@ -41,6 +41,7 @@ PROCARGS_BUFFER = 1 << 20
 PROCESS_CLASSES = {
     "claude": "an agent session",
     "codex": "an agent session",
+    "pi": "an agent session",
     "login": "a terminal host",
     "sshd": "a terminal host",
     "tmux": "a terminal multiplexer",
@@ -208,7 +209,9 @@ class BoundedCache[K, V]:
 
 
 ANCHORS: BoundedCache[int, tuple[ProcessRow, ...]] = BoundedCache(ANCHOR_CACHE_SIZE)
+AGENT_ANCHORS: BoundedCache[int, tuple[ProcessRow, ...]] = BoundedCache(ANCHOR_CACHE_SIZE)
 SESSION_PLUGIN_DIRS: BoundedCache[str, tuple[Path, ...]] = BoundedCache(PLUGIN_DIR_CACHE_SIZE)
+PI_REMOTE_PREFIXES = ("npm:", "git:", "http://", "https://", "ssh://", "git@")
 
 
 def ps_rows(argv: tuple[str, ...], *, timeout: float) -> dict[int, ProcessRow] | None:
@@ -442,13 +445,15 @@ def children(table: ProcessTable, pid: int) -> tuple[ProcessRow, ...]:
 def process_class(row: ProcessRow) -> str | None:
     if is_claude(row.tokens):
         return PROCESS_CLASSES["claude"]
+    if is_pi(row.tokens):
+        return PROCESS_CLASSES["pi"]
     if (label := PROCESS_CLASSES.get(row.argv0)) is not None:
         return label
     return next((label for marker, label in COMMAND_MARKERS.items() if marker in row.command), None)
 
 
 def is_agent(row: ProcessRow) -> bool:
-    return is_claude(row.tokens) or row.argv0 in {"claude", "codex"}
+    return is_claude(row.tokens) or is_pi(row.tokens) or row.argv0 in {"claude", "codex", "pi"}
 
 
 def process_start_time(pid: int) -> str | None:
@@ -501,15 +506,45 @@ def is_claude(tokens: Sequence[str]) -> bool:
             return False
 
 
-def walk_chain(start_pid: int) -> tuple[ProcessRow, ...] | None:
+def is_pi_entry(token: str) -> bool:
+    path = PurePath(token)
+    if path.name == "pi" and ("/" in token or "\\" in token):
+        return True
+    return path.name in {"cli.js", "rpc-entry.js"} and any("pi-coding-agent" in part for part in path.parts[:-1])
+
+
+def is_pi(tokens: Sequence[str]) -> bool:
+    match tokens:
+        case [exe, *_] if PurePath(exe).name == "pi":
+            return True
+        case [exe, *args] if PurePath(exe).name in {"node", "bun", "deno"}:
+            for arg in args:
+                if arg == "--":
+                    break
+                if is_pi_entry(arg):
+                    return True
+            return False
+        case _:
+            return False
+
+
+def walk_chain_matching(start_pid: int, predicate: Callable[[ProcessRow], bool]) -> tuple[ProcessRow, ...] | None:
     if (row := next_hop(start_pid)) is None:
         return None
     chain = [row]
-    while not is_claude(row.tokens):
+    while not predicate(row):
         if row.ppid <= 1 or len(chain) == MAX_WALK or (row := next_hop(row.ppid)) is None:
             return None
         chain.append(row)
     return tuple(chain)
+
+
+def walk_chain(start_pid: int) -> tuple[ProcessRow, ...] | None:
+    return walk_chain_matching(start_pid, lambda row: is_claude(row.tokens))
+
+
+def walk_agent_chain(start_pid: int) -> tuple[ProcessRow, ...] | None:
+    return walk_chain_matching(start_pid, lambda row: is_claude(row.tokens) or is_pi(row.tokens))
 
 
 def chain_is_live(chain: tuple[ProcessRow, ...]) -> bool:
@@ -530,9 +565,25 @@ def anchored_claude_ancestor(client_ppid: int) -> ProcessRow | None:
     return None
 
 
+def anchored_agent_ancestor(start_pid: int) -> ProcessRow | None:
+    if (chain := AGENT_ANCHORS.get(start_pid)) is not None:
+        if chain_is_live(chain):
+            return chain[-1]
+        AGENT_ANCHORS.discard(start_pid)
+    if (chain := walk_agent_chain(start_pid)) is not None:
+        AGENT_ANCHORS.put(start_pid, chain)
+        return chain[-1]
+    return None
+
+
 @cache
 def _cold_claude_ancestor() -> ProcessRow | None:
     return chain[-1] if (chain := walk_chain(os.getpid())) is not None else None
+
+
+@cache
+def cold_agent_ancestor() -> ProcessRow | None:
+    return chain[-1] if (chain := walk_agent_chain(os.getpid())) is not None else None
 
 
 def claude_ancestor() -> ProcessRow | None:
@@ -543,6 +594,21 @@ def claude_ancestor() -> ProcessRow | None:
             found = anchored_claude_ancestor(ov.client_ppid)
             ov.memo.claude_ancestor = (found,) if found is not None else ()
         return ov.memo.claude_ancestor[0] if ov.memo.claude_ancestor else None
+
+
+def agent_ancestor() -> ProcessRow | None:
+    if (ov := reqenv.current()) is None:
+        return cold_agent_ancestor()
+    with ov.memo.lock:
+        if ov.memo.agent_ancestor is None:
+            found = anchored_agent_ancestor(ov.client_ppid)
+            ov.memo.agent_ancestor = (found,) if found is not None else ()
+            if ov.memo.claude_ancestor is None:
+                if found is None:
+                    ov.memo.claude_ancestor = ()
+                elif is_claude(found.tokens):
+                    ov.memo.claude_ancestor = (found,)
+        return ov.memo.agent_ancestor[0] if ov.memo.agent_ancestor else None
 
 
 def claude_argv() -> tuple[str, ...]:
@@ -576,10 +642,30 @@ def plugin_dirs(argv: Sequence[str]) -> tuple[str, ...]:
     return tuple(dirs)
 
 
-def resolve_plugin_dirs(ancestor: ProcessRow | None) -> tuple[Path, ...]:
-    if ancestor is None or not (raw := plugin_dirs(ancestor.tokens)):
+def pi_extension_dirs(argv: Sequence[str]) -> tuple[str, ...]:
+    dirs: list[str] = []
+    tokens = iter(argv[1:])
+    for token in tokens:
+        if token == "--":
+            break
+        if token in {"-e", "--extension"}:
+            if (value := next(tokens, None)) is None or value == "--":
+                break
+            if value and not value.startswith(PI_REMOTE_PREFIXES):
+                dirs.append(os.path.expanduser(value))
+        elif token.startswith("--extension=") and (value := token.removeprefix("--extension=")):
+            if not value.startswith(PI_REMOTE_PREFIXES):
+                dirs.append(os.path.expanduser(value))
+        elif token.startswith("-e=") and (value := token.removeprefix("-e=")):
+            if not value.startswith(PI_REMOTE_PREFIXES):
+                dirs.append(os.path.expanduser(value))
+    return tuple(dirs)
+
+
+def resolve_dir_paths(ancestor: ProcessRow, raw: tuple[str, ...]) -> tuple[Path, ...]:
+    if not raw:
         return ()
-    paths = [Path(entry) for entry in raw]
+    paths = [Path(os.path.expanduser(entry)) for entry in raw]
     if all(path.is_absolute() for path in paths):
         return tuple(dict.fromkeys(path.resolve() for path in paths))
     if (cwd_str := process_cwd(ancestor.pid)) is None:
@@ -588,9 +674,25 @@ def resolve_plugin_dirs(ancestor: ProcessRow | None) -> tuple[Path, ...]:
     return tuple(dict.fromkeys((path if path.is_absolute() else cwd / path).resolve() for path in paths))
 
 
+def resolve_plugin_dirs(ancestor: ProcessRow | None) -> tuple[Path, ...]:
+    return () if ancestor is None else resolve_dir_paths(ancestor, plugin_dirs(ancestor.tokens))
+
+
+def resolve_agent_plugin_dirs(ancestor: ProcessRow | None) -> tuple[Path, ...]:
+    if ancestor is None:
+        return ()
+    raw = pi_extension_dirs(ancestor.tokens) if is_pi(ancestor.tokens) else plugin_dirs(ancestor.tokens)
+    return resolve_dir_paths(ancestor, raw)
+
+
 @cache
 def _cold_claude_plugin_dirs() -> tuple[Path, ...]:
     return resolve_plugin_dirs(_cold_claude_ancestor())
+
+
+@cache
+def cold_agent_plugin_dirs() -> tuple[Path, ...]:
+    return resolve_agent_plugin_dirs(cold_agent_ancestor())
 
 
 def claude_plugin_dirs() -> tuple[Path, ...]:
@@ -601,6 +703,19 @@ def claude_plugin_dirs() -> tuple[Path, ...]:
     if session_id and (cached := SESSION_PLUGIN_DIRS.get(session_id)) is not None:
         return cached
     dirs = resolve_plugin_dirs(claude_ancestor())
+    if session_id:
+        SESSION_PLUGIN_DIRS.put(session_id, dirs)
+    return dirs
+
+
+def agent_plugin_dirs() -> tuple[Path, ...]:
+    """Resolved inline pack directories passed to the nearest ``claude`` or ``pi`` ancestor, ``()`` when absent."""
+    if (ov := reqenv.current()) is None:
+        return cold_agent_plugin_dirs()
+    session_id = ov.session_id if ov.session_id not in {"", "unknown"} else ""
+    if session_id and (cached := SESSION_PLUGIN_DIRS.get(session_id)) is not None:
+        return cached
+    dirs = resolve_agent_plugin_dirs(agent_ancestor())
     if session_id:
         SESSION_PLUGIN_DIRS.put(session_id, dirs)
     return dirs

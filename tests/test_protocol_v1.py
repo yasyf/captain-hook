@@ -20,23 +20,21 @@ from referencing import Registry, Resource
 
 from captain_hook import Event
 from captain_hook.app import LoadError, RegisteredHook, State
-from captain_hook.types import HookSpec
 from captain_hook.harness.registry import adapter_for
 from captain_hook.protocol.v1 import (
     DEFAULT_TIMEOUT_MS,
     HARNESS_TO_PROVIDER,
-    MAX_CONTROL_FRAME_BYTES,
     MAX_UDS_PATH_BYTES,
     PROTOCOL_VERSION,
     ProtocolError,
     build_hello_ok,
     decode_v1_frame,
-    format_v1_response,
     read_ndjson_frame,
     resolve_v1_event,
     v1_request_to_dsl_raw,
     write_ndjson_frame,
 )
+from captain_hook.types import HookSpec
 from captain_hook.worker.runtime import ProductRuntime
 from captain_hook.worker.v1 import V1WorkerServer
 
@@ -150,8 +148,6 @@ class TestProtocolV1Goldens:
             "cursor-ide-tool-before-strreplace.json",
             "cursor-ide-before-shell-ask.json",
             "cursor-cloud-tool-after-mcp-redacted.json",
-            "pi-tool-before-read.json",
-            "pi-tool-after-bash.json",
         ],
     )
     def test_frontend_roundtrip_goldens(self, fixture_name: str) -> None:
@@ -162,10 +158,7 @@ class TestProtocolV1Goldens:
         ctx = expected_req["context"]
         native_event = fixture["native_event"]
 
-        if harness == "pi":
-            event_name = native_event["event"]
-            raw_payload = dict(native_event["payload"])
-        elif harness == "codex":
+        if harness == "codex":
             event_name = ctx["native_event"]
             raw_payload = dict(native_event)
             raw_payload.setdefault("session_id", ctx["session_id"])
@@ -197,15 +190,7 @@ class TestProtocolV1Goldens:
 
         actual_native = adapter.from_v1_response(fixture["neutral_response"], call)
         expected_native = fixture["native_response"]
-        if harness == "pi":
-            if expected_req["type"] == "tool.before":
-                assert actual_native == {
-                    "updatedInput": expected_native["mutated_input"],
-                    "additionalContext": expected_native["stashed_context"],
-                }
-            else:
-                assert actual_native == {"additionalContext": fixture["neutral_response"]["additional_context"]}
-        elif expected_native == {}:
+        if expected_native == {}:
             assert actual_native is None
         else:
             assert actual_native == expected_native
@@ -559,197 +544,3 @@ class TestV1WorkerStdioAndUds:
             assert resp.get("guard", "") == ""
         finally:
             runtime.close()
-
-
-class TestPiPluginTypeScript:
-    def test_pi_plugin_goldens_and_live_v1_worker_e2e(self, tmp_path: Path) -> None:
-        if shutil.which("node") is None:
-            pytest.skip("node not installed")
-        hooks_dir = tmp_path / ".claude" / "hooks"
-        hooks_dir.mkdir(parents=True)
-        (hooks_dir / "pi_e2e.py").write_text(
-            "from __future__ import annotations\n"
-            "from captain_hook import Event, HookResult, PreCompactEvent, PreToolUseEvent, Runs, StopEvent, Tool, hook, on, rewrite_command\n"
-            "\n"
-            "hook(Event.PreToolUse, only_if=[Tool('Bash'), Runs('rm')], message='Blocked rm in pi.', block=True)\n"
-            "rewrite_command(only_if=[Tool('Bash'), Runs('cat')], to=lambda evt: evt.command.raw.replace('cat ', 'echo REWRITTEN:', 1), note='rewrote cat in pi')\n"
-            "\n"
-            "@on(Event.Stop)\n"
-            "def stop_once(evt: StopEvent) -> HookResult | None:\n"
-            "    return None if evt.stop_hook_active else evt.block('Finish pi work.')\n"
-            "\n"
-            "@on(Event.PreCompact)\n"
-            "def hold_compact(evt: PreCompactEvent) -> HookResult:\n"
-            "    return evt.block('Hold pi compact.')\n",
-            encoding="utf-8",
-        )
-        claude_cfg = tmp_path / "empty-claude"
-        claude_cfg.mkdir()
-
-        script = tmp_path / "run_pi_plugin_test.mjs"
-        script.write_text(
-            f"""
-import assert from "node:assert/strict";
-import {{ readFileSync }} from "node:fs";
-import {{
-  NdjsonDecoder,
-  applyToolAfterResponse,
-  applyToolBeforeResponse,
-  buildV1EventRequest,
-  encodeNdjsonFrame,
-  verifyMandatoryGuard,
-}} from {json.dumps(str(REPO_ROOT / "pi-plugin" / "extensions" / "protocol-v1.ts"))};
-import captHookExtension from {json.dumps(str(REPO_ROOT / "pi-plugin" / "extensions" / "capt-hook.ts"))};
-
-const beforeFixture = JSON.parse(readFileSync({json.dumps(str(FIXTURES_DIR / "pi-tool-before-read.json"))}, "utf8"));
-const beforeReq = buildV1EventRequest(beforeFixture.native_event.event, beforeFixture.native_event.payload, {{
-  id: beforeFixture.neutral_request.id,
-  cwd: beforeFixture.neutral_request.context.cwd,
-  root: beforeFixture.neutral_request.context.root,
-  sessionId: beforeFixture.neutral_request.context.session_id,
-  sessionFile: beforeFixture.neutral_request.context.transcript_path,
-  timestampMs: beforeFixture.neutral_request.context.timestamp_ms,
-  harnessVersion: beforeFixture.neutral_request.context.harness_version,
-  clientPid: beforeFixture.neutral_request.context.client_pid,
-  clientPpid: beforeFixture.neutral_request.context.client_ppid,
-  deadlineUnixMs: beforeFixture.neutral_request.context.deadline_unix_ms,
-  env: beforeFixture.neutral_request.context.env,
-  mandatory: beforeFixture.neutral_request.context.mandatory,
-}});
-assert.deepEqual(beforeReq, beforeFixture.neutral_request);
-const beforeOut = applyToolBeforeResponse(
-  beforeFixture.neutral_response,
-  beforeFixture.native_event.payload.toolName,
-  beforeFixture.native_event.payload.input,
-);
-assert.deepEqual(beforeOut, beforeFixture.native_response);
-
-const afterFixture = JSON.parse(readFileSync({json.dumps(str(FIXTURES_DIR / "pi-tool-after-bash.json"))}, "utf8"));
-const afterReq = buildV1EventRequest(afterFixture.native_event.event, afterFixture.native_event.payload, {{
-  id: afterFixture.neutral_request.id,
-  cwd: afterFixture.neutral_request.context.cwd,
-  root: afterFixture.neutral_request.context.root,
-  sessionId: afterFixture.neutral_request.context.session_id,
-  sessionFile: afterFixture.neutral_request.context.transcript_path,
-  timestampMs: afterFixture.neutral_request.context.timestamp_ms,
-  harnessVersion: afterFixture.neutral_request.context.harness_version,
-  clientPid: afterFixture.neutral_request.context.client_pid,
-}});
-assert.deepEqual(afterReq, afterFixture.neutral_request);
-const afterOut = applyToolAfterResponse(afterFixture.neutral_response, {{
-  content: afterFixture.native_event.payload.content,
-  structuredContent: afterFixture.native_event.payload.structuredContent,
-  isError: afterFixture.native_event.payload.isError,
-}});
-assert.deepEqual(afterOut, afterFixture.native_response);
-
-const decoder = new NdjsonDecoder();
-const uFrame = encodeNdjsonFrame({{ v: 1, type: "health.ok", id: "sep-\\u2028-\\u2029", ok: true, pid: 1 }});
-const part1 = uFrame.subarray(0, 12);
-const part2 = uFrame.subarray(12);
-assert.deepEqual(decoder.push(part1), []);
-const decoded = decoder.push(part2);
-assert.equal(decoded.length, 1);
-assert.equal(decoded[0].id, "sep-\\u2028-\\u2029");
-
-assert.notEqual(verifyMandatoryGuard(true, {{ v: 1, type: "tool.before.ok", id: "x", guard: "" }}), null);
-assert.equal(verifyMandatoryGuard(true, {{ v: 1, type: "tool.before.ok", id: "x", guard: "completed" }}), null);
-
-const handlers = new Map();
-const sentMessages = [];
-const notifications = [];
-const mockPi = {{
-  on(event, fn) {{
-    handlers.set(event, fn);
-  }},
-  sendMessage(msg, opts) {{
-    sentMessages.push({{ msg, opts }});
-  }},
-}};
-const mockCtx = {{
-  cwd: {json.dumps(str(tmp_path))},
-  hasUI: true,
-  isIdle: () => true,
-  sessionManager: {{
-    getSessionId: () => "pi-e2e-sess",
-    getSessionFile: () => undefined,
-  }},
-  ui: {{
-    notify(msg, level) {{
-      notifications.push({{ msg, level }});
-    }},
-    async confirm() {{
-      return false;
-    }},
-  }},
-}};
-
-captHookExtension(mockPi);
-
-await handlers.get("session_start")({{ reason: "startup" }}, mockCtx);
-
-const blockRes = await handlers.get("tool_call")(
-  {{ toolName: "bash", toolCallId: "c1", input: {{ command: "rm -rf /tmp/x" }} }},
-  mockCtx,
-);
-assert.deepEqual(blockRes, {{ block: true, reason: "Blocked rm in pi." }});
-
-const rwInput = {{ command: "cat notes.txt" }};
-const rwRes = await handlers.get("tool_call")(
-  {{ toolName: "bash", toolCallId: "c2", input: rwInput }},
-  mockCtx,
-);
-assert.equal(rwRes, undefined);
-assert.deepEqual(rwInput, {{ command: "echo REWRITTEN:notes.txt" }});
-
-const afterRw = await handlers.get("tool_result")(
-  {{
-    toolName: "bash",
-    toolCallId: "c2",
-    input: rwInput,
-    content: [{{ type: "text", text: "REWRITTEN:notes.txt" }}],
-    isError: false,
-  }},
-  mockCtx,
-);
-assert.equal(afterRw.content.length, 2);
-assert.equal(afterRw.content[1].text, "rewrote cat in pi");
-
-const stopRes = await handlers.get("agent_before_settle")(
-  {{ outcome: "completed", entries: [] }},
-  mockCtx,
-);
-assert.equal(stopRes.continue, true);
-assert.equal(stopRes.entries[0].content, "Finish pi work.");
-
-const stopRes2 = await handlers.get("agent_before_settle")(
-  {{ outcome: "completed", entries: [] }},
-  mockCtx,
-);
-assert.equal(stopRes2, undefined);
-
-const compactRes = await handlers.get("session_before_compact")(
-  {{ reason: "auto" }},
-  mockCtx,
-);
-assert.deepEqual(compactRes, {{ cancel: true }});
-
-await handlers.get("session_shutdown")({{ reason: "quit" }}, mockCtx);
-console.log("PI_PLUGIN_E2E_OK");
-""",
-            encoding="utf-8",
-        )
-
-        env = os.environ.copy()
-        env["CAPT_HOOK_PI_PYTHON"] = sys.executable
-        env["CLAUDE_CONFIG_DIR"] = str(claude_cfg)
-        result = subprocess.run(
-            ["node", str(script)],
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=30,
-            check=False,
-        )
-        assert result.returncode == 0, f"node failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
-        assert "PI_PLUGIN_E2E_OK" in result.stdout

@@ -22,13 +22,13 @@ from captain_hook import faults, hook_lint
 from captain_hook.app import LoadError, _state, load_gitignore, reset
 from captain_hook.desktop.cli import helper
 from captain_hook.dispatch import (
-    sync_deadline_margin,
     CombinedVerdict,
     attributed,
     dispatch,
     dispatch_async,
     dispatch_verdict,
     envelope_text,
+    sync_deadline_margin,
 )
 from captain_hook.loader import (
     CONF_MODULE,
@@ -106,7 +106,7 @@ class CliState:
         return self.hooks or str(self.root / ".claude" / "hooks")
 
     def resolved_plugin_dirs(self) -> tuple[Path, ...]:
-        return proc.claude_plugin_dirs() if self.plugin_dirs is None else self.plugin_dirs
+        return proc.agent_plugin_dirs() if self.plugin_dirs is None else self.plugin_dirs
 
     def plugin_packs(self) -> list[manager.ResolvedPack]:
         """The pack each of this root's enabled plugins ships, or ``[]`` with the failure on the record.
@@ -350,10 +350,16 @@ def _prepare_event_dispatch(
             mark_session_initialized(session_dir)
         elif claim_lazy_init(session_dir):
             lazy_init = True
-    should_derive_lane = provider == "claude" if derive_lane is None else derive_lane
+    is_claude_session = provider in (None, "claude")
+    should_derive_lane = is_claude_session if derive_lane is None else derive_lane
     resolved_path, parent, in_lane = _resolve_transcript_paths(event, raw, derive_lane=should_derive_lane)
-    lane_root = (coordinator_transcript() if provider == "claude" else None) or (Path(parent) if in_lane and parent else None)
-    root_session = bool(parent) and not in_lane and not raw.get("agent_id") and provider == "claude"
+    pi_parent = reqenv.getenv("PI_PARENT_SESSION_FILE") if provider == "pi" else None
+    lane_root = (
+        (coordinator_transcript() if is_claude_session else None)
+        or (Path(parent) if in_lane and parent else None)
+        or (Path(os.path.expanduser(pi_parent)) if pi_parent else None)
+    )
+    root_session = bool(parent) and not in_lane and not raw.get("agent_id") and is_claude_session
     if root_session and event is Event.SessionStart and raw.get("source") == "startup" and parent:
         record_unborn(session_dir, parent)
     unborn = threading.Event()

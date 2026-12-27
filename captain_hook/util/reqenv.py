@@ -44,6 +44,7 @@ class MandatoryPhase:
 class RequestMemo:
     lock: threading.Lock = field(default_factory=threading.Lock)
     claude_ancestor: tuple[ProcessRow, ...] | None = None
+    agent_ancestor: tuple[ProcessRow, ...] | None = None
     shared: dict[Hashable, Callable[[Callable[[], Any]], Any]] = field(default_factory=dict)
 
 
@@ -158,11 +159,19 @@ PI_ENV_KEYS = (
     "PI_SESSION_FILE",
     "PI_PROJECT_DIR",
 )
+CLAUDE_ENV_KEYS = (
+    "CLAUDE_PROJECT_DIR",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_PLUGIN_ROOT",
+    "CLAUDE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDECODE",
+)
 _UNSET = object()
 
 
 def is_whitelisted(key: str) -> bool:
-    return key in {"XDG_CACHE_HOME", "CEREBRAS_API_KEY", "AI_AGENT"} or key.startswith(
+    return key in {"XDG_CACHE_HOME", "CEREBRAS_API_KEY", "AI_AGENT", "CLAUDECODE"} or key.startswith(
         ("CAPT_HOOK_", "CAPTAIN_HOOK_", "HOOKS_", "CLAUDE_", "FACTORY_", "ORCA_", "CURSOR_", "PI_")
     )
 
@@ -229,7 +238,7 @@ def _default_cursor_socket_exists() -> bool:
     return os.path.exists(DEFAULT_AGENT_SOCKET)
 
 
-def provider() -> Provider:
+def provider() -> Provider | None:
     explicit = getenv("CAPT_HOOK_PROVIDER", _UNSET)
     if explicit is not _UNSET:
         match explicit:
@@ -237,13 +246,15 @@ def provider() -> Provider:
                 return explicit
             case value:
                 raise ValueError(f"unsupported hook provider: {value!r}")
+    if any(getenv(key) for key in CLAUDE_ENV_KEYS):
+        return "claude"
     if any(getenv(key) for key in PI_ENV_KEYS) or getenv("AI_AGENT") == "pi":
         return "pi"
     if any(getenv(key) for key in CURSOR_CLOUD_ENV_KEYS) or _default_cursor_socket_exists():
         return "cursor_cloud"
     if any(getenv(key) for key in CURSOR_ENV_KEYS):
         return "cursor"
-    return "claude"
+    return None
 
 
 def is_explicit_provider() -> bool:

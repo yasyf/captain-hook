@@ -314,6 +314,8 @@ class Harness(CustomCondition):
         from captain_hook.harness.registry import current_provider
 
         active = current_provider()
+        if active is None:
+            return False
         return any(name == active or (name == "cursor" and active.startswith("cursor_")) for name in self.names)
 
 
