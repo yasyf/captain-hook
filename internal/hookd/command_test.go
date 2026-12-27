@@ -459,6 +459,8 @@ func TestRunSpellsTheRequestFromThePayload(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("CLAUDE_PROJECT_DIR", tc.claude)
 			t.Setenv("FACTORY_PROJECT_DIR", tc.factory)
+			t.Setenv("CURSOR_PROJECT_DIR", "")
+			t.Setenv("PI_PROJECT_DIR", "")
 			request, err := eventRequest("Stop", strings.NewReader(payload))
 			if err != nil {
 				t.Fatal(err)
@@ -557,6 +559,7 @@ func TestRequestEnvironmentCarriesCursorVariables(t *testing.T) {
 func TestCursorEventRequestUsesWorkspaceRootsAndCursorProjectDir(t *testing.T) {
 	t.Setenv("CLAUDE_PROJECT_DIR", "")
 	t.Setenv("FACTORY_PROJECT_DIR", "")
+	t.Setenv("PI_PROJECT_DIR", "")
 	t.Setenv("CURSOR_PROJECT_DIR", "/cursor-root")
 
 	req, err := eventRequest("preToolUse", strings.NewReader(`{"conversation_id":"c1","workspace_roots":["/ws"]}`))
@@ -574,6 +577,42 @@ func TestCursorEventRequestUsesWorkspaceRootsAndCursorProjectDir(t *testing.T) {
 	}
 	if req.CWD != "/ws" || req.Root != "/ws" {
 		t.Fatalf("req.CWD=%q req.Root=%q, want /ws and /ws", req.CWD, req.Root)
+	}
+}
+
+func TestRequestEnvironmentCarriesNeutralHarnessVariables(t *testing.T) {
+	t.Parallel()
+	got := requestEnvironment([]string{
+		"AI_AGENT=pi",
+		"PI_SESSION_ID=pi-1",
+		"PI_PROJECT_DIR=/pi-root",
+		"CLAUDECODE=1",
+		"CODEX_THREAD_ID=thread-1",
+		"CODEX_API_KEY=sk-secret",
+		"OTHER=ignore",
+	})
+	if len(got) != 5 || got["AI_AGENT"] != "pi" || got["PI_SESSION_ID"] != "pi-1" ||
+		got["PI_PROJECT_DIR"] != "/pi-root" || got["CLAUDECODE"] != "1" ||
+		got["CODEX_THREAD_ID"] != "thread-1" {
+		t.Fatalf("request environment = %v", got)
+	}
+	if _, leaked := got["CODEX_API_KEY"]; leaked {
+		t.Fatal("CODEX_API_KEY must not be treated as request-scoped")
+	}
+}
+
+func TestEventRequestUsesPiProjectDir(t *testing.T) {
+	t.Setenv("CLAUDE_PROJECT_DIR", "")
+	t.Setenv("FACTORY_PROJECT_DIR", "")
+	t.Setenv("CURSOR_PROJECT_DIR", "")
+	t.Setenv("PI_PROJECT_DIR", "/pi-root")
+
+	req, err := eventRequest("PreToolUse", strings.NewReader(`{"cwd":"/ws"}`))
+	if err != nil {
+		t.Fatalf("eventRequest failed: %v", err)
+	}
+	if req.CWD != "/ws" || req.Root != "/pi-root" {
+		t.Fatalf("req.CWD=%q req.Root=%q, want /ws and /pi-root", req.CWD, req.Root)
 	}
 }
 

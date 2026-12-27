@@ -159,11 +159,25 @@ PI_ENV_KEYS = (
     "PI_SESSION_FILE",
     "PI_PROJECT_DIR",
 )
+CODEX_ENV_KEYS = (
+    "CODEX_THREAD_ID",
+    "CODEX_HOME",
+    "CODEX_CI",
+    "CODEX_SANDBOX",
+)
+CLAUDE_ENV_KEYS = (
+    "CLAUDE_PROJECT_DIR",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_PLUGIN_ROOT",
+    "CLAUDE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDECODE",
+)
 _UNSET = object()
 
 
 def is_whitelisted(key: str) -> bool:
-    return key in {"XDG_CACHE_HOME", "CEREBRAS_API_KEY", "AI_AGENT"} or key.startswith(
+    return key in {"XDG_CACHE_HOME", "CEREBRAS_API_KEY", "AI_AGENT", "CLAUDECODE", *CODEX_ENV_KEYS} or key.startswith(
         ("CAPT_HOOK_", "CAPTAIN_HOOK_", "HOOKS_", "CLAUDE_", "FACTORY_", "ORCA_", "CURSOR_", "PI_")
     )
 
@@ -230,7 +244,7 @@ def _default_cursor_socket_exists() -> bool:
     return os.path.exists(DEFAULT_AGENT_SOCKET)
 
 
-def provider() -> Provider:
+def provider() -> Provider | None:
     explicit = getenv("CAPT_HOOK_PROVIDER", _UNSET)
     if explicit is not _UNSET:
         match explicit:
@@ -244,7 +258,11 @@ def provider() -> Provider:
         return "cursor_cloud"
     if any(getenv(key) for key in CURSOR_ENV_KEYS):
         return "cursor"
-    return "claude"
+    if any(getenv(key) for key in CODEX_ENV_KEYS):
+        return "codex"
+    if any(getenv(key) for key in CLAUDE_ENV_KEYS):
+        return "claude"
+    return None
 
 
 def is_explicit_provider() -> bool:

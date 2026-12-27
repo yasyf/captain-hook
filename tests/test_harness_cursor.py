@@ -81,9 +81,9 @@ def overrides(env: dict[str, str], *, cwd: str = "/work", session_id: str = "ses
 
 
 class TestProviderDetection:
-    def test_defaults_to_claude_without_markers(self) -> None:
+    def test_neutral_provider_without_markers_defaults_claude_only_at_ingress(self) -> None:
         with reqenv.use_request(overrides({})):
-            assert reqenv.provider() == "claude"
+            assert reqenv.provider() is None
             assert detect_provider("PreToolUse", {"tool_name": "Bash"}) == "claude"
             assert isinstance(current_adapter(), ClaudeCodeAdapter)
 
@@ -117,7 +117,7 @@ class TestProviderDetection:
         sock = tmp_path / "api.sock"
         monkeypatch.setattr(reqenv, "DEFAULT_AGENT_SOCKET", str(sock))
         with reqenv.use_request(overrides({})):
-            assert reqenv.provider() == "claude"
+            assert reqenv.provider() is None
 
         sock.touch()
         with reqenv.use_request(overrides({})):
@@ -134,7 +134,7 @@ class TestProviderDetection:
         monkeypatch.setenv("CAPT_HOOK_TEST_NO_LIVE", "1")
         monkeypatch.setattr(reqenv, "DEFAULT_AGENT_SOCKET", reqenv._LIVE_AGENT_SOCKET)
         with reqenv.use_request(overrides({})):
-            assert reqenv.provider() == "claude"
+            assert reqenv.provider() is None
 
         monkeypatch.setattr(reqenv, "_default_cursor_socket_exists", lambda: True)
         with reqenv.use_request(overrides({})):

@@ -973,9 +973,7 @@ def run_inline_tests(*, provider: reqenv.Provider = "claude") -> list[tuple[str,
                     if isinstance(key, Input):
                         spec_tools = [p for c in entry.spec.only_if if isinstance(c, Tool) for p in c.names]
                         fresh_tickets(key.tickets)
-                        effective_env = ({"CAPT_HOOK_PROVIDER": provider} if provider != "claude" else {}) | (
-                            key.env or {}
-                        )
+                        effective_env = {"CAPT_HOOK_PROVIDER": provider} | (key.env or {})
                         with hermetic_request(effective_env, key.cwd, key.session_id):
                             evt = input_to_event(
                                 next(iter(entry.spec.events)),
@@ -984,7 +982,7 @@ def run_inline_tests(*, provider: reqenv.Provider = "claude") -> list[tuple[str,
                                 if spec_tools
                                 else None,
                             )
-                            active_provider = reqenv.provider()
+                            active_provider = reqenv.provider() or provider
                             v1_call = None
                             normalized = None
                             adapter = adapter_for(active_provider)

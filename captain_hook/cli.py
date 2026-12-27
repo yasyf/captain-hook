@@ -350,15 +350,16 @@ def _prepare_event_dispatch(
             mark_session_initialized(session_dir)
         elif claim_lazy_init(session_dir):
             lazy_init = True
-    should_derive_lane = provider == "claude" if derive_lane is None else derive_lane
+    is_claude_session = provider in (None, "claude")
+    should_derive_lane = is_claude_session if derive_lane is None else derive_lane
     resolved_path, parent, in_lane = _resolve_transcript_paths(event, raw, derive_lane=should_derive_lane)
     pi_parent = reqenv.getenv("PI_PARENT_SESSION_FILE") if provider == "pi" else None
     lane_root = (
-        (coordinator_transcript() if provider == "claude" else None)
+        (coordinator_transcript() if is_claude_session else None)
         or (Path(parent) if in_lane and parent else None)
         or (Path(os.path.expanduser(pi_parent)) if pi_parent else None)
     )
-    root_session = bool(parent) and not in_lane and not raw.get("agent_id") and provider == "claude"
+    root_session = bool(parent) and not in_lane and not raw.get("agent_id") and is_claude_session
     if root_session and event is Event.SessionStart and raw.get("source") == "startup" and parent:
         record_unborn(session_dir, parent)
     unborn = threading.Event()

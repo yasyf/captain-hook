@@ -34,12 +34,18 @@ class TestWhitelist:
             "CURSOR_VERSION",
             "CURSOR_AGENT_SOCKET",
             "CURSOR_TRACE_ID",
+            "CLAUDECODE",
+            "AI_AGENT",
+            "PI_SESSION_ID",
+            "PI_PROJECT_DIR",
+            "CODEX_THREAD_ID",
+            "CODEX_HOME",
         ],
     )
     def test_prefixed_and_exact_keys_are_whitelisted(self, key: str) -> None:
         assert reqenv.is_whitelisted(key)
 
-    @pytest.mark.parametrize("key", ["PATH", "HOME", "XDG_DATA_HOME", "PWD", "SHELL"])
+    @pytest.mark.parametrize("key", ["PATH", "HOME", "XDG_DATA_HOME", "PWD", "SHELL", "CODEX_API_KEY"])
     def test_unrelated_keys_are_not_whitelisted(self, key: str) -> None:
         assert not reqenv.is_whitelisted(key)
 
@@ -73,15 +79,29 @@ class TestGetenv:
 
 
 class TestProvider:
-    @pytest.mark.parametrize("value", ["claude", "codex", "cursor", "cursor_cloud"])
+    @pytest.mark.parametrize("value", ["claude", "codex", "cursor", "cursor_cloud", "pi"])
     def test_reads_explicit_request_provider(self, value: str) -> None:
         with reqenv.use_request(overrides({"CAPT_HOOK_PROVIDER": value})):
             assert reqenv.provider() == value
 
-    def test_omitted_provider_remains_claude(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_omitted_provider_is_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("CAPT_HOOK_PROVIDER", "codex")
         with reqenv.use_request(overrides({})):
-            assert reqenv.provider() == "claude"
+            assert reqenv.provider() is None
+
+    @pytest.mark.parametrize(
+        ("key", "value", "expected"),
+        [
+            ("CLAUDE_PROJECT_DIR", "/repo", "claude"),
+            ("CLAUDECODE", "1", "claude"),
+            ("CODEX_THREAD_ID", "t-1", "codex"),
+            ("PI_SESSION_ID", "pi-1", "pi"),
+            ("AI_AGENT", "pi", "pi"),
+        ],
+    )
+    def test_detects_provider_from_harness_env(self, key: str, value: str, expected: str) -> None:
+        with reqenv.use_request(overrides({key: value})):
+            assert reqenv.provider() == expected
 
     def test_cursor_trace_id_autodetects_cursor(self) -> None:
         with reqenv.use_request(overrides({"CURSOR_TRACE_ID": "trace-abc"})):
@@ -93,7 +113,7 @@ class TestProvider:
         sock = tmp_path / "api.sock"
         monkeypatch.setattr(reqenv, "DEFAULT_AGENT_SOCKET", str(sock))
         with reqenv.use_request(overrides({})):
-            assert reqenv.provider() == "claude"
+            assert reqenv.provider() is None
 
         sock.touch()
         with reqenv.use_request(overrides({})):

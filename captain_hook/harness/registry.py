@@ -153,8 +153,12 @@ def all_adapters() -> tuple[HarnessAdapter, ...]:
 
 
 def detect_provider(event_name: str | None = None, raw: Mapping[str, Any] | None = None) -> Provider:
+    if reqenv.is_explicit_provider():
+        explicit = reqenv.provider()
+        assert explicit is not None
+        return explicit
     detected = reqenv.provider()
-    if reqenv.is_explicit_provider() or detected != "claude":
+    if detected is not None and detected != "claude":
         return detected
     from captain_hook.harness.cursor.common import is_cursor_event
     from captain_hook.harness.pi import is_pi_event
@@ -165,24 +169,23 @@ def detect_provider(event_name: str | None = None, raw: Mapping[str, Any] | None
         isinstance(raw, Mapping) and "cursor_version" in raw
     ):
         return "cursor"
-    return "claude"
+    return detected or "claude"
 
 
 def current_dispatch() -> NormalizedEvent | None:
     return _CURRENT_DISPATCH.get()
 
 
-def current_provider() -> Provider:
-    detected = reqenv.provider()
-    if reqenv.is_explicit_provider() or detected != "claude":
-        return detected
+def current_provider() -> Provider | None:
+    if reqenv.is_explicit_provider():
+        return reqenv.provider()
     if (dispatch := _CURRENT_DISPATCH.get()) is not None:
         return dispatch.provider
-    return "claude"
+    return reqenv.provider()
 
 
 def current_adapter() -> HarnessAdapter:
-    return adapter_for(current_provider())
+    return adapter_for(current_provider() or "claude")
 
 
 @contextmanager

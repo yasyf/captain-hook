@@ -70,15 +70,45 @@ func isClaudeArgv(argv []string) bool {
 	return false
 }
 
+func isPiEntry(token string) bool {
+	base := filepath.Base(token)
+	if base == "pi" && (strings.Contains(token, "/") || strings.Contains(token, `\`)) {
+		return true
+	}
+	return (base == "cli.js" || base == "rpc-entry.js") && strings.Contains(filepath.Dir(token), "pi-coding-agent")
+}
+
+func isPiArgv(argv []string) bool {
+	if len(argv) == 0 {
+		return false
+	}
+	base := filepath.Base(argv[0])
+	name, _, _ := strings.Cut(base, " ")
+	switch {
+	case name == "pi":
+		return true
+	case scriptRuntimes[base]:
+		for _, arg := range argv[1:] {
+			if arg == "--" {
+				break
+			}
+			if isPiEntry(arg) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func isAgentArgv(argv []string) bool {
-	if isClaudeArgv(argv) {
+	if isClaudeArgv(argv) || isPiArgv(argv) {
 		return true
 	}
 	if len(argv) == 0 {
 		return false
 	}
 	name, _, _ := strings.Cut(filepath.Base(argv[0]), " ")
-	return name == "claude" || name == "codex"
+	return name == "claude" || name == "codex" || name == "pi"
 }
 
 func childIndex(table map[int]procRow) map[int][]int {

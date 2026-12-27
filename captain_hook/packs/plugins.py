@@ -305,9 +305,11 @@ def merge_plugins(
 
 
 def enabled_plugins(root: Path) -> tuple[EnabledPlugin, ...]:
+    from captain_hook.harness.registry import current_provider
+
     claude = claude_enabled_plugins(root)
     pi = pi_enabled_plugins(root)
-    return merge_plugins(pi, claude) if reqenv.provider() == "pi" else merge_plugins(claude, pi)
+    return merge_plugins(pi, claude) if current_provider() == "pi" else merge_plugins(claude, pi)
 
 
 def plugin_pack_root(plugin: EnabledPlugin) -> Path:

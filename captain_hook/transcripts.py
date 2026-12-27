@@ -105,12 +105,14 @@ def load_transcript(path: None) -> Session: ...
 def load_transcript(path: str | Path | None) -> Session | RemoteSession:
     from cc_transcript.query import Session
 
+    from captain_hook.harness.registry import current_provider
     from captain_hook.snapshots.client import CURRENT_CLIENT, HOOK_TAIL_BYTES, NATIVE_CLASSIFIER, EvidenceIncomplete
 
     if not path:
         return Session(())
     source = Path(path)
-    if reqenv.provider() == "pi":
+    provider = current_provider()
+    if provider == "pi":
         from captain_hook.harness.pi_transcript import load_pi_transcript
 
         return load_pi_transcript(source)
@@ -118,7 +120,7 @@ def load_transcript(path: str | Path | None) -> Session | RemoteSession:
         raise EvidenceIncomplete("invalid_request", "transcript loading requires an admitted snapshot client")
     from captain_hook.app import _state
 
-    tail_bytes = HOOK_TAIL_BYTES if reqenv.provider() == "claude" else None
+    tail_bytes = HOOK_TAIL_BYTES if provider in (None, "claude") else None
     try:
         session = client.acquire(path, tail_bytes=tail_bytes)
     except EvidenceIncomplete as exc:
@@ -155,10 +157,11 @@ def tail_transcript(path: str | Path, count: int) -> Session:
     """The newest *count* events of the transcript at *path*, read backwards from its end without a lease."""
     from cc_transcript.snapshots import SnapshotIncomplete, decode_projection
 
+    from captain_hook.harness.registry import current_provider
     from captain_hook.snapshots.client import CURRENT_CLIENT, EvidenceIncomplete, SnapshotProtocolError
 
     source = Path(path)
-    if reqenv.provider() == "pi":
+    if current_provider() == "pi":
         from captain_hook.harness.pi_transcript import load_pi_transcript
 
         return load_pi_transcript(source, tail=count)
@@ -360,18 +363,26 @@ def lazy_transcript(
     def tail(source: str | Path, count: int) -> Session:
         return guarded_load(source, lambda _: tail_transcript(source, count), unborn=unborn)
 
-    provider = reqenv.provider()
-    windowed = bool(path) and provider in ("claude", "pi")
-    spec = TranscriptSource(Path(path), unborn=unborn) if provider == "claude" and path and resolve is load_transcript else None
+    from captain_hook.harness.registry import current_provider
+
+    provider = current_provider()
+    windowed = bool(path) and provider in (None, "claude", "pi")
+    spec = (
+        TranscriptSource(Path(path), unborn=unborn)
+        if provider in (None, "claude") and path and resolve is load_transcript
+        else None
+    )
     return LazyTranscript(TranscriptPins(load, partial(tail, path) if windowed else None, spec=spec), seed=True)
 
 
 def root_transcript(path: str | Path, events: int) -> LazyTranscript:
     """The newest ``events`` events of a lane's root session transcript, tailed on first touch."""
+    from captain_hook.harness.registry import current_provider
+
     return LazyTranscript(
         TranscriptPins(
             partial(guarded_load, path, lambda source: tail_transcript(source, events)),
-            spec=TranscriptSource(Path(path), events) if reqenv.provider() == "claude" else None,
+            spec=TranscriptSource(Path(path), events) if current_provider() in (None, "claude") else None,
         ),
         seed=True,
     )
@@ -454,7 +465,9 @@ def scan_excerpt(
                 before.append(line)
     hits = {id(window): window for window in (*earliest, *newest)}.values()
     raw_hits = b"".join(line for hit in hits for line in hit)
-    if reqenv.provider() == "pi":
+    from captain_hook.harness.registry import current_provider
+
+    if current_provider() == "pi":
         from captain_hook.harness.pi_transcript import parse_pi_transcript_bytes
 
         return lift_session(parse_pi_transcript_bytes(raw_hits, session_id=source.stem, walk_tree=False), path=source)
