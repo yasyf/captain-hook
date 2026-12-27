@@ -624,6 +624,10 @@ def _join_text(*parts: str | None) -> str | None:
     return "\n\n".join(non_empty) if non_empty else None
 
 
+def result_context(result: HookResult) -> str | None:
+    return result.note if result.action is Action.rewrite else result.message
+
+
 def format_v1_response(
     req_type: str,
     req_id: str,
@@ -646,13 +650,13 @@ def format_v1_response(
 
     match req_type:
         case "session.start":
-            if result is not None and result.message:
-                resp["additional_context"] = result.message
+            if result is not None and result.action is not Action.block and (ctx := result_context(result)):
+                resp["additional_context"] = ctx
             if session_env:
                 resp["env"] = dict(session_env)
         case "session.end" | "notification":
-            if result is not None and result.message:
-                notice_text = _join_text(result.message, notice_text)
+            if result is not None and (ctx := result_context(result)):
+                notice_text = _join_text(ctx, notice_text)
         case "prompt.submit":
             if result is None:
                 resp["action"] = "allow"
@@ -661,8 +665,8 @@ def format_v1_response(
                 resp["reason"] = result.message or "Blocked by capt-hook"
             else:
                 resp["action"] = "allow"
-                if result.message:
-                    resp["additional_context"] = result.message
+                if ctx := result_context(result):
+                    resp["additional_context"] = ctx
         case "tool.before":
             if result is None:
                 resp["action"] = "allow"
@@ -671,9 +675,15 @@ def format_v1_response(
                     case Action.block:
                         resp["action"] = "ask" if result.confirm and ask_capable else "block"
                         resp["reason"] = result.message or "Blocked by capt-hook"
-                    case Action.rewrite:
+                    case Action.rewrite if result.updated_input is not None:
                         resp["action"] = "rewrite"
-                        resp["updated_input"] = dict(result.updated_input or {})
+                        resp["updated_input"] = dict(result.updated_input)
+                        if result.approve:
+                            resp["approve"] = True
+                        if result.note:
+                            resp["additional_context"] = result.note
+                    case Action.rewrite:
+                        resp["action"] = "allow"
                         if result.approve:
                             resp["approve"] = True
                         if result.note:
@@ -695,8 +705,8 @@ def format_v1_response(
                 resp["reason"] = result.message or "Blocked by capt-hook"
             else:
                 resp["action"] = "allow"
-                if result.message:
-                    resp["additional_context"] = result.message
+                if ctx := result_context(result):
+                    resp["additional_context"] = ctx
         case "turn.stop" | "subagent.stop":
             if result is None or result.action is Action.allow:
                 resp["action"] = "allow"
@@ -712,8 +722,8 @@ def format_v1_response(
                     resp["reason"] = result.message
             else:
                 resp["action"] = "allow"
-                if result.message:
-                    resp["additional_context"] = result.message
+                if ctx := (result.note or result.message) if result.action is Action.rewrite else result.message:
+                    resp["additional_context"] = ctx
         case "permission.request":
             if result is None or result.action is Action.warn:
                 resp["action"] = "fallthrough"
@@ -721,9 +731,11 @@ def format_v1_response(
                 match result.action:
                     case Action.allow:
                         resp["action"] = "allow"
-                    case Action.rewrite:
+                    case Action.rewrite if result.updated_input is not None:
                         resp["action"] = "rewrite"
-                        resp["updated_input"] = dict(result.updated_input or {})
+                        resp["updated_input"] = dict(result.updated_input)
+                    case Action.rewrite:
+                        resp["action"] = "allow"
                     case Action.block:
                         resp["action"] = "block"
                         resp["reason"] = result.message or "Denied by capt-hook"
@@ -735,8 +747,8 @@ def format_v1_response(
                 resp["reason"] = result.message or "Blocked by capt-hook"
             else:
                 resp["action"] = "allow"
-                if result.message:
-                    resp["additional_context"] = result.message
+                if ctx := result_context(result):
+                    resp["additional_context"] = ctx
         case _:
             raise KeyError(f"unsupported v1 event type: {req_type!r}")
 

@@ -420,15 +420,21 @@ def test_pre_tool_use_ask_maps_to_main_deny_envelope() -> None:
 
 
 @pytest.mark.parametrize("event", sorted(V1_SUPPORTED_EVENTS, key=lambda e: e.name))
-def test_claude_roundtrips_through_v1(tmp_path: Path, event: Event) -> None:
+def test_claude_uses_neutral_dispatch_and_formats_natively(tmp_path: Path, event: Event) -> None:
     to_v1_calls: list[str] = []
+    neutral_calls: list[Event] = []
     from_v1_calls: list[str] = []
     orig_to_v1 = ClaudeCodeAdapter.to_v1_request
+    orig_neutral = ProductRuntime._dispatch_neutral
     orig_from_v1 = ClaudeCodeAdapter.from_v1_response
 
     def spy_to_v1(self: ClaudeCodeAdapter, event_name: str, raw: dict[str, Any], **kwargs: Any) -> Any:
         to_v1_calls.append(event_name)
         return orig_to_v1(self, event_name, raw, **kwargs)
+
+    def spy_neutral(self: ProductRuntime, **kwargs: Any) -> Any:
+        neutral_calls.append(kwargs["event"])
+        return orig_neutral(self, **kwargs)
 
     def spy_from_v1(self: ClaudeCodeAdapter, response: Any, call: Any) -> Any:
         from_v1_calls.append(str(response["type"]))
@@ -436,14 +442,60 @@ def test_claude_roundtrips_through_v1(tmp_path: Path, event: Event) -> None:
 
     with (
         patch.object(ClaudeCodeAdapter, "to_v1_request", spy_to_v1),
+        patch.object(ProductRuntime, "_dispatch_neutral", spy_neutral),
         patch.object(ClaudeCodeAdapter, "from_v1_response", spy_from_v1),
     ):
         assert _run_worker_case(tmp_path, event, "allow", _base_payload(event)) == GOLDEN["worker"][event.name]["allow"]
         assert _run_cli_case(tmp_path, event, "allow", _base_payload(event)) == GOLDEN["cli"][event.name]["allow"]
 
     assert to_v1_calls == [event.name, event.name]
-    assert len(from_v1_calls) == 2
-    assert all(resp_type.endswith(".ok") for resp_type in from_v1_calls)
+    assert neutral_calls == [event]
+    assert from_v1_calls == []
+
+
+def test_v1_rewrite_without_input_never_emits_empty_updated_input() -> None:
+    registry, schemas = _load_v1_schemas()
+    result = HookResult(action=Action.rewrite, updated_input=None, note="keep input", approve=True)
+    for req_type in ("tool.before", "permission.request"):
+        resp = format_v1_response(req_type, "r-1", result)
+        jsonschema.Draft202012Validator(schemas[f"{req_type}.ok"], registry=registry).validate(resp)
+        assert resp["action"] == "allow"
+        assert "updated_input" not in resp
+        if req_type == "tool.before":
+            assert resp["approve"] is True
+            assert resp["additional_context"] == "keep input"
+
+
+@pytest.mark.parametrize(
+    ("req_type", "field"),
+    [
+        ("session.start", "additional_context"),
+        ("prompt.submit", "additional_context"),
+        ("tool.after", "additional_context"),
+        ("subagent.start", "additional_context"),
+        ("compact.before", "additional_context"),
+        ("notification", "system_message"),
+        ("session.end", "system_message"),
+    ],
+)
+def test_v1_preserves_rewrite_notes_and_cofiring_warns(req_type: str, field: str) -> None:
+    registry, schemas = _load_v1_schemas()
+    result = HookResult(
+        action=Action.rewrite,
+        updated_input={"command": "safe"},
+        note="rewrite note\n\nextra warn",
+        approve=True,
+    )
+    resp = format_v1_response(req_type, "r-2", result)
+    jsonschema.Draft202012Validator(schemas[f"{req_type}.ok"], registry=registry).validate(resp)
+    assert resp[field] == "rewrite note\n\nextra warn"
+
+
+def test_v1_session_start_block_does_not_inject_additional_context() -> None:
+    registry, schemas = _load_v1_schemas()
+    resp = format_v1_response("session.start", "r-3", HookResult(action=Action.block, message="blocked message"))
+    jsonschema.Draft202012Validator(schemas["session.start.ok"], registry=registry).validate(resp)
+    assert "additional_context" not in resp
 
 
 def test_direct_v1_dispatch_stays_strict_protocol_v1(tmp_path: Path) -> None:

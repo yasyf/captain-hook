@@ -588,7 +588,9 @@ class TestClaudeAndPiPackParity:
 
             c_notif, _ = run_claude(runtime, tmp_path, "Notification", {"message": "ping"})
             p_notif = run_pi(runtime, tmp_path, "notification", {"message": "ping"})
-            assert c_notif == {"systemMessage": "noted"}
+            assert c_notif == {
+                "hookSpecificOutput": {"hookEventName": "Notification", "additionalContext": "noted"}
+            }
             assert p_notif["system_message"] == "noted"
         finally:
             runtime.close()
