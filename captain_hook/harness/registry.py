@@ -132,14 +132,12 @@ def _registry() -> dict[Provider, HarnessAdapter]:
         from captain_hook.harness.codex import CodexAdapter
         from captain_hook.harness.cursor.cloud import CursorCloudAdapter
         from captain_hook.harness.cursor.ide import CursorIdeAdapter
-        from captain_hook.harness.pi import PiAdapter
 
         _ADAPTERS = {
             "claude": ClaudeCodeAdapter(),
             "codex": CodexAdapter(),
             "cursor": CursorIdeAdapter(),
             "cursor_cloud": CursorCloudAdapter(),
-            "pi": PiAdapter(),
         }
     return _ADAPTERS
 
@@ -158,18 +156,15 @@ def detect_provider(event_name: str | None = None, raw: Mapping[str, Any] | None
         assert explicit is not None
         return explicit
     detected = reqenv.provider()
-    if detected is not None and detected != "claude":
+    if detected in ("codex", "cursor", "cursor_cloud"):
         return detected
     from captain_hook.harness.cursor.common import is_cursor_event
-    from captain_hook.harness.pi import is_pi_event
 
-    if event_name is not None and is_pi_event(event_name):
-        return "pi"
     if (event_name is not None and is_cursor_event(event_name)) or (
         isinstance(raw, Mapping) and "cursor_version" in raw
     ):
         return "cursor"
-    return detected or "claude"
+    return "claude"
 
 
 def current_dispatch() -> NormalizedEvent | None:
@@ -185,7 +180,8 @@ def current_provider() -> Provider | None:
 
 
 def current_adapter() -> HarnessAdapter:
-    return adapter_for(current_provider() or "claude")
+    provider = current_provider()
+    return adapter_for("claude" if provider is None or provider == "pi" else provider)
 
 
 @contextmanager
@@ -202,11 +198,8 @@ def resolve_event_name(event_name: str) -> Event:
         return Event[event_name]
     except KeyError:
         from captain_hook.harness.cursor.common import CURSOR_EVENT_MAP
-        from captain_hook.harness.pi import PI_EVENT_MAP
 
         if (mapped := CURSOR_EVENT_MAP.get(event_name)) is not None:
-            return mapped
-        if (mapped := PI_EVENT_MAP.get(event_name)) is not None:
             return mapped
         raise
 

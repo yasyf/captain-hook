@@ -821,6 +821,8 @@ def denies(envelope: Envelope | None) -> bool:
     from captain_hook.protocol.v1 import v1_response_denies
 
     if (active := current_dispatch()) is not None:
+        if active.provider == "pi":
+            return v1_response_denies(envelope)
         return adapter_for(active.provider).denies(envelope)
     return v1_response_denies(envelope) or any(adapter.denies(envelope) for adapter in all_adapters())
 

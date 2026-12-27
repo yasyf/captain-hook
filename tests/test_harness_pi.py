@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
-from typing import Literal
+from types import SimpleNamespace
+from typing import Any, Literal
 
 import pytest
 
@@ -29,32 +31,23 @@ from captain_hook import (
     UserSaid,
     on,
 )
-from captain_hook.app import reset
-from captain_hook.cli import dispatch_event
+from captain_hook.app import current_state, reset
 from captain_hook.conditions import AllEditsUnder, check_condition
 from captain_hook.dispatch import denies
-from captain_hook.harness.claude_code import ClaudeCodeAdapter
-from captain_hook.harness.pi import (
-    PI_EVENT_MAP,
-    PiAdapter,
-    normalize_pi_tool,
-    reverse_map_pi_tool_input,
-    to_pi_wire,
-)
-from captain_hook.harness.pi_transcript import is_pi_transcript_path, load_pi_transcript
-from captain_hook.harness.registry import (
-    adapter_for,
-    current_adapter,
-    detect_provider,
-    normalize_event,
-    resolve_event_name,
-    use_dispatch,
-)
+from captain_hook.harness.pi_transcript import is_pi_transcript_path, load_pi_transcript, normalize_pi_tool
+from captain_hook.harness.registry import NormalizedEvent, adapter_for, use_dispatch
 from captain_hook.loader import discover_pack
+from captain_hook.protocol.v1 import (
+    format_v1_response,
+    resolve_v1_event,
+    v1_fail_open_response,
+    v1_request_to_dsl_raw,
+    v1_response_denies,
+)
 from captain_hook.testing.helpers import run_inline_tests
 from captain_hook.types import Action
 from captain_hook.util import paths, reqenv
-from captain_hook.worker.fail_open import fail_open_envelope, with_warning
+from captain_hook.worker.runtime import ProductRuntime
 
 CC_CONTEXT_CACHE = Path.home() / ".claude" / "plugins" / "cache" / "cc-context" / "cc-context"
 CC_NOTES_CACHE = Path.home() / ".claude" / "plugins" / "cache" / "cc-notes" / "cc-notes"
@@ -293,7 +286,8 @@ class TestPiProviderDetection:
     def test_explicit_pi_provider(self) -> None:
         with reqenv.use_request(overrides({"CAPT_HOOK_PROVIDER": "pi"})):
             assert reqenv.provider() == "pi"
-            assert isinstance(current_adapter(), PiAdapter)
+        with pytest.raises(KeyError):
+            adapter_for("pi")
 
     @pytest.mark.parametrize(
         ("key", "value"),
@@ -308,13 +302,6 @@ class TestPiProviderDetection:
     def test_auto_detects_pi_from_env(self, key: str, value: str) -> None:
         with reqenv.use_request(overrides({key: value})):
             assert reqenv.provider() == "pi"
-            assert isinstance(current_adapter(), PiAdapter)
-
-    @pytest.mark.parametrize("event_name", list(PI_EVENT_MAP))
-    def test_detects_and_resolves_pi_events(self, event_name: str) -> None:
-        with reqenv.use_request(overrides({})):
-            assert detect_provider(event_name, {}) == "pi"
-            assert resolve_event_name(event_name) is PI_EVENT_MAP[event_name]
 
     def test_resolve_project_dir_and_harness_condition(self) -> None:
         with reqenv.use_request(overrides({"PI_PROJECT_DIR": "/pi/repo"})):
@@ -323,13 +310,13 @@ class TestPiProviderDetection:
             assert check_condition(Harness("pi"), evt) is True
             assert check_condition(Harness("claude"), evt) is False
         with reqenv.use_request(overrides({})):
-            assert isinstance(current_adapter(), ClaudeCodeAdapter)
+            assert reqenv.provider() is None
             evt = PreToolUseEvent(_raw={"tool_name": "Bash", "tool_input": {"command": "ls"}}, ctx=None)
             assert check_condition(Harness("pi"), evt) is False
 
 
-class TestPiNormalizationAndEnvelopes:
-    def test_tool_normalization_and_reverse_mapping(self) -> None:
+class TestPiTranscriptNormalizationAndV1Responses:
+    def test_pi_transcript_tool_normalization(self) -> None:
         assert normalize_pi_tool("bash", {"command": "ls", "timeout": 10}) == ("Bash", {"command": "ls", "timeout": 10})
         assert normalize_pi_tool("read", {"path": "a.py", "offset": 1, "limit": 5}) == (
             "Read",
@@ -348,7 +335,10 @@ class TestPiNormalizationAndEnvelopes:
             {"pattern": "foo", "-i": True, "-C": 2, "head_limit": 10},
         )
         assert normalize_pi_tool("mcp__cc_notes__status", {"a": 1}) == ("mcp__cc-notes__status", {"a": 1})
-        assert normalize_pi_tool("mcp__cc_notes__note_add", {"title": "x"}) == ("mcp__cc-notes__note_add", {"title": "x"})
+        assert normalize_pi_tool("mcp__cc_notes__note_add", {"title": "x"}) == (
+            "mcp__cc-notes__note_add",
+            {"title": "x"},
+        )
         assert normalize_pi_tool("mcp__cc_context__ccx_code_grep", {"text": "x"}) == (
             "mcp__cc-context__ccx_code_grep",
             {"text": "x"},
@@ -357,20 +347,12 @@ class TestPiNormalizationAndEnvelopes:
             "mcp__plugin_cc-notes_cc-notes__status",
             {},
         )
-        assert to_pi_wire(Event.PostToolUse, {"tool_name": "mcp__cc-notes__note_add", "tool_input": {"title": "x"}}) == (
-            "tool_result",
-            {"toolName": "mcp__cc_notes__note_add", "input": {"title": "x"}},
-        )
 
         single_edit = {"path": "a.py", "edits": [{"oldText": "x", "newText": "y"}]}
         assert normalize_pi_tool("edit", single_edit) == (
             "Edit",
             {"file_path": "a.py", "old_string": "x", "new_string": "y"},
         )
-        norm_single = normalize_event("tool_call", {"toolName": "edit", "input": single_edit})
-        assert reverse_map_pi_tool_input(
-            {"file_path": "a.py", "old_string": "x", "new_string": "z"}, norm_single
-        ) == {"path": "a.py", "edits": [{"oldText": "x", "newText": "z"}]}
 
         multi_edit = {
             "path": "a.py",
@@ -378,94 +360,152 @@ class TestPiNormalizationAndEnvelopes:
         }
         assert normalize_pi_tool("edit", multi_edit) == (
             "MultiEdit",
-            {"file_path": "a.py", "edits": [{"old_string": "a", "new_string": "b"}, {"old_string": "c", "new_string": "d"}]},
-        )
-        norm_multi = normalize_event("tool_call", {"toolName": "edit", "input": multi_edit})
-        assert reverse_map_pi_tool_input(
-            {"file_path": "b.py", "edits": [{"old_string": "a", "new_string": "b"}, {"old_string": "c", "new_string": "e"}]},
-            norm_multi,
-        ) == {"path": "b.py", "edits": [{"oldText": "a", "newText": "b"}, {"oldText": "c", "newText": "e"}]}
-
-    def test_event_normalization_and_typed_calls(self) -> None:
-        norm_bash = normalize_event(
-            "tool_call",
             {
-                "toolName": "bash",
-                "toolCallId": "tc-1",
-                "input": {"command": "git commit -m hi a.py"},
-                "sessionId": "s1",
-                "sessionFile": "/tmp/s1.jsonl",
-                "cwd": "/work",
+                "file_path": "a.py",
+                "edits": [
+                    {"old_string": "a", "new_string": "b"},
+                    {"old_string": "c", "new_string": "d"},
+                ],
             },
         )
-        assert norm_bash.provider == "pi"
-        assert norm_bash.event is Event.PreToolUse
-        evt = PreToolUseEvent(_raw=norm_bash.raw, ctx=None)
+
+    def test_v1_event_normalization_and_typed_calls(self) -> None:
+        base_ctx: dict[str, Any] = {
+            "harness": "pi",
+            "session_id": "s1",
+            "cwd": "/work",
+            "root": "/work",
+            "transcript_path": "/tmp/s1.jsonl",
+            "timestamp_ms": 1000,
+        }
+        bash_req = {
+            "v": 1,
+            "type": "tool.before",
+            "id": "r1",
+            "context": base_ctx,
+            "tool_name": "Bash",
+            "tool_call_id": "tc-1",
+            "tool_input": {"command": "git commit -m hi a.py"},
+        }
+        assert resolve_v1_event(bash_req) is Event.PreToolUse
+        evt = PreToolUseEvent(_raw=v1_request_to_dsl_raw(bash_req), ctx=None)
         assert isinstance(evt.input, BashCall)
         assert evt.command.raw == "git commit -m hi a.py"
         assert check_condition(Commits(".py"), evt) is True
         assert evt.session_id == "s1"
         assert evt.transcript_path == Path("/tmp/s1.jsonl")
 
-        norm_err = normalize_event(
-            "tool_result",
-            {
-                "toolName": "bash",
-                "toolCallId": "tc-2",
-                "input": {"command": "cc-notes note add --bad"},
-                "content": [{"type": "text", "text": "unknown flag\n\nCommand exited with code 2"}],
-                "structuredContent": {"exit_code": 2, "output": "unknown flag"},
-                "isError": True,
-            },
-        )
-        assert norm_err.event is Event.PostToolUseFailure
-        err_evt = PostToolUseFailureEvent(_raw=norm_err.raw, ctx=None)
+        err_req = {
+            "v": 1,
+            "type": "tool.after",
+            "id": "r2",
+            "context": base_ctx,
+            "tool_name": "Bash",
+            "tool_call_id": "tc-2",
+            "tool_input": {"command": "cc-notes note add --bad"},
+            "content": [{"type": "text", "text": "unknown flag"}],
+            "exit_code": 2,
+            "is_error": True,
+        }
+        assert resolve_v1_event(err_req) is Event.PostToolUseFailure
+        err_evt = PostToolUseFailureEvent(_raw=v1_request_to_dsl_raw(err_req), ctx=None)
         assert err_evt.error.startswith("Exit code 2\n")
 
-        norm_input = normalize_event("input", {"text": "ship it", "source": "interactive", "sessionId": "s1"})
-        prompt_evt = UserPromptSubmitEvent(_raw=norm_input.raw, ctx=None)
+        prompt_req = {
+            "v": 1,
+            "type": "prompt.submit",
+            "id": "r3",
+            "context": base_ctx,
+            "prompt": "ship it",
+            "source": "user",
+        }
+        prompt_evt = UserPromptSubmitEvent(_raw=v1_request_to_dsl_raw(prompt_req), ctx=None)
         assert prompt_evt._raw["prompt"] == "ship it"
         assert prompt_evt.harness_origin is not None
         assert prompt_evt.harness_origin.kind == "composer"
 
-        norm_start = normalize_event("session_start", {"reason": "new", "sessionId": "s1"})
-        start_evt = SessionStartEvent(_raw=norm_start.raw, ctx=None)
+        start_req = {
+            "v": 1,
+            "type": "session.start",
+            "id": "r4",
+            "context": base_ctx,
+            "source": "startup",
+        }
+        start_evt = SessionStartEvent(_raw=v1_request_to_dsl_raw(start_req), ctx=None)
         assert check_condition(FreshSession(), start_evt) is True
 
-        norm_stop = normalize_event("agent_before_settle", {"outcome": "completed", "stopHookActive": True})
-        stop_evt = StopEvent(_raw=norm_stop.raw, ctx=None)
+        stop_req = {
+            "v": 1,
+            "type": "turn.stop",
+            "id": "r5",
+            "context": base_ctx,
+            "outcome": "completed",
+            "stop_hook_active": True,
+        }
+        stop_evt = StopEvent(_raw=v1_request_to_dsl_raw(stop_req), ctx=None)
         assert stop_evt.stop_hook_active is True
 
-    def test_envelopes_and_denies(self) -> None:
-        adapter = adapter_for("pi")
-        bash_ctx = adapter.normalize("tool_call", {"toolName": "bash", "input": {"command": "cat big.txt"}})
-        block_env = adapter.format_output(Event.PreToolUse, HookResult(action=Action.block, message="nope"), context=bash_ctx)
-        assert block_env == {"block": True, "reason": "nope"}
-        assert adapter.denies(block_env) is True
+    def test_v1_responses_and_denies(self) -> None:
+        block_resp = format_v1_response("tool.before", "1", HookResult(action=Action.block, message="nope"))
+        assert block_resp == {"v": 1, "type": "tool.before.ok", "id": "1", "action": "block", "reason": "nope"}
+        assert v1_response_denies(block_resp) is True
 
-        rewrite_env = adapter.format_output(
-            Event.PreToolUse,
-            HookResult(action=Action.rewrite, updated_input={"command": "ccx code read big.txt --full"}, note="rewrote"),
-            context=bash_ctx,
+        rewrite_resp = format_v1_response(
+            "tool.before",
+            "2",
+            HookResult(
+                action=Action.rewrite,
+                updated_input={"command": "ccx code read big.txt --full"},
+                note="rewrote",
+            ),
         )
-        assert rewrite_env == {"updatedInput": {"command": "ccx code read big.txt --full"}, "additionalContext": "rewrote"}
-        assert adapter.denies(rewrite_env) is False
+        assert rewrite_resp == {
+            "v": 1,
+            "type": "tool.before.ok",
+            "id": "2",
+            "action": "rewrite",
+            "updated_input": {"command": "ccx code read big.txt --full"},
+            "additional_context": "rewrote",
+        }
+        assert v1_response_denies(rewrite_resp) is False
 
-        stop_env = adapter.format_output(Event.Stop, HookResult(action=Action.block, message="run tests first"))
-        assert stop_env == {"block": True, "continue": True, "reason": "run tests first"}
-        assert adapter.denies(stop_env) is True
+        stop_resp = format_v1_response("turn.stop", "3", HookResult(action=Action.block, message="run tests first"))
+        assert stop_resp == {
+            "v": 1,
+            "type": "turn.stop.ok",
+            "id": "3",
+            "action": "continue",
+            "reason": "run tests first",
+        }
+        assert v1_response_denies(stop_resp) is True
 
-        compact_env = adapter.format_output(Event.PreCompact, HookResult(action=Action.block, message="hold compact"))
-        assert compact_env == {"cancel": True, "reason": "hold compact"}
-        assert adapter.denies(compact_env) is True
+        compact_resp = format_v1_response(
+            "compact.before", "4", HookResult(action=Action.block, message="hold compact")
+        )
+        assert compact_resp == {
+            "v": 1,
+            "type": "compact.before.ok",
+            "id": "4",
+            "action": "cancel",
+            "reason": "hold compact",
+        }
+        assert v1_response_denies(compact_resp) is True
 
-        with reqenv.use_request(overrides({"CAPT_HOOK_PROVIDER": "pi"})):
-            assert denies(block_env) is True
-            assert denies(compact_env) is True
-            fo = fail_open_envelope(Event.PreToolUse, "gap")
-            assert fo == {"additionalContext": "gap", "systemMessage": "gap"}
-            warned = with_warning(Event.PreToolUse, rewrite_env, "warn")
-            assert isinstance(warned, dict) and warned["systemMessage"] == "warn"
+        fo = v1_fail_open_response("tool.before", "5", "gap")
+        assert fo == {
+            "v": 1,
+            "type": "tool.before.ok",
+            "id": "5",
+            "action": "allow",
+            "additional_context": "gap",
+            "system_message": "gap",
+        }
+
+        pi_dispatch = NormalizedEvent(provider="pi", event=Event.PreToolUse, raw={}, source_event="tool.before")
+        with use_dispatch(pi_dispatch):
+            assert denies(block_resp) is True
+            assert denies(compact_resp) is True
+            assert denies(rewrite_resp) is False
 
 
 class TestPiTranscriptConditions:
@@ -506,22 +546,36 @@ class TestPiTranscriptConditions:
         def all_conditions_match(evt: PreToolUseEvent) -> HookResult:
             return evt.warn("ALL_TRANSCRIPT_CONDITIONS_MATCHED")
 
-        with reqenv.use_request(overrides({"CAPT_HOOK_PROVIDER": "pi", "PI_PROJECT_DIR": str(tmp_path)}, cwd=str(tmp_path))):
-            normalized = normalize_event(
-                "tool_call",
+        registered = current_state()
+        snapshot = SimpleNamespace(state=registered, tools={}, discovery_stdout="", discovery_stderr="")
+        registry = SimpleNamespace(get=lambda *, stale_after=None: snapshot)
+        runtime = ProductRuntime(registry_factory=lambda _: registry, install_writer=False)
+        try:
+            resp, bg = runtime.dispatch_v1(
                 {
-                    "toolName": "bash",
-                    "toolCallId": "tc-commit",
-                    "input": {"command": "git commit -m 'update' src/app.py"},
-                    "sessionId": "pi-sess-1",
-                    "sessionFile": str(session_file),
-                    "cwd": str(tmp_path),
-                },
+                    "v": 1,
+                    "type": "tool.before",
+                    "id": "pi-transcript-1",
+                    "context": {
+                        "harness": "pi",
+                        "session_id": "pi-sess-1",
+                        "transcript_path": str(session_file),
+                        "cwd": str(tmp_path),
+                        "root": str(tmp_path),
+                        "timestamp_ms": int(time.time() * 1000),
+                        "env": {"PI_PROJECT_DIR": str(tmp_path)},
+                    },
+                    "tool_name": "Bash",
+                    "tool_call_id": "tc-commit",
+                    "tool_input": {"command": "git commit -m 'update' src/app.py"},
+                }
             )
-            with use_dispatch(normalized):
-                envelope, bg = dispatch_event(tmp_path, normalized.event, normalized.raw, session_dir=None)
+            if bg is not None:
                 bg()
-            assert envelope == {"additionalContext": "ALL_TRANSCRIPT_CONDITIONS_MATCHED"}
+            assert resp["action"] == "allow"
+            assert resp["additional_context"] == "ALL_TRANSCRIPT_CONDITIONS_MATCHED"
+        finally:
+            runtime.close()
 
     def test_s0_live_pi_fixture_parses_cleanly(self) -> None:
         if not S0_RPC_FIXTURE.is_file():

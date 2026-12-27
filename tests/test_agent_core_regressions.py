@@ -2,11 +2,8 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import shutil
 import socket
-import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -22,8 +19,7 @@ from captain_hook.app import RegisteredHook, State
 from captain_hook.cli import _prepare_event_dispatch
 from captain_hook.conditions import is_waiting
 from captain_hook.events import SubagentStopEvent
-from captain_hook.harness.pi import reverse_map_pi_tool_input
-from captain_hook.harness.registry import NormalizedEvent, adapter_for, use_dispatch
+from captain_hook.harness.registry import adapter_for, use_dispatch
 from captain_hook.protocol.v1 import (
     EVENT_TIMEOUT_MS,
     default_timeout_ms,
@@ -100,22 +96,37 @@ class TestSubagentStopBackgroundWork:
     def test_cursor_and_pi_subagent_stop_preserve_background_work(self, tmp_path: Path) -> None:
         tasks = [{"id": "bg-1", "type": "shell", "status": "running"}]
         crons = [{"id": "cron-1", "schedule": "* * * * *", "recurring": True, "prompt": "check"}]
-        for provider, event_name in (("cursor", "subagentStop"), ("pi", "SubagentStop")):
-            call = adapter_for(provider).to_v1_request(
-                event_name,
-                {
-                    "session_id": "s-bg",
-                    "conversation_id": "s-bg",
-                    "cwd": str(tmp_path),
-                    "stop_hook_active": False,
-                    "background_tasks": tasks,
-                    "session_crons": crons,
-                },
-                request_id="ss-bg",
-                timestamp_ms=1000,
-            )
-            validate_v1(call.request)
-            roundtrip = v1_request_to_dsl_raw(call.request)
+        cursor_call = adapter_for("cursor").to_v1_request(
+            "subagentStop",
+            {
+                "session_id": "s-bg",
+                "conversation_id": "s-bg",
+                "cwd": str(tmp_path),
+                "stop_hook_active": False,
+                "background_tasks": tasks,
+                "session_crons": crons,
+            },
+            request_id="ss-bg-cursor",
+            timestamp_ms=1000,
+        )
+        pi_request: dict[str, Any] = {
+            "v": 1,
+            "type": "subagent.stop",
+            "id": "ss-bg-pi",
+            "context": {
+                "harness": "pi",
+                "session_id": "s-bg",
+                "cwd": str(tmp_path),
+                "root": str(tmp_path),
+                "timestamp_ms": 1000,
+            },
+            "stop_hook_active": False,
+            "background_tasks": tasks,
+            "session_crons": crons,
+        }
+        for req in (cursor_call.request, pi_request):
+            validate_v1(req)
+            roundtrip = v1_request_to_dsl_raw(req)
             assert roundtrip["background_tasks"] == tasks
             assert roundtrip["session_crons"] == crons
 
@@ -499,223 +510,6 @@ class TestStandaloneV1WorkerSnapshotAdmission:
             shutil.rmtree(short_dir, ignore_errors=True)
 
 
-class TestPiPluginStderrAndProtocolFixes:
-    def test_stdio_worker_drains_large_stderr_without_deadlock(self, tmp_path: Path) -> None:
-        node = shutil.which("node")
-        assert node is not None
-        hooks_dir = tmp_path / ".claude" / "hooks"
-        hooks_dir.mkdir(parents=True)
-        (hooks_dir / "noisy.py").write_text(
-            "import sys\n"
-            "from captain_hook import Event, HookResult, on\n\n"
-            "@on(Event.PreToolUse)\n"
-            "def noisy(evt):\n"
-            "    sys.stderr.write('X' * 262144 + '\\n')\n"
-            "    sys.stderr.flush()\n"
-            "    return evt.warn('survived large stderr')\n",
-            encoding="utf-8",
-        )
-        claude_cfg = tmp_path / "empty-claude"
-        claude_cfg.mkdir()
-        script = tmp_path / "run_stderr_drain.mjs"
-        script.write_text(
-            f"""
-import assert from "node:assert/strict";
-import captHookExtension from {json.dumps(str(REPO_ROOT / "pi-plugin" / "extensions" / "capt-hook.ts"))};
-
-const handlers = new Map();
-const mockPi = {{
-  on(event, fn) {{
-    handlers.set(event, fn);
-  }},
-  sendMessage() {{}},
-}};
-const mockCtx = {{
-  cwd: {json.dumps(str(tmp_path))},
-  hasUI: false,
-  isIdle: () => true,
-  sessionManager: {{
-    getSessionId: () => "pi-stderr-drain",
-    getSessionFile: () => undefined,
-  }},
-  ui: {{
-    notify() {{}},
-  }},
-}};
-captHookExtension(mockPi);
-await handlers.get("session_start")({{}}, mockCtx);
-const res = await handlers.get("tool_call")(
-  {{ toolCallId: "tc-1", toolName: "bash", input: {{ command: "echo ok" }} }},
-  mockCtx,
-);
-assert.equal(res, undefined);
-const after = await handlers.get("tool_result")(
-  {{
-    toolCallId: "tc-1",
-    toolName: "bash",
-    input: {{ command: "echo ok" }},
-    content: [{{ type: "text", text: "ok" }}],
-    isError: false,
-  }},
-  mockCtx,
-);
-assert.ok(after);
-assert.equal(after.content[1].text, "survived large stderr");
-await handlers.get("session_shutdown")({{}}, mockCtx);
-""",
-            encoding="utf-8",
-        )
-        env = {
-            **os.environ,
-            "CAPT_HOOK_PI_PYTHON": sys.executable,
-            "CLAUDE_CONFIG_DIR": str(claude_cfg),
-            "PYTHONPATH": str(REPO_ROOT),
-        }
-        proc = subprocess.run(
-            [node, str(script)],
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=20,
-            check=False,
-        )
-        assert proc.returncode == 0, f"stderr={proc.stderr}\nstdout={proc.stdout}"
-        assert proc.stderr.count("X") >= 262144
-
-    def test_tool_after_block_forces_is_error_true(self, tmp_path: Path) -> None:
-        node = shutil.which("node")
-        assert node is not None
-        script = tmp_path / "run_tool_after_block.mjs"
-        script.write_text(
-            f"""
-import assert from "node:assert/strict";
-import {{ applyToolAfterResponse }} from {json.dumps(str(REPO_ROOT / "pi-plugin" / "extensions" / "protocol-v1.ts"))};
-
-const event = {{
-  content: [{{ type: "text", text: "raw output" }}],
-  details: {{ exitCode: 0 }},
-  structuredContent: {{ ok: true }},
-  isError: false,
-}};
-
-const blocked = applyToolAfterResponse(
-  {{ v: 1, type: "tool.after.ok", id: "1", action: "block", reason: "secret leaked" }},
-  event,
-);
-assert.deepEqual(blocked, {{
-  content: [
-    {{ type: "text", text: "raw output" }},
-    {{ type: "text", text: "secret leaked" }},
-  ],
-  details: {{ exitCode: 0 }},
-  structuredContent: {{ ok: true }},
-  isError: true,
-}});
-
-const blockedWithoutReason = applyToolAfterResponse(
-  {{ v: 1, type: "tool.after.ok", id: "2", action: "block" }},
-  event,
-);
-assert.deepEqual(blockedWithoutReason, {{
-  content: [{{ type: "text", text: "raw output" }}],
-  details: {{ exitCode: 0 }},
-  structuredContent: {{ ok: true }},
-  isError: true,
-}});
-
-const allowed = applyToolAfterResponse(
-  {{ v: 1, type: "tool.after.ok", id: "3", action: "allow", additional_context: "fyi" }},
-  event,
-);
-assert.equal(allowed.isError, false);
-""",
-            encoding="utf-8",
-        )
-        proc = subprocess.run([node, str(script)], capture_output=True, text=True, timeout=15, check=False)
-        assert proc.returncode == 0, f"stderr={proc.stderr}\nstdout={proc.stdout}"
-
-    def test_pi_grep_added_options_reverse_mapped_in_python_and_ts(self, tmp_path: Path) -> None:
-        node = shutil.which("node")
-        assert node is not None
-        context = NormalizedEvent(
-            provider="pi",
-            event=Event.PreToolUse,
-            raw={},
-            source_event="tool_call",
-            original_tool_name="grep",
-            original_tool_input={"pattern": "needle"},
-        )
-        rewritten = {
-            "pattern": "needle",
-            "-i": True,
-            "-C": 3,
-            "head_limit": 25,
-        }
-        mapped = reverse_map_pi_tool_input(rewritten, context)
-        assert mapped == {
-            "pattern": "needle",
-            "ignoreCase": True,
-            "context": 3,
-            "limit": 25,
-        }
-        context_without_orig = NormalizedEvent(
-            provider="pi",
-            event=Event.PreToolUse,
-            raw={},
-            source_event="tool_call",
-            original_tool_name="grep",
-            original_tool_input=None,
-        )
-        assert reverse_map_pi_tool_input(rewritten, context_without_orig) == {
-            "pattern": "needle",
-            "ignoreCase": True,
-            "context": 3,
-            "limit": 25,
-        }
-
-        script = tmp_path / "run_grep_reverse_map.mjs"
-        script.write_text(
-            f"""
-import assert from "node:assert/strict";
-import {{
-  applyToolBeforeResponse,
-  reverseMapPiToolInput,
-}} from {json.dumps(str(REPO_ROOT / "pi-plugin" / "extensions" / "protocol-v1.ts"))};
-
-const rewritten = {{ pattern: "needle", "-i": true, "-C": 3, head_limit: 25 }};
-assert.deepEqual(reverseMapPiToolInput(rewritten, "grep", {{ pattern: "needle" }}), {{
-  pattern: "needle",
-  ignoreCase: true,
-  context: 3,
-  limit: 25,
-}});
-assert.deepEqual(reverseMapPiToolInput(rewritten, "grep", null), {{
-  pattern: "needle",
-  ignoreCase: true,
-  context: 3,
-  limit: 25,
-}});
-
-const outcome = applyToolBeforeResponse(
-  {{ v: 1, type: "tool.before.ok", id: "g1", action: "rewrite", updated_input: rewritten }},
-  "grep",
-  {{ pattern: "needle" }},
-);
-assert.deepEqual(outcome, {{
-  mutated_input: {{
-    pattern: "needle",
-    ignoreCase: true,
-    context: 3,
-    limit: 25,
-  }},
-}});
-""",
-            encoding="utf-8",
-        )
-        proc = subprocess.run([node, str(script)], capture_output=True, text=True, timeout=15, check=False)
-        assert proc.returncode == 0, f"stderr={proc.stderr}\nstdout={proc.stdout}"
-
-
 class TestProtocolV1DefaultDeadlines:
     @pytest.mark.parametrize(
         ("msg_type", "expected_ms", "event", "extra"),
@@ -831,115 +625,6 @@ class TestProtocolV1DefaultDeadlines:
         validate_v1(resp)
         assert seen_left[0] is not None
         assert 43.5 <= seen_left[0] <= 45.5
-
-    def test_pi_plugin_sender_uses_per_event_default_timeouts(self, tmp_path: Path) -> None:
-        node = shutil.which("node")
-        assert node is not None
-        short_dir = Path(tempfile.mkdtemp(prefix="ch-pi-dl-"))
-        sock_path = short_dir / "v1.sock"
-        script = tmp_path / "run_pi_deadlines.mjs"
-        script.write_text(
-            f"""
-import assert from "node:assert/strict";
-import {{ createServer }} from "node:net";
-import {{
-  EVENT_TIMEOUT_MS,
-  NdjsonDecoder,
-  defaultTimeoutMs,
-  encodeNdjsonFrame,
-}} from {json.dumps(str(REPO_ROOT / "pi-plugin" / "extensions" / "protocol-v1.ts"))};
-import captHookExtension from {json.dumps(str(REPO_ROOT / "pi-plugin" / "extensions" / "capt-hook.ts"))};
-
-assert.equal(EVENT_TIMEOUT_MS["hello"], 5_000);
-assert.equal(EVENT_TIMEOUT_MS["session.end"], 2_000);
-assert.equal(EVENT_TIMEOUT_MS["notification"], 2_000);
-assert.equal(EVENT_TIMEOUT_MS["session.start"], 10_000);
-assert.equal(EVENT_TIMEOUT_MS["prompt.submit"], 10_000);
-assert.equal(EVENT_TIMEOUT_MS["tool.after"], 10_000);
-assert.equal(EVENT_TIMEOUT_MS["tool.before"], 30_000);
-assert.equal(EVENT_TIMEOUT_MS["turn.stop"], 30_000);
-assert.equal(EVENT_TIMEOUT_MS["compact.before"], 30_000);
-assert.equal(EVENT_TIMEOUT_MS["permission.request"], 300_000);
-assert.equal(EVENT_TIMEOUT_MS["tools.call"], 120_000);
-assert.equal(defaultTimeoutMs("session_shutdown"), 2_000);
-assert.equal(defaultTimeoutMs("session_start"), 10_000);
-assert.equal(defaultTimeoutMs("input"), 10_000);
-assert.equal(defaultTimeoutMs("tool_result"), 10_000);
-assert.equal(defaultTimeoutMs("tool_call"), 30_000);
-assert.equal(defaultTimeoutMs("agent_end"), 30_000);
-assert.equal(defaultTimeoutMs("session_before_compact"), 30_000);
-
-const seenBudgets = new Map();
-const server = createServer((sock) => {{
-  const dec = new NdjsonDecoder();
-  sock.on("data", (chunk) => {{
-    for (const msg of dec.push(chunk)) {{
-      if (msg.type === "hello") {{
-        sock.write(encodeNdjsonFrame({{
-          v: 1,
-          type: "hello.ok",
-          id: msg.id,
-          selected_v: 1,
-          server: {{ name: "test", version: "1", pid: process.pid }},
-          capabilities: [],
-        }}));
-      }} else {{
-        const budgetMs = msg.context.deadline_unix_ms - msg.context.timestamp_ms;
-        seenBudgets.set(msg.type, budgetMs);
-        const ok = msg.type === "tool.before" || msg.type === "tool.after"
-          ? {{ v: 1, type: `${{msg.type}}.ok`, id: msg.id, action: "allow" }}
-          : {{ v: 1, type: `${{msg.type}}.ok`, id: msg.id }};
-        sock.write(encodeNdjsonFrame(ok));
-      }}
-    }}
-  }});
-}});
-
-await new Promise((resolve) => server.listen({json.dumps(str(sock_path))}, resolve));
-process.env.CAPT_HOOK_V1_SOCKET = {json.dumps(str(sock_path))};
-
-const handlers = new Map();
-const mockPi = {{
-  on(event, fn) {{
-    handlers.set(event, fn);
-  }},
-  sendMessage() {{}},
-}};
-const mockCtx = {{
-  cwd: {json.dumps(str(tmp_path))},
-  hasUI: false,
-  isIdle: () => true,
-  sessionManager: {{
-    getSessionId: () => "pi-dl-sess",
-    getSessionFile: () => undefined,
-  }},
-  ui: {{ notify() {{}} }},
-}};
-captHookExtension(mockPi);
-await handlers.get("session_start")({{}}, mockCtx);
-await handlers.get("tool_call")({{ toolCallId: "t1", toolName: "bash", input: {{ command: "ls" }} }}, mockCtx);
-await handlers.get("tool_result")({{ toolCallId: "t1", toolName: "bash", input: {{ command: "ls" }}, content: [], isError: false }}, mockCtx);
-await handlers.get("session_shutdown")({{ reason: "exit" }}, mockCtx);
-await new Promise((resolve) => server.close(resolve));
-
-for (const [type, expected] of [
-  ["session.start", 10_000],
-  ["tool.before", 30_000],
-  ["tool.after", 10_000],
-  ["session.end", 2_000],
-]) {{
-  const actual = seenBudgets.get(type);
-  assert.ok(actual !== undefined, `missing budget for ${{type}}`);
-  assert.ok(Math.abs(actual - expected) <= 500, `budget for ${{type}} was ${{actual}}, expected ~${{expected}}`);
-}}
-""",
-            encoding="utf-8",
-        )
-        try:
-            proc = subprocess.run([node, str(script)], capture_output=True, text=True, timeout=15, check=False)
-            assert proc.returncode == 0, f"stderr={proc.stderr}\nstdout={proc.stdout}"
-        finally:
-            shutil.rmtree(short_dir, ignore_errors=True)
 
 
 class TestIncrementalPiTranscript:
