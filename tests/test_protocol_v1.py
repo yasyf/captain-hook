@@ -20,23 +20,21 @@ from referencing import Registry, Resource
 
 from captain_hook import Event
 from captain_hook.app import LoadError, RegisteredHook, State
-from captain_hook.types import HookSpec
 from captain_hook.harness.registry import adapter_for
 from captain_hook.protocol.v1 import (
     DEFAULT_TIMEOUT_MS,
     HARNESS_TO_PROVIDER,
-    MAX_CONTROL_FRAME_BYTES,
     MAX_UDS_PATH_BYTES,
     PROTOCOL_VERSION,
     ProtocolError,
     build_hello_ok,
     decode_v1_frame,
-    format_v1_response,
     read_ndjson_frame,
     resolve_v1_event,
     v1_request_to_dsl_raw,
     write_ndjson_frame,
 )
+from captain_hook.types import HookSpec
 from captain_hook.worker.runtime import ProductRuntime
 from captain_hook.worker.v1 import V1WorkerServer
 

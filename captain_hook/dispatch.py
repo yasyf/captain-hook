@@ -828,8 +828,10 @@ def denies(envelope: Envelope | None) -> bool:
 
 
 def attributed(event: Event, raw: dict[str, Any], envelope: Envelope | None) -> Envelope | None:
-    from captain_hook.harness.registry import current_adapter
+    from captain_hook.harness.registry import current_adapter, current_provider
 
+    if current_provider() == "pi":
+        return envelope
     return current_adapter().attribute_envelope(event, raw, envelope)
 
 

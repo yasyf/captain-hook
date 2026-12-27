@@ -37,7 +37,6 @@ from captain_hook.events import (
 )
 from captain_hook.hook_lint import result_violations
 from captain_hook.prompt import Prompt
-from captain_hook.results import format_output
 from captain_hook.session import SessionStore
 from captain_hook.snapshots.client import RemoteSession
 from captain_hook.testing.session_cache import SessionCache
