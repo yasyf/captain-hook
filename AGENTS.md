@@ -27,6 +27,7 @@ captain-hook/
 ├── .claude-plugin/     # Marketplace manifest publishing this repo's skills as a Claude Code plugin
 ├── .cursor-plugin/     # Native Cursor plugin manifest pointing at bundled skills and Cursor hooks
 ├── hooks/              # Native Cursor hooks configuration (`cursor-hooks.json`)
+├── pi-plugin/          # pi frontend extension bridging pi events to the Protocol v1 worker
 ├── .superset/          # Superset devbox config for this repo
 ├── go.mod / go.sum     # Go module for capt-hookd and its daemon internals
 ├── hatch_build.py      # Hatchling build hook — regenerates the ast-grep language tables
