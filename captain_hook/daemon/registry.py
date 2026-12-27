@@ -252,11 +252,8 @@ def _roster_entry(path: Path) -> RosterEntry:
 
 def _roster_stamp(root: Path, scope: str | None = None) -> RosterStamp:
     resolved = plugins.plugin_scope() if scope is None else scope
-    paths = (
-        plugins.pi_settings_stack(root)
-        if resolved == "pi"
-        else (plugins.installed_plugins_path(), *plugins.settings_stack(root))
-    )
+    claude_paths = (plugins.installed_plugins_path(), *plugins.settings_stack(root))
+    paths = (*claude_paths, *plugins.pi_settings_stack(root)) if resolved == "pi" else claude_paths
     return tuple((path, _roster_entry(path)) for path in paths)
 
 
