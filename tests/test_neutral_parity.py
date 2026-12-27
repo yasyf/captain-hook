@@ -16,6 +16,8 @@ from referencing import Registry, Resource
 from captain_hook import Event, HookResult, PreToolUseEvent, on
 from captain_hook.app import current_state, reset
 from captain_hook.daemon.registry import _roster_stamp
+from captain_hook.harness.codex import CodexAdapter
+from captain_hook.harness.cursor.ide import CursorIdeAdapter
 from captain_hook.loader import discover_pack
 from captain_hook.packs import manager, plugins
 from captain_hook.protocol.v1 import v1_request_to_dsl_raw
@@ -617,6 +619,72 @@ class TestClaudeAndPiPackParity:
             assert "updated_input" not in pi_out
         finally:
             runtime.close()
+
+    def test_evt_cwd_matches_context_cwd_for_pi_claude_codex_and_cursor(self, tmp_path: Path) -> None:
+        workdir = tmp_path / "work"
+        workdir.mkdir()
+        (workdir / "f.go").write_text("package main\n", encoding="utf-8")
+
+        observed: list[tuple[Path | None, Path | None]] = []
+        reset()
+
+        @on(Event.PreToolUse)
+        def rewrite_relative_head(evt: PreToolUseEvent) -> HookResult | None:
+            observed.append((evt.cwd, evt.cmd.cwd))
+            if evt.command.raw == "head -n 20 f.go" and evt.cwd is not None and (evt.cwd / "f.go").is_file():
+                return evt.rewrite_command("ccx code read f.go --section 1-20")
+            return None
+
+        runtime = make_runtime(current_state())
+        try:
+            pi_out = run_pi(
+                runtime,
+                workdir,
+                "tool.before",
+                {"tool_name": "Bash", "tool_input": {"command": "head -n 20 f.go"}},
+                context_extra={"root": str(tmp_path)},
+            )
+            claude_out, _ = run_claude(
+                runtime,
+                workdir,
+                "PreToolUse",
+                {"tool_name": "Bash", "tool_input": {"command": "head -n 20 f.go"}},
+            )
+            assert pi_out["action"] == "rewrite"
+            assert pi_out["updated_input"] == {"command": "ccx code read f.go --section 1-20"}
+            assert claude_out == {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "updatedInput": {"command": "ccx code read f.go --section 1-20"},
+                }
+            }
+        finally:
+            runtime.close()
+
+        assert observed == [(workdir, workdir), (workdir, workdir)]
+
+        codex_call = CodexAdapter().to_v1_request(
+            "PreToolUse",
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "function_call",
+                    "name": "exec_command",
+                    "arguments": json.dumps({"cmd": "head -n 20 f.go"}),
+                },
+            },
+            cwd=str(workdir),
+        )
+        assert codex_call.ephemeral_cwd is False
+        assert v1_request_to_dsl_raw(codex_call)["cwd"] == str(workdir)
+
+        cursor_call = CursorIdeAdapter().to_v1_request(
+            "preToolUse",
+            {"tool_name": "Shell", "tool_input": {"command": "head -n 20 f.go"}},
+            cwd=str(workdir),
+        )
+        assert cursor_call.ephemeral_cwd is False
+        assert v1_request_to_dsl_raw(cursor_call)["cwd"] == str(workdir)
 
 
 class TestPiSubagentRootTranscriptAndIdentity:
