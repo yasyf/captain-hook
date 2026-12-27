@@ -498,9 +498,10 @@ def v1_request_to_dsl_raw(
         raw["agent_transcript_path"] = agent_transcript_path
     if isinstance(pm := ctx.get("permission_mode"), str) and pm:
         raw["permission_mode"] = pm
-    if isinstance(agent_id := ctx.get("agent_id"), str) and agent_id:
+    pi_env = ctx.get("env") if ctx.get("harness") == "pi" and isinstance(ctx.get("env"), Mapping) else {}
+    if isinstance(agent_id := ctx.get("agent_id") or pi_env.get("PI_AGENT_ID"), str) and agent_id:
         raw["agent_id"] = agent_id
-    if isinstance(agent_type := ctx.get("agent_type"), str) and agent_type:
+    if isinstance(agent_type := ctx.get("agent_type") or pi_env.get("PI_AGENT_TYPE"), str) and agent_type:
         raw["agent_type"] = agent_type
 
     match cast(str, msg["type"]):

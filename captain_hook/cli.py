@@ -352,7 +352,12 @@ def _prepare_event_dispatch(
             lazy_init = True
     should_derive_lane = provider == "claude" if derive_lane is None else derive_lane
     resolved_path, parent, in_lane = _resolve_transcript_paths(event, raw, derive_lane=should_derive_lane)
-    lane_root = (coordinator_transcript() if provider == "claude" else None) or (Path(parent) if in_lane and parent else None)
+    pi_parent = reqenv.getenv("PI_PARENT_SESSION_FILE") if provider == "pi" else None
+    lane_root = (
+        (coordinator_transcript() if provider == "claude" else None)
+        or (Path(parent) if in_lane and parent else None)
+        or (Path(os.path.expanduser(pi_parent)) if pi_parent else None)
+    )
     root_session = bool(parent) and not in_lane and not raw.get("agent_id") and provider == "claude"
     if root_session and event is Event.SessionStart and raw.get("source") == "startup" and parent:
         record_unborn(session_dir, parent)
