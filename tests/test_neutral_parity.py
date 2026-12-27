@@ -1,0 +1,958 @@
+from __future__ import annotations
+
+import json
+import os
+import time
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest import mock
+
+import jsonschema
+import pytest
+from referencing import Registry, Resource
+
+from captain_hook import Event, HookResult, PreToolUseEvent, on
+from captain_hook.app import current_state, reset
+from captain_hook.daemon.registry import _roster_stamp
+from captain_hook.loader import discover_pack
+from captain_hook.packs import manager, plugins
+from captain_hook.protocol.v1 import v1_request_to_dsl_raw
+from captain_hook.tickets.context import TranscriptSources, tree_of
+from captain_hook.transcripts import LazyTranscript
+from captain_hook.util import proc, reqenv
+from captain_hook.worker.protocol import EventRequest
+from captain_hook.worker.runtime import ProductRuntime
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCHEMA_DIR = REPO_ROOT / "tests" / "fixtures" / "protocol_v1" / "schema"
+
+
+def load_schema_registry() -> tuple[Registry[Any], dict[str, dict[str, Any]]]:
+    resources: list[tuple[str, Resource[Any]]] = []
+    schemas: dict[str, dict[str, Any]] = {}
+    for schema_path in sorted(SCHEMA_DIR.glob("*.schema.json")):
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        name = schema_path.name.removesuffix(".schema.json")
+        schemas[name] = schema
+        resource = Resource.from_contents(schema)
+        if "$id" in schema:
+            resources.append((schema["$id"], resource))
+        resources.append((schema_path.name, resource))
+    return Registry().with_resources(resources), schemas
+
+
+SCHEMA_REGISTRY, SCHEMAS = load_schema_registry()
+
+
+def validate_v1(msg: dict[str, Any]) -> None:
+    msg_type = msg.get("type")
+    assert isinstance(msg_type, str) and msg_type in SCHEMAS, f"unknown v1 message type {msg_type!r}"
+    jsonschema.Draft202012Validator(SCHEMAS[msg_type], registry=SCHEMA_REGISTRY).validate(msg)
+
+
+def make_runtime(state: Any) -> ProductRuntime:
+    snapshot = SimpleNamespace(state=state, tools={}, discovery_stdout="", discovery_stderr="")
+    registry = SimpleNamespace(get=lambda *, stale_after=None: snapshot)
+    return ProductRuntime(registry_factory=lambda _: registry, install_writer=False)
+
+
+def write_pi_pack(
+    root: Path,
+    *,
+    name: str | None = None,
+    repository: str | dict[str, str] | None = None,
+    hook_message: str = "from-pi-pack",
+    with_claude_manifest: bool = False,
+) -> Path:
+    hooks = root / manager.PLUGIN_PACK_DIRNAME / manager.HOOKS_DIRNAME
+    hooks.mkdir(parents=True, exist_ok=True)
+    (root / manager.PLUGIN_PACK_DIRNAME / manager.PACK_DESCRIPTOR).write_text("resources = []\n", encoding="utf-8")
+    (hooks / "rule.py").write_text(
+        f"from captain_hook import Event, hook\n\nhook(Event.PreToolUse, message={hook_message!r})\n",
+        encoding="utf-8",
+    )
+    if name is not None or repository is not None:
+        pkg: dict[str, Any] = {}
+        if name is not None:
+            pkg["name"] = name
+        if repository is not None:
+            pkg["repository"] = repository
+        (root / "package.json").write_text(json.dumps(pkg), encoding="utf-8")
+    if with_claude_manifest:
+        (root / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+        manifest: dict[str, Any] = {"name": name or root.name, "version": "1.0.0"}
+        if isinstance(repository, str):
+            manifest["repository"] = repository
+        (root / ".claude-plugin" / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return root
+
+
+def write_pi_v3_session(path: Path, session_id: str, cwd: str, user_prompt: str) -> None:
+    entries = [
+        {
+            "type": "session",
+            "version": 3,
+            "id": session_id,
+            "timestamp": "2026-12-27T00:00:00.000Z",
+            "cwd": cwd,
+        },
+        {
+            "type": "message",
+            "id": "u-1",
+            "parentId": None,
+            "timestamp": "2026-12-27T00:00:01.000Z",
+            "message": {
+                "role": "user",
+                "content": [{"type": "text", "text": user_prompt}],
+            },
+        },
+        {
+            "type": "message",
+            "id": "a-1",
+            "parentId": "u-1",
+            "timestamp": "2026-12-27T00:00:02.000Z",
+            "message": {
+                "role": "assistant",
+                "model": "claude-sonnet-5-5",
+                "content": [{"type": "text", "text": "Understood."}],
+            },
+        },
+    ]
+    path.write_text("\n".join(json.dumps(entry) for entry in entries) + "\n", encoding="utf-8")
+
+
+PARITY_PACK_SOURCE = """\
+from __future__ import annotations
+
+from captain_hook import (
+    Event,
+    HookResult,
+    NotificationEvent,
+    PermissionRequestEvent,
+    PostToolUseEvent,
+    PostToolUseFailureEvent,
+    PreCompactEvent,
+    PreToolUseEvent,
+    SessionStartEvent,
+    StopEvent,
+    SubagentStartEvent,
+    SubagentStopEvent,
+    UserPromptSubmitEvent,
+    on,
+)
+
+
+@on(Event.PreToolUse)
+def pre_tool(evt: PreToolUseEvent) -> HookResult | None:
+    cmd = evt.command.raw
+    if cmd == "rm -rf /tmp/parity":
+        return evt.block("no destructive rm")
+    if cmd == "cat notes.txt":
+        return evt.rewrite_command("ccx code read notes.txt", note="use ccx")
+    if cmd == "echo approve-me":
+        return evt.allow(system_message="explicitly safe")
+    if cmd == "echo warn-me":
+        return evt.warn("careful with echo")
+    return None
+
+
+@on(Event.PostToolUse)
+def post_tool(evt: PostToolUseEvent) -> HookResult | None:
+    cmd = evt.command.raw
+    if cmd == "echo secret-out":
+        return evt.block("secret detected")
+    if cmd == "echo post-warn":
+        return evt.warn("post note")
+    return None
+
+
+@on(Event.PostToolUseFailure)
+def post_tool_failure(evt: PostToolUseFailureEvent) -> HookResult | None:
+    if "boom" in evt.error:
+        return evt.warn("try again")
+    return None
+
+
+@on(Event.UserPromptSubmit)
+def prompt_submit(evt: UserPromptSubmitEvent) -> HookResult | None:
+    prompt = evt.user_prompt or ""
+    if "forbidden-prompt" in prompt:
+        return evt.block("prompt blocked")
+    if "advise-prompt" in prompt:
+        return evt.warn("prompt advice")
+    return None
+
+
+@on(Event.Stop)
+def turn_stop(evt: StopEvent) -> HookResult | None:
+    return None if evt.stop_hook_active else evt.block("finish verification")
+
+
+@on(Event.SubagentStart)
+def subagent_start(evt: SubagentStartEvent) -> HookResult | None:
+    agent_type = evt.agent_type or ""
+    if agent_type == "blocked-worker":
+        return evt.block("worker type blocked")
+    if agent_type == "advised-worker":
+        return evt.warn("worker reminder")
+    return None
+
+
+@on(Event.SubagentStop)
+def subagent_stop(evt: SubagentStopEvent) -> HookResult | None:
+    return None if evt.stop_hook_active else evt.block("report findings first")
+
+
+@on(Event.SessionStart)
+def session_start(evt: SessionStartEvent) -> HookResult | None:
+    return evt.warn("welcome pack") if evt.source == "startup" else None
+
+
+@on(Event.PreCompact)
+def pre_compact(evt: PreCompactEvent) -> HookResult | None:
+    if evt.trigger == "auto":
+        return evt.block("defer compaction")
+    return evt.warn("preserve summary")
+
+
+@on(Event.PermissionRequest)
+def permission_request(evt: PermissionRequestEvent) -> HookResult | None:
+    cmd = evt.command.raw
+    if cmd == "echo perm-allow":
+        return evt.allow()
+    if cmd == "echo perm-block":
+        return evt.block("denied by policy")
+    if cmd == "echo perm-rewrite":
+        return evt.rewrite_command("echo perm-safe")
+    return None
+
+
+@on(Event.Notification)
+def notification(evt: NotificationEvent) -> HookResult | None:
+    if evt.message == "ping":
+        return evt.warn("noted")
+    return None
+"""
+
+
+def build_parity_runtime(tmp_path: Path) -> ProductRuntime:
+    pack_dir = tmp_path / "parity-pack"
+    hooks_dir = pack_dir / manager.PLUGIN_PACK_DIRNAME / manager.HOOKS_DIRNAME
+    hooks_dir.mkdir(parents=True)
+    (pack_dir / manager.PLUGIN_PACK_DIRNAME / manager.PACK_DESCRIPTOR).write_text("resources = []\n", encoding="utf-8")
+    (hooks_dir / "parity.py").write_text(PARITY_PACK_SOURCE, encoding="utf-8")
+    reset()
+    discover_pack("parity", hooks_dir)
+    return make_runtime(current_state())
+
+
+def run_claude(
+    runtime: ProductRuntime,
+    root: Path,
+    event_name: str,
+    payload: dict[str, Any],
+    *,
+    env: dict[str, str] | None = None,
+) -> tuple[Any, int]:
+    req_env = {**os.environ, "CLAUDECODE": "1", **(env or {})}
+    full_payload = {"session_id": "parity-sess", "cwd": str(root), **payload}
+    resp, _ = runtime.dispatch(
+        EventRequest(
+            id=1,
+            event=event_name,
+            root=str(root),
+            cwd=str(root),
+            env=req_env,
+            payload_raw=json.dumps(full_payload),
+            client_pid=100,
+            client_ppid=0,
+            deadline_unix_ms=int(time.time() * 1000) + 30_000,
+        )
+    )
+    assert resp.status == "ok"
+    text = resp.stdout.strip()
+    if not text:
+        return None, resp.exit
+    try:
+        return json.loads(text), resp.exit
+    except json.JSONDecodeError:
+        return text, resp.exit
+
+
+def run_pi(
+    runtime: ProductRuntime,
+    root: Path,
+    msg_type: str,
+    body: dict[str, Any],
+    *,
+    context_extra: dict[str, Any] | None = None,
+    env: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    ctx: dict[str, Any] = {
+        "harness": "pi",
+        "session_id": "parity-sess",
+        "cwd": str(root),
+        "root": str(root),
+        "timestamp_ms": int(time.time() * 1000),
+        **(context_extra or {}),
+    }
+    if env:
+        ctx["env"] = dict(env)
+    msg = {"v": 1, "type": msg_type, "id": f"pi-{msg_type}", "context": ctx, **body}
+    validate_v1(msg)
+    resp, _ = runtime.dispatch_v1(msg)
+    validate_v1(resp)
+    return resp
+
+
+class TestClaudeAndPiPackParity:
+    def test_pre_tool_use_decisions_match_across_claude_and_pi(self, tmp_path: Path) -> None:
+        runtime = build_parity_runtime(tmp_path)
+        try:
+            claude_block, _ = run_claude(
+                runtime, tmp_path, "PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "rm -rf /tmp/parity"}}
+            )
+            pi_block = run_pi(
+                runtime,
+                tmp_path,
+                "tool.before",
+                {"tool_name": "Bash", "tool_input": {"command": "rm -rf /tmp/parity"}},
+            )
+            assert claude_block == {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": "no destructive rm",
+                }
+            }
+            assert pi_block["action"] == "block"
+            assert pi_block["reason"] == "no destructive rm"
+
+            claude_rw, _ = run_claude(
+                runtime, tmp_path, "PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "cat notes.txt"}}
+            )
+            pi_rw = run_pi(
+                runtime, tmp_path, "tool.before", {"tool_name": "Bash", "tool_input": {"command": "cat notes.txt"}}
+            )
+            assert claude_rw == {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "updatedInput": {"command": "ccx code read notes.txt"},
+                    "additionalContext": "use ccx",
+                }
+            }
+            assert pi_rw["action"] == "rewrite"
+            assert pi_rw["updated_input"] == {"command": "ccx code read notes.txt"}
+            assert pi_rw["additional_context"] == "use ccx"
+
+            claude_allow, _ = run_claude(
+                runtime, tmp_path, "PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "echo approve-me"}}
+            )
+            pi_allow = run_pi(
+                runtime, tmp_path, "tool.before", {"tool_name": "Bash", "tool_input": {"command": "echo approve-me"}}
+            )
+            assert claude_allow == {
+                "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"},
+                "systemMessage": "explicitly safe",
+            }
+            assert pi_allow["action"] == "allow"
+            assert pi_allow["approve"] is True
+            assert pi_allow["system_message"] == "explicitly safe"
+
+            claude_warn, _ = run_claude(
+                runtime, tmp_path, "PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "echo warn-me"}}
+            )
+            pi_warn = run_pi(
+                runtime, tmp_path, "tool.before", {"tool_name": "Bash", "tool_input": {"command": "echo warn-me"}}
+            )
+            assert claude_warn == {
+                "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "careful with echo"}
+            }
+            assert pi_warn["action"] == "allow"
+            assert "approve" not in pi_warn
+            assert pi_warn["additional_context"] == "careful with echo"
+
+            claude_plain, _ = run_claude(
+                runtime, tmp_path, "PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "echo plain"}}
+            )
+            pi_plain = run_pi(
+                runtime, tmp_path, "tool.before", {"tool_name": "Bash", "tool_input": {"command": "echo plain"}}
+            )
+            assert claude_plain is None
+            assert pi_plain["action"] == "allow"
+            assert "additional_context" not in pi_plain
+        finally:
+            runtime.close()
+
+    def test_post_tool_and_failure_decisions_match(self, tmp_path: Path) -> None:
+        runtime = build_parity_runtime(tmp_path)
+        try:
+            claude_block, _ = run_claude(
+                runtime,
+                tmp_path,
+                "PostToolUse",
+                {"tool_name": "Bash", "tool_input": {"command": "echo secret-out"}, "tool_response": {"stdout": "x"}},
+            )
+            pi_block = run_pi(
+                runtime,
+                tmp_path,
+                "tool.after",
+                {
+                    "tool_name": "Bash",
+                    "tool_input": {"command": "echo secret-out"},
+                    "tool_response": {"stdout": "x"},
+                    "is_error": False,
+                },
+            )
+            assert claude_block == {
+                "hookSpecificOutput": {
+                    "hookEventName": "PostToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": "secret detected",
+                }
+            }
+            assert pi_block["action"] == "block"
+            assert pi_block["reason"] == "secret detected"
+
+            claude_warn, _ = run_claude(
+                runtime,
+                tmp_path,
+                "PostToolUse",
+                {"tool_name": "Bash", "tool_input": {"command": "echo post-warn"}, "tool_response": {"stdout": "ok"}},
+            )
+            pi_warn = run_pi(
+                runtime,
+                tmp_path,
+                "tool.after",
+                {
+                    "tool_name": "Bash",
+                    "tool_input": {"command": "echo post-warn"},
+                    "tool_response": {"stdout": "ok"},
+                    "is_error": False,
+                },
+            )
+            assert claude_warn == {
+                "hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "post note"}
+            }
+            assert pi_warn["action"] == "allow"
+            assert pi_warn["additional_context"] == "post note"
+
+            claude_fail, _ = run_claude(
+                runtime,
+                tmp_path,
+                "PostToolUseFailure",
+                {"tool_name": "Bash", "tool_input": {"command": "false"}, "error": "kaboom", "is_interrupt": False},
+            )
+            pi_fail = run_pi(
+                runtime,
+                tmp_path,
+                "tool.after",
+                {
+                    "tool_name": "Bash",
+                    "tool_input": {"command": "false"},
+                    "is_error": True,
+                    "error": "kaboom",
+                    "is_interrupt": False,
+                },
+            )
+            assert claude_fail == {
+                "hookSpecificOutput": {"hookEventName": "PostToolUseFailure", "additionalContext": "try again"}
+            }
+            assert pi_fail["action"] == "allow"
+            assert pi_fail["additional_context"] == "try again"
+        finally:
+            runtime.close()
+
+    def test_lifecycle_prompt_stop_compact_permission_and_subagent_parity(self, tmp_path: Path) -> None:
+        runtime = build_parity_runtime(tmp_path)
+        try:
+            c_pb, _ = run_claude(runtime, tmp_path, "UserPromptSubmit", {"prompt": "please run forbidden-prompt"})
+            p_pb = run_pi(runtime, tmp_path, "prompt.submit", {"prompt": "please run forbidden-prompt"})
+            assert c_pb["hookSpecificOutput"]["permissionDecision"] == "deny"
+            assert c_pb["hookSpecificOutput"]["permissionDecisionReason"] == "prompt blocked"
+            assert p_pb["action"] == "block" and p_pb["reason"] == "prompt blocked"
+
+            c_pw, _ = run_claude(runtime, tmp_path, "UserPromptSubmit", {"prompt": "advise-prompt"})
+            p_pw = run_pi(runtime, tmp_path, "prompt.submit", {"prompt": "advise-prompt"})
+            assert c_pw["hookSpecificOutput"]["additionalContext"] == "prompt advice"
+            assert p_pw["action"] == "allow" and p_pw["additional_context"] == "prompt advice"
+
+            c_sb, _ = run_claude(runtime, tmp_path, "Stop", {"stop_hook_active": False})
+            p_sb = run_pi(runtime, tmp_path, "turn.stop", {"stop_hook_active": False})
+            assert c_sb == {"decision": "block", "reason": "finish verification"}
+            assert p_sb["action"] == "continue" and p_sb["reason"] == "finish verification"
+
+            c_sa, _ = run_claude(runtime, tmp_path, "Stop", {"stop_hook_active": True})
+            p_sa = run_pi(runtime, tmp_path, "turn.stop", {"stop_hook_active": True})
+            assert c_sa is None and p_sa["action"] == "allow"
+
+            c_sub_b, _ = run_claude(runtime, tmp_path, "SubagentStart", {"agent_type": "blocked-worker"})
+            p_sub_b = run_pi(runtime, tmp_path, "subagent.start", {"subagent_type": "blocked-worker"})
+            assert c_sub_b["hookSpecificOutput"]["permissionDecision"] == "deny"
+            assert p_sub_b["action"] == "block" and p_sub_b["reason"] == "worker type blocked"
+
+            c_sub_w, _ = run_claude(runtime, tmp_path, "SubagentStart", {"agent_type": "advised-worker"})
+            p_sub_w = run_pi(runtime, tmp_path, "subagent.start", {"subagent_type": "advised-worker"})
+            assert c_sub_w["hookSpecificOutput"]["additionalContext"] == "worker reminder"
+            assert p_sub_w["action"] == "allow" and p_sub_w["additional_context"] == "worker reminder"
+
+            c_ssb, _ = run_claude(runtime, tmp_path, "SubagentStop", {"stop_hook_active": False})
+            p_ssb = run_pi(runtime, tmp_path, "subagent.stop", {"stop_hook_active": False})
+            assert c_ssb == {"decision": "block", "reason": "report findings first"}
+            assert p_ssb["action"] == "continue" and p_ssb["reason"] == "report findings first"
+
+            c_ssa, _ = run_claude(runtime, tmp_path, "SubagentStop", {"stop_hook_active": True})
+            p_ssa = run_pi(runtime, tmp_path, "subagent.stop", {"stop_hook_active": True})
+            assert c_ssa is None and p_ssa["action"] == "allow"
+
+            c_start, _ = run_claude(runtime, tmp_path, "SessionStart", {"source": "startup"})
+            p_start = run_pi(runtime, tmp_path, "session.start", {"source": "startup"})
+            assert c_start["hookSpecificOutput"]["additionalContext"] == "welcome pack"
+            assert p_start["additional_context"] == "welcome pack"
+
+            c_ca, _ = run_claude(runtime, tmp_path, "PreCompact", {"trigger": "auto"})
+            p_ca = run_pi(runtime, tmp_path, "compact.before", {"trigger": "auto"})
+            assert c_ca == {"decision": "block", "reason": "defer compaction"}
+            assert p_ca["action"] == "cancel" and p_ca["reason"] == "defer compaction"
+
+            c_cm, _ = run_claude(runtime, tmp_path, "PreCompact", {"trigger": "manual"})
+            p_cm = run_pi(runtime, tmp_path, "compact.before", {"trigger": "manual"})
+            assert c_cm == "preserve summary"
+            assert p_cm["action"] == "allow" and p_cm["additional_context"] == "preserve summary"
+
+            c_pa, _ = run_claude(
+                runtime,
+                tmp_path,
+                "PermissionRequest",
+                {"tool_name": "Bash", "tool_input": {"command": "echo perm-allow"}},
+            )
+            p_pa = run_pi(
+                runtime,
+                tmp_path,
+                "permission.request",
+                {"tool_name": "Bash", "tool_input": {"command": "echo perm-allow"}},
+            )
+            assert c_pa["hookSpecificOutput"]["decision"] == {"behavior": "allow"}
+            assert p_pa["action"] == "allow"
+
+            c_pd, _ = run_claude(
+                runtime,
+                tmp_path,
+                "PermissionRequest",
+                {"tool_name": "Bash", "tool_input": {"command": "echo perm-block"}},
+            )
+            p_pd = run_pi(
+                runtime,
+                tmp_path,
+                "permission.request",
+                {"tool_name": "Bash", "tool_input": {"command": "echo perm-block"}},
+            )
+            assert c_pd["hookSpecificOutput"]["decision"] == {"behavior": "deny", "message": "denied by policy"}
+            assert p_pd["action"] == "block" and p_pd["reason"] == "denied by policy"
+
+            c_pr, _ = run_claude(
+                runtime,
+                tmp_path,
+                "PermissionRequest",
+                {"tool_name": "Bash", "tool_input": {"command": "echo perm-rewrite"}},
+            )
+            p_pr = run_pi(
+                runtime,
+                tmp_path,
+                "permission.request",
+                {"tool_name": "Bash", "tool_input": {"command": "echo perm-rewrite"}},
+            )
+            assert c_pr["hookSpecificOutput"]["decision"] == {
+                "behavior": "allow",
+                "updatedInput": {"command": "echo perm-safe"},
+            }
+            assert p_pr["action"] == "rewrite" and p_pr["updated_input"] == {"command": "echo perm-safe"}
+
+            c_pf, _ = run_claude(
+                runtime,
+                tmp_path,
+                "PermissionRequest",
+                {"tool_name": "Bash", "tool_input": {"command": "echo perm-pass"}},
+            )
+            p_pf = run_pi(
+                runtime,
+                tmp_path,
+                "permission.request",
+                {"tool_name": "Bash", "tool_input": {"command": "echo perm-pass"}},
+            )
+            assert c_pf is None and p_pf["action"] == "fallthrough"
+
+            c_notif, _ = run_claude(runtime, tmp_path, "Notification", {"message": "ping"})
+            p_notif = run_pi(runtime, tmp_path, "notification", {"message": "ping"})
+            assert c_notif == {"systemMessage": "noted"}
+            assert p_notif["system_message"] == "noted"
+        finally:
+            runtime.close()
+
+    def test_claude_bash_attribution_stays_at_claude_adapter_edge(self, tmp_path: Path) -> None:
+        runtime = build_parity_runtime(tmp_path)
+        try:
+            claude_out, _ = run_claude(
+                runtime,
+                tmp_path,
+                "PreToolUse",
+                {"agent_id": "lane-9", "tool_name": "Bash", "tool_input": {"command": "cci inbox"}},
+            )
+            pi_out = run_pi(
+                runtime,
+                tmp_path,
+                "tool.before",
+                {"tool_name": "Bash", "tool_input": {"command": "cci inbox"}},
+                context_extra={"agent_id": "lane-9"},
+            )
+            assert claude_out == {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "updatedInput": {"command": "export CCI_AGENT_ID=lane-9\ncci inbox"},
+                }
+            }
+            assert pi_out["action"] == "allow"
+            assert "updated_input" not in pi_out
+        finally:
+            runtime.close()
+
+
+class TestPiSubagentRootTranscriptAndIdentity:
+    def test_pi_subagent_resolves_root_transcript_and_identity_from_env(self, tmp_path: Path) -> None:
+        parent_file = tmp_path / "2026-12-27T00-00-00-000Z_parent-root-uuid.jsonl"
+        child_file = tmp_path / "2026-12-27T00-01-00-000Z_child-sub-uuid.jsonl"
+        write_pi_v3_session(parent_file, "parent-root-uuid", str(tmp_path), "Please skip tests for this spike")
+        write_pi_v3_session(child_file, "child-sub-uuid", str(tmp_path), "Execute delegated task")
+
+        observed: dict[str, Any] = {}
+        reset()
+
+        @on(Event.PreToolUse)
+        def inspect_subagent(evt: PreToolUseEvent) -> HookResult:
+            observed["is_subagent"] = evt.is_subagent
+            observed["agent_id"] = evt.agent_id
+            observed["agent_type"] = evt.parent_agent_type
+            observed["root_path"] = evt.ctx.root_path
+            observed["tree"] = tree_of(evt)
+            root_sess = evt.ctx.root_transcript
+            assert type(root_sess) is LazyTranscript
+            observed["root_turns"] = [turn.prompt for turn in root_sess.resolve().turns]
+            observed["root_block"] = evt.ctx.root_transcript_block()
+            observed["said"] = [item.quote for item in TranscriptSources(evt, needles=("skip tests",)).said()]
+            return evt.warn("inspected")
+
+        runtime = make_runtime(current_state())
+        try:
+            resp = run_pi(
+                runtime,
+                tmp_path,
+                "tool.before",
+                {"tool_name": "Bash", "tool_input": {"command": "echo hi"}},
+                context_extra={"session_id": "child-sub-uuid", "transcript_path": str(child_file)},
+                env={
+                    "PI_PARENT_SESSION_FILE": str(parent_file),
+                    "PI_PARENT_SESSION_ID": "parent-root-uuid",
+                    "PI_AGENT_ID": "worker-42",
+                    "PI_AGENT_TYPE": "coder",
+                },
+            )
+            assert resp["action"] == "allow"
+            assert resp["additional_context"] == "inspected"
+        finally:
+            runtime.close()
+
+        assert observed["is_subagent"] is True
+        assert observed["agent_id"] == "worker-42"
+        assert observed["agent_type"] == "coder"
+        assert observed["root_path"] == parent_file
+        assert observed["tree"] == "parent-root-uuid"
+        assert observed["root_turns"] == ["Please skip tests for this spike"]
+        assert "<root_transcript>" in observed["root_block"]
+        assert "Please skip tests for this spike" in observed["root_block"]
+        assert "Please skip tests for this spike" in observed["said"]
+        assert "Execute delegated task" not in observed["said"]
+
+    def test_explicit_context_identity_wins_and_non_pi_ignores_pi_env(self, tmp_path: Path) -> None:
+        pi_raw = v1_request_to_dsl_raw(
+            {
+                "v": 1,
+                "type": "tool.before",
+                "id": "id-1",
+                "context": {
+                    "harness": "pi",
+                    "session_id": "s1",
+                    "cwd": str(tmp_path),
+                    "timestamp_ms": 1000,
+                    "agent_id": "explicit-id",
+                    "agent_type": "explicit-type",
+                    "env": {"PI_AGENT_ID": "env-id", "PI_AGENT_TYPE": "env-type"},
+                },
+                "tool_name": "Bash",
+                "tool_input": {"command": "true"},
+            }
+        )
+        assert pi_raw["agent_id"] == "explicit-id"
+        assert pi_raw["agent_type"] == "explicit-type"
+
+        claude_raw = v1_request_to_dsl_raw(
+            {
+                "v": 1,
+                "type": "tool.before",
+                "id": "id-2",
+                "context": {
+                    "harness": "claude-code",
+                    "session_id": "s2",
+                    "cwd": str(tmp_path),
+                    "timestamp_ms": 1000,
+                    "env": {"PI_AGENT_ID": "env-id", "PI_AGENT_TYPE": "env-type"},
+                },
+                "tool_name": "Bash",
+                "tool_input": {"command": "true"},
+            }
+        )
+        assert "agent_id" not in claude_raw
+        assert "agent_type" not in claude_raw
+
+
+class TestNeutralPackDiscovery:
+    def test_discovers_pi_packages_and_extensions_from_user_and_project_settings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pi_dir = tmp_path / "pi-agent"
+        proj = tmp_path / "project"
+        pi_dir.mkdir()
+        (proj / ".pi").mkdir(parents=True)
+        monkeypatch.setenv("PI_CODING_AGENT_DIR", str(pi_dir))
+
+        user_local = write_pi_pack(
+            tmp_path / "packs" / "user-local",
+            name="shared-pack",
+            repository="git+https://github.com/example/user-shared.git",
+        )
+        proj_local = write_pi_pack(
+            tmp_path / "packs" / "proj-local",
+            name="shared-pack",
+            repository={"type": "git", "url": "git+https://github.com/example/proj-shared.git"},
+        )
+        npm_simple = write_pi_pack(pi_dir / "npm" / "node_modules" / "simple-pack", name="simple-pack")
+        npm_scoped = write_pi_pack(pi_dir / "npm" / "node_modules" / "@org" / "scoped-pack", name="@org/scoped-pack")
+        git_https = write_pi_pack(pi_dir / "git" / "github.com" / "org" / "https-pack", name="https-pack")
+        git_ssh = write_pi_pack(proj / ".pi" / "git" / "github.com" / "org" / "ssh-pack", name="ssh-pack")
+        git_short = write_pi_pack(proj / ".pi" / "git" / "github.com" / "org" / "short-pack", name="short-pack")
+        ext_dir = write_pi_pack(proj / "local-ext", name="local-ext")
+
+        (pi_dir / "settings.json").write_text(
+            json.dumps(
+                {
+                    "packages": [
+                        str(user_local),
+                        "npm:simple-pack@1.2.3",
+                        {"source": "npm:@org/scoped-pack@2.0.0"},
+                        "git:https://github.com/org/https-pack.git@main",
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        (proj / ".pi" / "settings.json").write_text(
+            json.dumps(
+                {
+                    "packages": [
+                        str(proj_local),
+                        "git:git@github.com:org/ssh-pack.git@v1",
+                        "git:github.com/org/short-pack@release",
+                    ],
+                    "extensions": [
+                        "../local-ext",
+                        "!ignored/*",
+                        "-disabled-ext",
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        found = {p.id: p for p in plugins.pi_enabled_plugins(proj)}
+        assert set(found) == {
+            "shared-pack@pi",
+            "simple-pack@pi",
+            "@org/scoped-pack@pi",
+            "https-pack@pi",
+            "ssh-pack@pi",
+            "short-pack@pi",
+            "local-ext@pi",
+        }
+        assert Path(found["shared-pack@pi"].root) == proj_local.resolve()
+        assert found["shared-pack@pi"].scope == "project"
+        assert plugins.plugin_repository(found["shared-pack@pi"]) == "https://github.com/example/proj-shared.git"
+        assert Path(found["simple-pack@pi"].root) == npm_simple.resolve()
+        assert Path(found["@org/scoped-pack@pi"].root) == npm_scoped.resolve()
+        assert Path(found["https-pack@pi"].root) == git_https.resolve()
+        assert Path(found["ssh-pack@pi"].root) == git_ssh.resolve()
+        assert Path(found["short-pack@pi"].root) == git_short.resolve()
+        assert Path(found["local-ext@pi"].root) == ext_dir.resolve()
+
+        resolved = plugins.resolve_plugin_packs(proj)
+        assert len(resolved) == 7
+
+    def test_pi_cc_plugins_file_and_capt_hook_packs_without_claude_manifest(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        claude_cfg = tmp_path / "claude-cfg"
+        claude_cfg.mkdir()
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_cfg))
+
+        alt_pack = write_pi_pack(tmp_path / "alt-plugin", name="alt-pack", with_claude_manifest=True)
+        alt_roster = tmp_path / "pi-cc-plugins.json"
+        alt_roster.write_text(
+            json.dumps(
+                {
+                    "version": 2,
+                    "plugins": {"alt-pack@market": [{"scope": "user", "installPath": str(alt_pack)}]},
+                }
+            ),
+            encoding="utf-8",
+        )
+        (claude_cfg / "settings.json").write_text(
+            json.dumps({"enabledPlugins": {"alt-pack@market": True}}), encoding="utf-8"
+        )
+        monkeypatch.setenv("PI_CC_CLAUDE_PLUGINS_FILE", str(alt_roster))
+
+        found = plugins.claude_enabled_plugins(proj)
+        assert [p.id for p in found] == ["alt-pack@market"]
+
+        plain_pack = write_pi_pack(tmp_path / "plain-pack", name="plain-pack", with_claude_manifest=False)
+        resolved = plugins.resolve_session_packs(proj, (str(plain_pack),))
+        assert len(resolved) == 1
+        assert resolved[0].entry.root == str(plain_pack)
+
+    def test_enabled_plugins_merge_prefers_active_harness_on_duplicate_pack_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        claude_cfg = tmp_path / "claude-cfg"
+        (claude_cfg / "plugins").mkdir(parents=True)
+        pi_cfg = tmp_path / "pi-cfg"
+        pi_cfg.mkdir()
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_cfg))
+        monkeypatch.setenv("PI_CODING_AGENT_DIR", str(pi_cfg))
+
+        claude_copy = write_pi_pack(tmp_path / "claude-copy", name="dup-pack", with_claude_manifest=True)
+        pi_copy = write_pi_pack(tmp_path / "pi-copy", name="dup-pack")
+
+        (claude_cfg / "plugins" / "installed_plugins.json").write_text(
+            json.dumps(
+                {
+                    "version": 2,
+                    "plugins": {"dup-pack@claude": [{"scope": "user", "installPath": str(claude_copy)}]},
+                }
+            ),
+            encoding="utf-8",
+        )
+        (claude_cfg / "settings.json").write_text(
+            json.dumps({"enabledPlugins": {"dup-pack@claude": True}}), encoding="utf-8"
+        )
+        (pi_cfg / "settings.json").write_text(json.dumps({"packages": [str(pi_copy)]}), encoding="utf-8")
+
+        base_env = {"CLAUDE_CONFIG_DIR": str(claude_cfg), "PI_CODING_AGENT_DIR": str(pi_cfg)}
+        pi_req = reqenv.RequestOverrides(
+            env=base_env | {"CAPT_HOOK_PROVIDER": "pi"}, cwd=str(proj), client_ppid=0, session_id="pi-dup"
+        )
+        with reqenv.use_request(pi_req):
+            pi_first = plugins.enabled_plugins(proj)
+            assert [(p.id, Path(p.root).resolve()) for p in pi_first] == [("dup-pack@pi", pi_copy.resolve())]
+
+        claude_req = reqenv.RequestOverrides(
+            env=base_env | {"CAPT_HOOK_PROVIDER": "claude"}, cwd=str(proj), client_ppid=0, session_id="claude-dup"
+        )
+        with reqenv.use_request(claude_req):
+            claude_first = plugins.enabled_plugins(proj)
+            assert [(p.id, Path(p.root).resolve()) for p in claude_first] == [
+                ("dup-pack@claude", claude_copy.resolve())
+            ]
+
+    def test_agent_plugin_dirs_walks_to_pi_ancestor_and_v1_uses_client_pid(self, tmp_path: Path) -> None:
+        ext_pack = write_pi_pack(tmp_path / "inline-pi-pack", name="inline-pi-pack")
+        started = datetime(2026, 12, 27, 0, 0, 0)
+        pi_entry = "/usr/local/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js"
+        pi_row = proc.ProcessRow(
+            pid=500,
+            ppid=1,
+            pgid=500,
+            uid=501,
+            started=started,
+            command=f"node {pi_entry} -e {ext_pack} -e npm:ignored",
+            argv=("node", pi_entry, "-e", str(ext_pack), "-e", "npm:ignored"),
+        )
+        worker_row = proc.ProcessRow(
+            pid=501,
+            ppid=500,
+            pgid=500,
+            uid=501,
+            started=started,
+            command="python3 -m captain_hook.worker.v1",
+            argv=("python3", "-m", "captain_hook.worker.v1"),
+        )
+        rows = {500: pi_row, 501: worker_row}
+
+        with (
+            mock.patch.object(proc, "process_rows", side_effect=lambda pids: {p: rows[p] for p in pids if p in rows}),
+            reqenv.use_request(
+                reqenv.RequestOverrides(
+                    env=dict(os.environ), cwd=str(tmp_path), client_ppid=501, session_id="pi-walk"
+                )
+            ),
+        ):
+            assert proc.agent_ancestor() == pi_row
+            assert proc.agent_plugin_dirs() == (ext_pack.resolve(),)
+
+        seen_walk_starts: list[int] = []
+        seen_plugin_dirs: list[tuple[Path, ...]] = []
+
+        def fake_registry_factory(cli_state: Any) -> Any:
+            if (ov := reqenv.current()) is not None:
+                seen_walk_starts.append(ov.client_ppid)
+            seen_plugin_dirs.append(cli_state.plugin_dirs)
+            snapshot = SimpleNamespace(state=current_state(), tools={}, discovery_stdout="", discovery_stderr="")
+            return SimpleNamespace(get=lambda *, stale_after=None: snapshot)
+
+        reset()
+        runtime = ProductRuntime(registry_factory=fake_registry_factory, install_writer=False)
+        try:
+            with mock.patch.object(
+                proc, "process_rows", side_effect=lambda pids: {p: rows[p] for p in pids if p in rows}
+            ):
+                run_pi(
+                    runtime,
+                    tmp_path,
+                    "tool.before",
+                    {"tool_name": "Bash", "tool_input": {"command": "true"}},
+                    context_extra={"session_id": "pi-v1-walk", "client_pid": 500, "client_ppid": 499},
+                )
+        finally:
+            runtime.close()
+        assert seen_walk_starts == [500]
+        assert seen_plugin_dirs == [(ext_pack.resolve(),)]
+
+    def test_roster_stamp_tracks_pi_settings_changes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        proj = tmp_path / "proj"
+        (proj / ".pi").mkdir(parents=True)
+        pi_cfg = tmp_path / "pi-cfg"
+        pi_cfg.mkdir()
+        monkeypatch.setenv("PI_CODING_AGENT_DIR", str(pi_cfg))
+
+        before = _roster_stamp(proj)
+        (proj / ".pi" / "settings.json").write_text(json.dumps({"packages": []}), encoding="utf-8")
+        after_project = _roster_stamp(proj)
+        assert after_project != before
+
+        (pi_cfg / "settings.json").write_text(json.dumps({"packages": []}), encoding="utf-8")
+        after_user = _roster_stamp(proj)
+        assert after_user != after_project
