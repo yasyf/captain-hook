@@ -1,9 +1,9 @@
 """Discovery of the pack shipped on each enabled plugin or package of a project.
 
 A pack-shipping plugin or pi package carries its pack at the fixed path ``capt-hook/{pack.toml, hooks/}``
-under its root; the dispatcher loads every enabled plugin or package whose root ships one. Claude Code's
-roster is read from ``installed_plugins.json`` (or ``PI_CC_CLAUDE_PLUGINS_FILE``) and its settings stack;
-pi's packages and local extension directories are read from the user and project ``settings.json`` files.
+under its root; the dispatcher loads every enabled plugin or package whose root ships one. Discovery is
+scoped per harness: Claude Code sessions read ``installed_plugins.json`` and the Claude settings stack,
+while pi sessions read pi's user and project ``settings.json`` files.
 
 Pack load is all-or-nothing: a plugin advertising ``capt-hook/`` with a missing descriptor or hooks
 dir raises rather than silently dropping guards. One plugin id may be installed at several scopes; the
@@ -19,6 +19,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from typing import Literal
 
 from loguru import logger
 
@@ -51,8 +52,6 @@ class EnabledPlugin:
 
 
 def installed_plugins_path() -> Path:
-    if explicit := reqenv.getenv("PI_CC_CLAUDE_PLUGINS_FILE"):
-        return Path(os.path.expanduser(explicit))
     return resolve_claude_config_dir() / "plugins" / "installed_plugins.json"
 
 
@@ -285,31 +284,14 @@ def pi_enabled_plugins(root: Path) -> tuple[EnabledPlugin, ...]:
     return tuple(by_id[pid] for pid in sorted(by_id))
 
 
-def merge_plugins(
-    primary: tuple[EnabledPlugin, ...],
-    secondary: tuple[EnabledPlugin, ...],
-) -> tuple[EnabledPlugin, ...]:
-    if not secondary:
-        return primary
-    if not primary:
-        return secondary
-    seen_roots = {Path(plugin.root).resolve() for plugin in primary}
-    seen_pack_names = {plugin_id_name(plugin.id) for plugin in primary if has_plugin_pack(plugin)}
-    extra = tuple(
-        plugin
-        for plugin in secondary
-        if Path(plugin.root).resolve() not in seen_roots
-        and not (has_plugin_pack(plugin) and plugin_id_name(plugin.id) in seen_pack_names)
-    )
-    return (*primary, *extra)
+def plugin_scope() -> Literal["claude", "pi"]:
+    from captain_hook.harness.registry import current_provider
+
+    return "pi" if current_provider() == "pi" else "claude"
 
 
 def enabled_plugins(root: Path) -> tuple[EnabledPlugin, ...]:
-    from captain_hook.harness.registry import current_provider
-
-    claude = claude_enabled_plugins(root)
-    pi = pi_enabled_plugins(root)
-    return merge_plugins(pi, claude) if current_provider() == "pi" else merge_plugins(claude, pi)
+    return pi_enabled_plugins(root) if plugin_scope() == "pi" else claude_enabled_plugins(root)
 
 
 def plugin_pack_root(plugin: EnabledPlugin) -> Path:

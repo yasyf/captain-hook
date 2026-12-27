@@ -51,7 +51,7 @@ MarkerStamp = tuple[StatEntry | None, StatEntry | None]
 RosterEntry = StatEntry | int | None
 RosterStamp = tuple[tuple[Path, RosterEntry], ...]
 
-PLUGIN_WALKS: StampedCache[Path, RosterStamp, tuple[PluginTree, ...] | str] = StampedCache(MAX_WALK_ROOTS)
+PLUGIN_WALKS: StampedCache[tuple[Path, str], RosterStamp, tuple[PluginTree, ...] | str] = StampedCache(MAX_WALK_ROOTS)
 HOOK_TREES = DirectoryTreeCache(MAX_WALK_ROOTS)
 RENEWALS: dict[Path, Future[tuple[str, ...]]] = {}
 RENEWALS_GUARD = threading.Lock()
@@ -250,14 +250,19 @@ def _roster_entry(path: Path) -> RosterEntry:
         return exc.errno
 
 
-def _roster_stamp(root: Path) -> RosterStamp:
-    paths = (plugins.installed_plugins_path(), *plugins.settings_stack(root), *plugins.pi_settings_stack(root))
+def _roster_stamp(root: Path, scope: str | None = None) -> RosterStamp:
+    resolved = plugins.plugin_scope() if scope is None else scope
+    paths = (
+        plugins.pi_settings_stack(root)
+        if resolved == "pi"
+        else (plugins.installed_plugins_path(), *plugins.settings_stack(root))
+    )
     return tuple((path, _roster_entry(path)) for path in paths)
 
 
-def _plugin_inputs(root: Path, *, fresh: bool) -> tuple[PluginTree, ...] | str:
+def _plugin_inputs(root: Path, scope: str, *, fresh: bool) -> tuple[PluginTree, ...] | str:
     return PLUGIN_WALKS.get(
-        root, _roster_stamp(root), PLUGIN_TTL, lambda: _plugin_trees(root, fresh=fresh), fresh=fresh
+        (root, scope), _roster_stamp(root, scope), PLUGIN_TTL, lambda: _plugin_trees(root, fresh=fresh), fresh=fresh
     )
 
 
@@ -273,12 +278,14 @@ class Fingerprint:
     @classmethod
     def with_languages(cls, cli_state: CliState, languages: tuple[str, ...], *, fresh: bool) -> Fingerprint:
         root = cli_state.root
+        scope = plugins.plugin_scope()
         inline_dirs = () if cli_state.packs is not None else cli_state.resolved_plugin_dirs()
         inputs = (
+            scope,
             languages,
             _hooks_tree(cli_state.hooks_dir, fresh=fresh),
             _stat_entry(root / ".gitignore"),
-            _plugin_inputs(root, fresh=fresh),
+            _plugin_inputs(root, scope, fresh=fresh),
             _inline_plugin_inputs(inline_dirs, fresh=fresh),
             session_pack_trees(cli_state.packs, fresh=fresh),
         )

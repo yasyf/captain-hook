@@ -864,19 +864,50 @@ class TestNeutralPackDiscovery:
         assert Path(found["short-pack@pi"].root) == git_short.resolve()
         assert Path(found["local-ext@pi"].root) == ext_dir.resolve()
 
-        resolved = plugins.resolve_plugin_packs(proj)
+        empty_claude = tmp_path / "empty-claude"
+        pi_req = reqenv.RequestOverrides(
+            env={"PI_CODING_AGENT_DIR": str(pi_dir), "CLAUDE_CONFIG_DIR": str(empty_claude), "CAPT_HOOK_PROVIDER": "pi"},
+            cwd=str(proj),
+            client_ppid=0,
+            session_id="pi-discovery",
+        )
+        with reqenv.use_request(pi_req):
+            resolved = plugins.resolve_plugin_packs(proj)
         assert len(resolved) == 7
 
-    def test_pi_cc_plugins_file_and_capt_hook_packs_without_claude_manifest(
+        claude_req = reqenv.RequestOverrides(
+            env={
+                "PI_CODING_AGENT_DIR": str(pi_dir),
+                "CLAUDE_CONFIG_DIR": str(empty_claude),
+                "CAPT_HOOK_PROVIDER": "claude",
+            },
+            cwd=str(proj),
+            client_ppid=0,
+            session_id="claude-discovery",
+        )
+        with reqenv.use_request(claude_req):
+            assert plugins.resolve_plugin_packs(proj) == []
+
+    def test_pi_cc_plugins_file_does_not_affect_claude_and_capt_hook_packs_allow_plain_dirs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         proj = tmp_path / "proj"
         proj.mkdir()
         claude_cfg = tmp_path / "claude-cfg"
-        claude_cfg.mkdir()
+        (claude_cfg / "plugins").mkdir(parents=True)
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_cfg))
 
+        real_pack = write_pi_pack(tmp_path / "real-plugin", name="real-pack", with_claude_manifest=True)
         alt_pack = write_pi_pack(tmp_path / "alt-plugin", name="alt-pack", with_claude_manifest=True)
+        (claude_cfg / "plugins" / "installed_plugins.json").write_text(
+            json.dumps(
+                {
+                    "version": 2,
+                    "plugins": {"real-pack@market": [{"scope": "user", "installPath": str(real_pack)}]},
+                }
+            ),
+            encoding="utf-8",
+        )
         alt_roster = tmp_path / "pi-cc-plugins.json"
         alt_roster.write_text(
             json.dumps(
@@ -888,19 +919,20 @@ class TestNeutralPackDiscovery:
             encoding="utf-8",
         )
         (claude_cfg / "settings.json").write_text(
-            json.dumps({"enabledPlugins": {"alt-pack@market": True}}), encoding="utf-8"
+            json.dumps({"enabledPlugins": {"real-pack@market": True, "alt-pack@market": True}}), encoding="utf-8"
         )
         monkeypatch.setenv("PI_CC_CLAUDE_PLUGINS_FILE", str(alt_roster))
 
+        assert plugins.installed_plugins_path() == claude_cfg / "plugins" / "installed_plugins.json"
         found = plugins.claude_enabled_plugins(proj)
-        assert [p.id for p in found] == ["alt-pack@market"]
+        assert [p.id for p in found] == ["real-pack@market"]
 
         plain_pack = write_pi_pack(tmp_path / "plain-pack", name="plain-pack", with_claude_manifest=False)
         resolved = plugins.resolve_session_packs(proj, (str(plain_pack),))
         assert len(resolved) == 1
         assert resolved[0].entry.root == str(plain_pack)
 
-    def test_enabled_plugins_merge_prefers_active_harness_on_duplicate_pack_name(
+    def test_enabled_plugins_and_registry_cache_isolate_claude_and_pi(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         proj = tmp_path / "proj"
@@ -912,39 +944,132 @@ class TestNeutralPackDiscovery:
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_cfg))
         monkeypatch.setenv("PI_CODING_AGENT_DIR", str(pi_cfg))
 
-        claude_copy = write_pi_pack(tmp_path / "claude-copy", name="dup-pack", with_claude_manifest=True)
-        pi_copy = write_pi_pack(tmp_path / "pi-copy", name="dup-pack")
+        claude_only = write_pi_pack(
+            tmp_path / "claude-only",
+            name="claude-only",
+            hook_message="from-claude-pack",
+            with_claude_manifest=True,
+        )
+        pi_only = write_pi_pack(
+            tmp_path / "pi-only",
+            name="pi-only",
+            hook_message="from-pi-pack",
+        )
 
         (claude_cfg / "plugins" / "installed_plugins.json").write_text(
             json.dumps(
                 {
                     "version": 2,
-                    "plugins": {"dup-pack@claude": [{"scope": "user", "installPath": str(claude_copy)}]},
+                    "plugins": {"claude-only@claude": [{"scope": "user", "installPath": str(claude_only)}]},
                 }
             ),
             encoding="utf-8",
         )
         (claude_cfg / "settings.json").write_text(
-            json.dumps({"enabledPlugins": {"dup-pack@claude": True}}), encoding="utf-8"
+            json.dumps({"enabledPlugins": {"claude-only@claude": True}}), encoding="utf-8"
         )
-        (pi_cfg / "settings.json").write_text(json.dumps({"packages": [str(pi_copy)]}), encoding="utf-8")
+        (pi_cfg / "settings.json").write_text(json.dumps({"packages": [str(pi_only)]}), encoding="utf-8")
 
-        base_env = {"CLAUDE_CONFIG_DIR": str(claude_cfg), "PI_CODING_AGENT_DIR": str(pi_cfg)}
+        base_env = {
+            "CLAUDE_CONFIG_DIR": str(claude_cfg),
+            "PI_CODING_AGENT_DIR": str(pi_cfg),
+            "CAPTAIN_HOOK_STATE_DIR": str(tmp_path / "state"),
+            "HOME": str(tmp_path),
+        }
         pi_req = reqenv.RequestOverrides(
-            env=base_env | {"CAPT_HOOK_PROVIDER": "pi"}, cwd=str(proj), client_ppid=0, session_id="pi-dup"
+            env=base_env | {"CAPT_HOOK_PROVIDER": "pi"}, cwd=str(proj), client_ppid=0, session_id="pi-iso"
         )
         with reqenv.use_request(pi_req):
-            pi_first = plugins.enabled_plugins(proj)
-            assert [(p.id, Path(p.root).resolve()) for p in pi_first] == [("dup-pack@pi", pi_copy.resolve())]
+            pi_found = plugins.enabled_plugins(proj)
+            assert [(p.id, Path(p.root).resolve()) for p in pi_found] == [("pi-only@pi", pi_only.resolve())]
 
         claude_req = reqenv.RequestOverrides(
-            env=base_env | {"CAPT_HOOK_PROVIDER": "claude"}, cwd=str(proj), client_ppid=0, session_id="claude-dup"
+            env=base_env | {"CAPT_HOOK_PROVIDER": "claude"}, cwd=str(proj), client_ppid=0, session_id="claude-iso"
         )
         with reqenv.use_request(claude_req):
-            claude_first = plugins.enabled_plugins(proj)
-            assert [(p.id, Path(p.root).resolve()) for p in claude_first] == [
-                ("dup-pack@claude", claude_copy.resolve())
+            claude_found = plugins.enabled_plugins(proj)
+            assert [(p.id, Path(p.root).resolve()) for p in claude_found] == [
+                ("claude-only@claude", claude_only.resolve())
             ]
+
+        deadline_ms = int(time.time() * 1000) + 30_000
+        runtime = ProductRuntime(install_writer=False)
+        try:
+            with (
+                mock.patch("captain_hook.heartbeat.record_heartbeat"),
+                mock.patch("captain_hook.dispatch.record_fire"),
+                mock.patch("captain_hook.cli.after_reply"),
+                mock.patch("captain_hook.worker.runtime.proc.agent_plugin_dirs", return_value=()),
+                mock.patch("captain_hook.worker.runtime._run_detached"),
+            ):
+                claude_env = base_env | {"CLAUDECODE": "1"}
+                c1, _ = runtime.dispatch(
+                    EventRequest(
+                        id=1,
+                        event="PreToolUse",
+                        root=str(proj),
+                        cwd=str(proj),
+                        env=claude_env,
+                        payload_raw=json.dumps(
+                            {
+                                "session_id": "claude-s1",
+                                "cwd": str(proj),
+                                "tool_name": "Bash",
+                                "tool_input": {"command": "echo hi"},
+                            }
+                        ),
+                        client_pid=0,
+                        client_ppid=0,
+                        deadline_unix_ms=deadline_ms,
+                        mandatory=False,
+                    )
+                )
+                p1, _ = runtime.dispatch_v1(
+                    {
+                        "v": 1,
+                        "type": "tool.before",
+                        "id": "pi-1",
+                        "context": {
+                            "harness": "pi",
+                            "session_id": "pi-s1",
+                            "cwd": str(proj),
+                            "root": str(proj),
+                            "timestamp_ms": 1000,
+                            "env": base_env,
+                        },
+                        "tool_name": "Bash",
+                        "tool_input": {"command": "echo hi"},
+                    },
+                )
+                c2, _ = runtime.dispatch(
+                    EventRequest(
+                        id=2,
+                        event="PreToolUse",
+                        root=str(proj),
+                        cwd=str(proj),
+                        env=claude_env,
+                        payload_raw=json.dumps(
+                            {
+                                "session_id": "claude-s1",
+                                "cwd": str(proj),
+                                "tool_name": "Bash",
+                                "tool_input": {"command": "echo hi"},
+                            }
+                        ),
+                        client_pid=0,
+                        client_ppid=0,
+                        deadline_unix_ms=deadline_ms,
+                        mandatory=False,
+                    )
+                )
+        finally:
+            runtime.close()
+
+        c1_out = json.loads(c1.stdout)["hookSpecificOutput"]["additionalContext"]
+        c2_out = json.loads(c2.stdout)["hookSpecificOutput"]["additionalContext"]
+        assert "from-claude-pack" in c1_out and "from-pi-pack" not in c1_out
+        assert "from-claude-pack" in c2_out and "from-pi-pack" not in c2_out
+        assert "from-pi-pack" in p1.get("additional_context", "") and "from-claude-pack" not in p1.get("additional_context", "")
 
     def test_agent_plugin_dirs_walks_to_pi_ancestor_and_v1_uses_client_pid(self, tmp_path: Path) -> None:
         ext_pack = write_pi_pack(tmp_path / "inline-pi-pack", name="inline-pi-pack")
@@ -1018,11 +1143,14 @@ class TestNeutralPackDiscovery:
         pi_cfg.mkdir()
         monkeypatch.setenv("PI_CODING_AGENT_DIR", str(pi_cfg))
 
-        before = _roster_stamp(proj)
+        before_pi = _roster_stamp(proj, "pi")
+        before_claude = _roster_stamp(proj, "claude")
         (proj / ".pi" / "settings.json").write_text(json.dumps({"packages": []}), encoding="utf-8")
-        after_project = _roster_stamp(proj)
-        assert after_project != before
+        after_project = _roster_stamp(proj, "pi")
+        assert after_project != before_pi
+        assert _roster_stamp(proj, "claude") == before_claude
 
         (pi_cfg / "settings.json").write_text(json.dumps({"packages": []}), encoding="utf-8")
-        after_user = _roster_stamp(proj)
+        after_user = _roster_stamp(proj, "pi")
         assert after_user != after_project
+        assert _roster_stamp(proj, "claude") == before_claude
