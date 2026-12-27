@@ -22,13 +22,13 @@ from captain_hook import faults, hook_lint
 from captain_hook.app import LoadError, _state, load_gitignore, reset
 from captain_hook.desktop.cli import helper
 from captain_hook.dispatch import (
-    sync_deadline_margin,
     CombinedVerdict,
     attributed,
     dispatch,
     dispatch_async,
     dispatch_verdict,
     envelope_text,
+    sync_deadline_margin,
 )
 from captain_hook.loader import (
     CONF_MODULE,

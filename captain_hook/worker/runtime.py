@@ -157,7 +157,11 @@ def format_claude_outcome(
     adapter: HarnessAdapter,
     normalized: NormalizedEvent,
 ) -> Envelope | None:
-    output = adapter.format_output(outcome.event, outcome.result, context=normalized) if outcome.result is not None else None
+    output = (
+        adapter.format_output(outcome.event, outcome.result, context=normalized)
+        if outcome.result is not None
+        else None
+    )
     output = adapter.attach_notices(outcome.event, output, outcome.notices)
     if outcome.unfinished:
         output = mandatory_skip(outcome.event, output, outcome.unfinished, outcome.unfinished_cause)
@@ -595,7 +599,8 @@ class ProductRuntime:
             if isinstance(outcome, NeutralError):
                 stdout = "".join(captured_stdout)
                 if outcome.exit_code is not None:
-                    return EventResponse(status="ok", stdout=stdout, stderr=outcome.stderr, exit=outcome.exit_code), None
+                    resp = EventResponse(status="ok", stdout=stdout, stderr=outcome.stderr, exit=outcome.exit_code)
+                    return resp, None
                 return EventResponse(status="error", stdout=stdout, stderr=outcome.stderr, exit=1), None
             v1_event = resolve_v1_event(call.request)
             canonical_raw = v1_request_to_dsl_raw(call)
@@ -613,7 +618,8 @@ class ProductRuntime:
                     envelope = adapter.from_v1_response(encode_v1_outcome(outcome), call)
                     envelope = attributed(v1_event, canonical_raw, envelope)
             stdout = "".join(captured_stdout) + (envelope_text(envelope) + "\n" if envelope else "")
-            return EventResponse(status="ok", stdout=stdout, stderr=outcome.stderr, exit=0, guard=outcome.guard), background
+            resp = EventResponse(status="ok", stdout=stdout, stderr=outcome.stderr, exit=0, guard=outcome.guard)
+            return resp, background
 
         scoped = _ScopedRequest(
             env=request.env,

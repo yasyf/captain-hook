@@ -45,7 +45,18 @@ class TestWhitelist:
 
     @pytest.mark.parametrize(
         "key",
-        ["PATH", "HOME", "XDG_DATA_HOME", "PWD", "SHELL", "CODEX_API_KEY", "CODEX_HOME", "CODEX_THREAD_ID", "CODEX_CI", "CODEX_SANDBOX"],
+        [
+            "PATH",
+            "HOME",
+            "XDG_DATA_HOME",
+            "PWD",
+            "SHELL",
+            "CODEX_API_KEY",
+            "CODEX_HOME",
+            "CODEX_THREAD_ID",
+            "CODEX_CI",
+            "CODEX_SANDBOX",
+        ],
     )
     def test_unrelated_keys_are_not_whitelisted(self, key: str) -> None:
         assert not reqenv.is_whitelisted(key)

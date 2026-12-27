@@ -866,7 +866,11 @@ class TestNeutralPackDiscovery:
 
         empty_claude = tmp_path / "empty-claude"
         pi_req = reqenv.RequestOverrides(
-            env={"PI_CODING_AGENT_DIR": str(pi_dir), "CLAUDE_CONFIG_DIR": str(empty_claude), "CAPT_HOOK_PROVIDER": "pi"},
+            env={
+                "PI_CODING_AGENT_DIR": str(pi_dir),
+                "CLAUDE_CONFIG_DIR": str(empty_claude),
+                "CAPT_HOOK_PROVIDER": "pi",
+            },
             cwd=str(proj),
             client_ppid=0,
             session_id="pi-discovery",
@@ -1067,9 +1071,10 @@ class TestNeutralPackDiscovery:
 
         c1_out = json.loads(c1.stdout)["hookSpecificOutput"]["additionalContext"]
         c2_out = json.loads(c2.stdout)["hookSpecificOutput"]["additionalContext"]
+        p1_out = p1.get("additional_context", "")
         assert "from-claude-pack" in c1_out and "from-pi-pack" not in c1_out
         assert "from-claude-pack" in c2_out and "from-pi-pack" not in c2_out
-        assert "from-pi-pack" in p1.get("additional_context", "") and "from-claude-pack" not in p1.get("additional_context", "")
+        assert "from-pi-pack" in p1_out and "from-claude-pack" not in p1_out
 
     def test_agent_plugin_dirs_walks_to_pi_ancestor_and_v1_uses_client_pid(self, tmp_path: Path) -> None:
         ext_pack = write_pi_pack(tmp_path / "inline-pi-pack", name="inline-pi-pack")
