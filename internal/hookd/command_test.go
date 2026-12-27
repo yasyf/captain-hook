@@ -588,16 +588,20 @@ func TestRequestEnvironmentCarriesNeutralHarnessVariables(t *testing.T) {
 		"PI_PROJECT_DIR=/pi-root",
 		"CLAUDECODE=1",
 		"CODEX_THREAD_ID=thread-1",
+		"CODEX_HOME=/codex",
+		"CODEX_CI=1",
+		"CODEX_SANDBOX=seatbelt",
 		"CODEX_API_KEY=sk-secret",
 		"OTHER=ignore",
 	})
-	if len(got) != 5 || got["AI_AGENT"] != "pi" || got["PI_SESSION_ID"] != "pi-1" ||
-		got["PI_PROJECT_DIR"] != "/pi-root" || got["CLAUDECODE"] != "1" ||
-		got["CODEX_THREAD_ID"] != "thread-1" {
+	if len(got) != 4 || got["AI_AGENT"] != "pi" || got["PI_SESSION_ID"] != "pi-1" ||
+		got["PI_PROJECT_DIR"] != "/pi-root" || got["CLAUDECODE"] != "1" {
 		t.Fatalf("request environment = %v", got)
 	}
-	if _, leaked := got["CODEX_API_KEY"]; leaked {
-		t.Fatal("CODEX_API_KEY must not be treated as request-scoped")
+	for _, key := range []string{"CODEX_THREAD_ID", "CODEX_HOME", "CODEX_CI", "CODEX_SANDBOX", "CODEX_API_KEY"} {
+		if _, leaked := got[key]; leaked {
+			t.Fatalf("%s must not be treated as request-scoped", key)
+		}
 	}
 }
 

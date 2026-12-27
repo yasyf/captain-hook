@@ -159,12 +159,6 @@ PI_ENV_KEYS = (
     "PI_SESSION_FILE",
     "PI_PROJECT_DIR",
 )
-CODEX_ENV_KEYS = (
-    "CODEX_THREAD_ID",
-    "CODEX_HOME",
-    "CODEX_CI",
-    "CODEX_SANDBOX",
-)
 CLAUDE_ENV_KEYS = (
     "CLAUDE_PROJECT_DIR",
     "CLAUDE_CODE_ENTRYPOINT",
@@ -177,7 +171,7 @@ _UNSET = object()
 
 
 def is_whitelisted(key: str) -> bool:
-    return key in {"XDG_CACHE_HOME", "CEREBRAS_API_KEY", "AI_AGENT", "CLAUDECODE", *CODEX_ENV_KEYS} or key.startswith(
+    return key in {"XDG_CACHE_HOME", "CEREBRAS_API_KEY", "AI_AGENT", "CLAUDECODE"} or key.startswith(
         ("CAPT_HOOK_", "CAPTAIN_HOOK_", "HOOKS_", "CLAUDE_", "FACTORY_", "ORCA_", "CURSOR_", "PI_")
     )
 
@@ -252,16 +246,14 @@ def provider() -> Provider | None:
                 return explicit
             case value:
                 raise ValueError(f"unsupported hook provider: {value!r}")
+    if any(getenv(key) for key in CLAUDE_ENV_KEYS):
+        return "claude"
     if any(getenv(key) for key in PI_ENV_KEYS) or getenv("AI_AGENT") == "pi":
         return "pi"
     if any(getenv(key) for key in CURSOR_CLOUD_ENV_KEYS) or _default_cursor_socket_exists():
         return "cursor_cloud"
     if any(getenv(key) for key in CURSOR_ENV_KEYS):
         return "cursor"
-    if any(getenv(key) for key in CODEX_ENV_KEYS):
-        return "codex"
-    if any(getenv(key) for key in CLAUDE_ENV_KEYS):
-        return "claude"
     return None
 
 

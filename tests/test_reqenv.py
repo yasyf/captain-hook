@@ -38,14 +38,15 @@ class TestWhitelist:
             "AI_AGENT",
             "PI_SESSION_ID",
             "PI_PROJECT_DIR",
-            "CODEX_THREAD_ID",
-            "CODEX_HOME",
         ],
     )
     def test_prefixed_and_exact_keys_are_whitelisted(self, key: str) -> None:
         assert reqenv.is_whitelisted(key)
 
-    @pytest.mark.parametrize("key", ["PATH", "HOME", "XDG_DATA_HOME", "PWD", "SHELL", "CODEX_API_KEY"])
+    @pytest.mark.parametrize(
+        "key",
+        ["PATH", "HOME", "XDG_DATA_HOME", "PWD", "SHELL", "CODEX_API_KEY", "CODEX_HOME", "CODEX_THREAD_ID", "CODEX_CI", "CODEX_SANDBOX"],
+    )
     def test_unrelated_keys_are_not_whitelisted(self, key: str) -> None:
         assert not reqenv.is_whitelisted(key)
 
@@ -94,7 +95,6 @@ class TestProvider:
         [
             ("CLAUDE_PROJECT_DIR", "/repo", "claude"),
             ("CLAUDECODE", "1", "claude"),
-            ("CODEX_THREAD_ID", "t-1", "codex"),
             ("PI_SESSION_ID", "pi-1", "pi"),
             ("AI_AGENT", "pi", "pi"),
         ],
@@ -102,6 +102,30 @@ class TestProvider:
     def test_detects_provider_from_harness_env(self, key: str, value: str, expected: str) -> None:
         with reqenv.use_request(overrides({key: value})):
             assert reqenv.provider() == expected
+
+    @pytest.mark.parametrize("key", ["CODEX_HOME", "CODEX_THREAD_ID", "CODEX_CI", "CODEX_SANDBOX"])
+    def test_codex_env_vars_never_autodetect_codex(self, key: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(key, "1")
+        with reqenv.use_request(overrides({key: "1"})):
+            assert reqenv.provider() is None
+
+    @pytest.mark.parametrize(
+        "other_env",
+        [
+            {"PI_SESSION_ID": "pi-1"},
+            {"AI_AGENT": "pi"},
+            {"CURSOR_VERSION": "1.0"},
+            {"CURSOR_AGENT_SOCKET": "/run/cursor/api.sock"},
+            {"CODEX_HOME": "/codex", "CODEX_THREAD_ID": "t-1"},
+        ],
+    )
+    def test_claude_env_wins_over_other_harness_env(self, other_env: dict[str, str]) -> None:
+        with reqenv.use_request(overrides(other_env | {"CLAUDECODE": "1"})):
+            assert reqenv.provider() == "claude"
+        with reqenv.use_request(overrides(other_env | {"CLAUDE_PROJECT_DIR": "/repo"})):
+            assert reqenv.provider() == "claude"
+        with reqenv.use_request(overrides(other_env | {"CLAUDECODE": "1", "CAPT_HOOK_PROVIDER": "pi"})):
+            assert reqenv.provider() == "pi"
 
     def test_cursor_trace_id_autodetects_cursor(self) -> None:
         with reqenv.use_request(overrides({"CURSOR_TRACE_ID": "trace-abc"})):

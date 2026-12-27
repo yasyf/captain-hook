@@ -476,7 +476,6 @@ func requestEnvironment(environ []string) map[string]string {
 func requestScoped(name string) bool {
 	return name == "XDG_CACHE_HOME" || name == "XDG_STATE_HOME" || name == "CEREBRAS_API_KEY" ||
 		name == "AI_AGENT" || name == "CLAUDECODE" ||
-		name == "CODEX_THREAD_ID" || name == "CODEX_HOME" || name == "CODEX_CI" || name == "CODEX_SANDBOX" ||
 		strings.HasPrefix(name, "CAPT_HOOK_") ||
 		strings.HasPrefix(name, "CAPTAIN_HOOK_") || strings.HasPrefix(name, "HOOKS_") ||
 		strings.HasPrefix(name, "CLAUDE_") || strings.HasPrefix(name, "FACTORY_") || strings.HasPrefix(name, "ORCA_") ||
