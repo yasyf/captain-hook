@@ -50,6 +50,10 @@ def resolve_claude_config_dir() -> Path:
     return Path(reqenv.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 
 
+def resolve_pi_config_dir() -> Path:
+    return Path(os.path.expanduser(reqenv.getenv("PI_CODING_AGENT_DIR") or str(Path.home() / ".pi" / "agent")))
+
+
 def sanitize_plugin_id(plugin_id: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]", "-", plugin_id)
 

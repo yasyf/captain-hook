@@ -214,10 +214,13 @@ class ProductRuntime:
         root = str(ctx.get("root") or cwd)
         session_id = None if ephemeral_session else str(ctx["session_id"])
         raw_deadline = ctx.get("deadline_unix_ms")
+        client_pid = int(ctx.get("client_pid") or 0)
+        client_ppid = int(ctx.get("client_ppid") or 0)
+        walk_start_pid = client_pid if harness == "pi" and client_pid > 0 else client_ppid
         scoped = _ScopedRequest(
             env=env,
             cwd=cwd,
-            client=_Client(int(ctx.get("client_ppid") or 0)),
+            client=_Client(walk_start_pid),
             deadline_unix_ms=resolve_deadline_unix_ms(
                 req_type, raw_deadline if isinstance(raw_deadline, int) else None
             ),
@@ -334,7 +337,7 @@ class ProductRuntime:
 
         def get_snapshot() -> Any:
             packs = plugins.session_packs()
-            dirs = () if packs is not None else proc.claude_plugin_dirs()
+            dirs = () if packs is not None else proc.agent_plugin_dirs()
             plugin_dirs = tuple(path for path in dirs if (path / manager.PLUGIN_PACK_DIRNAME).is_dir())
             return self._registry(root, packs, plugin_dirs).get(stale_after=stale_after)
 
@@ -616,7 +619,7 @@ class ProductRuntime:
 
         def get_snapshot() -> Any:
             packs = plugins.session_packs()
-            dirs = () if packs is not None else proc.claude_plugin_dirs()
+            dirs = () if packs is not None else proc.agent_plugin_dirs()
             plugin_dirs = tuple(path for path in dirs if (path / manager.PLUGIN_PACK_DIRNAME).is_dir())
             return self._registry(request.root, packs, plugin_dirs).get(stale_after=stale_after)
 

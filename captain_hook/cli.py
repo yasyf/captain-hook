@@ -106,7 +106,7 @@ class CliState:
         return self.hooks or str(self.root / ".claude" / "hooks")
 
     def resolved_plugin_dirs(self) -> tuple[Path, ...]:
-        return proc.claude_plugin_dirs() if self.plugin_dirs is None else self.plugin_dirs
+        return proc.agent_plugin_dirs() if self.plugin_dirs is None else self.plugin_dirs
 
     def plugin_packs(self) -> list[manager.ResolvedPack]:
         """The pack each of this root's enabled plugins ships, or ``[]`` with the failure on the record.

@@ -274,7 +274,7 @@ def _run_worker_case(tmp_path: Path, event: Event, outcome: str, payload: dict[s
             patch("captain_hook.dispatch.record_fire"),
             patch("captain_hook.cli.after_reply"),
             patch("captain_hook.worker.runtime.plugins.session_packs", return_value=()),
-            patch("captain_hook.worker.runtime.proc.claude_plugin_dirs", return_value=()),
+            patch("captain_hook.worker.runtime.proc.agent_plugin_dirs", return_value=()),
             patch("captain_hook.worker.runtime._run_detached"),
         ):
             response, _ = runtime.dispatch(
@@ -473,7 +473,7 @@ def test_direct_v1_dispatch_stays_strict_protocol_v1(tmp_path: Path) -> None:
             patch("captain_hook.dispatch.record_fire"),
             patch("captain_hook.cli.after_reply"),
             patch("captain_hook.worker.runtime.plugins.session_packs", return_value=()),
-            patch("captain_hook.worker.runtime.proc.claude_plugin_dirs", return_value=()),
+            patch("captain_hook.worker.runtime.proc.agent_plugin_dirs", return_value=()),
             patch("captain_hook.worker.runtime._run_detached"),
         ):
             for event in (Event.SessionStart, Event.PreToolUse, Event.PostToolUse):

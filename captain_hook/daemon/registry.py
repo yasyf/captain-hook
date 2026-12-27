@@ -251,7 +251,7 @@ def _roster_entry(path: Path) -> RosterEntry:
 
 
 def _roster_stamp(root: Path) -> RosterStamp:
-    paths = (plugins.installed_plugins_path(), *plugins.settings_stack(root))
+    paths = (plugins.installed_plugins_path(), *plugins.settings_stack(root), *plugins.pi_settings_stack(root))
     return tuple((path, _roster_entry(path)) for path in paths)
 
 

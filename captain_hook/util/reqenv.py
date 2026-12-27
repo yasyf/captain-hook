@@ -44,6 +44,7 @@ class MandatoryPhase:
 class RequestMemo:
     lock: threading.Lock = field(default_factory=threading.Lock)
     claude_ancestor: tuple[ProcessRow, ...] | None = None
+    agent_ancestor: tuple[ProcessRow, ...] | None = None
     shared: dict[Hashable, Callable[[Callable[[], Any]], Any]] = field(default_factory=dict)
 
 
