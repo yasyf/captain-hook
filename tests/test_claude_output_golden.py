@@ -420,25 +420,30 @@ def test_pre_tool_use_ask_maps_to_main_deny_envelope() -> None:
 
 
 @pytest.mark.parametrize("event", sorted(V1_SUPPORTED_EVENTS, key=lambda e: e.name))
-def test_claude_ingress_stays_on_v1_and_egress_formats_directly(tmp_path: Path, event: Event) -> None:
+def test_claude_roundtrips_through_v1(tmp_path: Path, event: Event) -> None:
     to_v1_calls: list[str] = []
+    from_v1_calls: list[str] = []
     orig_to_v1 = ClaudeCodeAdapter.to_v1_request
+    orig_from_v1 = ClaudeCodeAdapter.from_v1_response
 
     def spy_to_v1(self: ClaudeCodeAdapter, event_name: str, raw: dict[str, Any], **kwargs: Any) -> Any:
         to_v1_calls.append(event_name)
         return orig_to_v1(self, event_name, raw, **kwargs)
 
-    def forbid_from_v1(self: ClaudeCodeAdapter, response: Any, call: Any) -> Any:
-        raise AssertionError("Claude native output must format from CombinedVerdict, not from_v1_response")
+    def spy_from_v1(self: ClaudeCodeAdapter, response: Any, call: Any) -> Any:
+        from_v1_calls.append(str(response["type"]))
+        return orig_from_v1(self, response, call)
 
     with (
         patch.object(ClaudeCodeAdapter, "to_v1_request", spy_to_v1),
-        patch.object(ClaudeCodeAdapter, "from_v1_response", forbid_from_v1),
+        patch.object(ClaudeCodeAdapter, "from_v1_response", spy_from_v1),
     ):
         assert _run_worker_case(tmp_path, event, "allow", _base_payload(event)) == GOLDEN["worker"][event.name]["allow"]
         assert _run_cli_case(tmp_path, event, "allow", _base_payload(event)) == GOLDEN["cli"][event.name]["allow"]
 
     assert to_v1_calls == [event.name, event.name]
+    assert len(from_v1_calls) == 2
+    assert all(resp_type.endswith(".ok") for resp_type in from_v1_calls)
 
 
 def test_direct_v1_dispatch_stays_strict_protocol_v1(tmp_path: Path) -> None:

@@ -63,24 +63,24 @@
       "warn_with_notice": "{\"systemMessage\": \"user notice\"}\n"
     },
     "Notification": {
-      "allow": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"allow\"}}\n",
-      "allow_with_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"allow\", \"additionalContext\": \"allow message\"}}\n",
-      "allow_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"allow\"}, \"systemMessage\": \"user notice\"}\n",
-      "block": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}}\n",
-      "block_confirm": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"confirm message\"}}\n",
-      "block_no_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": null}}\n",
-      "block_plus_advisory_on_deny": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}}\n",
-      "block_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}, \"systemMessage\": \"user notice\"}\n",
+      "allow": "",
+      "allow_with_message": "{\"systemMessage\": \"allow message\"}\n",
+      "allow_with_notice": "{\"systemMessage\": \"user notice\"}\n",
+      "block": "{\"systemMessage\": \"blocked message\"}\n",
+      "block_confirm": "{\"systemMessage\": \"confirm message\"}\n",
+      "block_no_message": "",
+      "block_plus_advisory_on_deny": "{\"systemMessage\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}\n",
+      "block_with_notice": "{\"systemMessage\": \"blocked message\\n\\nuser notice\"}\n",
       "none": "",
       "notice_only": "{\"systemMessage\": \"user notice\"}\n",
-      "rewrite": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n",
-      "rewrite_approved": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n",
-      "rewrite_message_only": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"updatedInput\": null}}\n",
-      "rewrite_no_note": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"updatedInput\": {\"command\": \"safe\"}}}\n",
-      "rewrite_plus_allow_plus_warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\\n\\nextra warn\"}}\n",
-      "warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"additionalContext\": \"warn message\"}}\n",
+      "rewrite": "",
+      "rewrite_approved": "",
+      "rewrite_message_only": "{\"systemMessage\": \"rewritten display\"}\n",
+      "rewrite_no_note": "",
+      "rewrite_plus_allow_plus_warn": "",
+      "warn": "{\"systemMessage\": \"warn message\"}\n",
       "warn_no_message": "",
-      "warn_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"additionalContext\": \"warn message\"}, \"systemMessage\": \"user notice\"}\n"
+      "warn_with_notice": "{\"systemMessage\": \"warn message\\n\\nuser notice\"}\n"
     },
     "PermissionRequest": {
       "allow": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"allow\"}}}\n",
@@ -88,14 +88,14 @@
       "allow_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"allow\"}}, \"systemMessage\": \"user notice\"}\n",
       "block": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"deny\", \"message\": \"blocked message\"}}}\n",
       "block_confirm": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"deny\", \"message\": \"confirm message\"}}}\n",
-      "block_no_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"deny\"}}}\n",
+      "block_no_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"deny\", \"message\": \"Denied by capt-hook\"}}}\n",
       "block_plus_advisory_on_deny": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"deny\", \"message\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}}}\n",
       "block_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"deny\", \"message\": \"blocked message\"}}, \"systemMessage\": \"user notice\"}\n",
       "none": "",
       "notice_only": "{\"systemMessage\": \"user notice\"}\n",
       "rewrite": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}}}}\n",
       "rewrite_approved": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}}}}\n",
-      "rewrite_message_only": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"allow\", \"updatedInput\": null}}}\n",
+      "rewrite_message_only": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"allow\", \"updatedInput\": {}}}}\n",
       "rewrite_no_note": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}}}}\n",
       "rewrite_plus_allow_plus_warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}}}}\n",
       "warn": "",
@@ -103,41 +103,41 @@
       "warn_with_notice": "{\"systemMessage\": \"user notice\"}\n"
     },
     "PostToolUse": {
-      "allow": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"allow\"}}\n",
-      "allow_with_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"allow\", \"additionalContext\": \"allow message\"}}\n",
-      "allow_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"allow\"}, \"systemMessage\": \"user notice\"}\n",
+      "allow": "",
+      "allow_with_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"allow message\"}}\n",
+      "allow_with_notice": "{\"systemMessage\": \"user notice\"}\n",
       "block": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}}\n",
       "block_confirm": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"confirm message\"}}\n",
-      "block_no_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": null}}\n",
+      "block_no_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"Blocked by capt-hook\"}}\n",
       "block_plus_advisory_on_deny": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}}\n",
       "block_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}, \"systemMessage\": \"user notice\"}\n",
       "none": "",
       "notice_only": "{\"systemMessage\": \"user notice\"}\n",
-      "rewrite": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n",
-      "rewrite_approved": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n",
-      "rewrite_message_only": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"updatedInput\": null}}\n",
-      "rewrite_no_note": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"updatedInput\": {\"command\": \"safe\"}}}\n",
-      "rewrite_plus_allow_plus_warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\\n\\nextra warn\"}}\n",
+      "rewrite": "",
+      "rewrite_approved": "",
+      "rewrite_message_only": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"rewritten display\"}}\n",
+      "rewrite_no_note": "",
+      "rewrite_plus_allow_plus_warn": "",
       "warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"warn message\"}}\n",
       "warn_no_message": "",
       "warn_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"warn message\"}, \"systemMessage\": \"user notice\"}\n"
     },
     "PostToolUseFailure": {
-      "allow": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"allow\"}}\n",
-      "allow_with_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"allow\", \"additionalContext\": \"allow message\"}}\n",
-      "allow_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"allow\"}, \"systemMessage\": \"user notice\"}\n",
+      "allow": "",
+      "allow_with_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"additionalContext\": \"allow message\"}}\n",
+      "allow_with_notice": "{\"systemMessage\": \"user notice\"}\n",
       "block": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}}\n",
       "block_confirm": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"confirm message\"}}\n",
-      "block_no_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": null}}\n",
+      "block_no_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"Blocked by capt-hook\"}}\n",
       "block_plus_advisory_on_deny": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}}\n",
       "block_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}, \"systemMessage\": \"user notice\"}\n",
       "none": "",
       "notice_only": "{\"systemMessage\": \"user notice\"}\n",
-      "rewrite": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n",
-      "rewrite_approved": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n",
-      "rewrite_message_only": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"updatedInput\": null}}\n",
-      "rewrite_no_note": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"updatedInput\": {\"command\": \"safe\"}}}\n",
-      "rewrite_plus_allow_plus_warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\\n\\nextra warn\"}}\n",
+      "rewrite": "",
+      "rewrite_approved": "",
+      "rewrite_message_only": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"additionalContext\": \"rewritten display\"}}\n",
+      "rewrite_no_note": "",
+      "rewrite_plus_allow_plus_warn": "",
       "warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"additionalContext\": \"warn message\"}}\n",
       "warn_no_message": "",
       "warn_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"additionalContext\": \"warn message\"}, \"systemMessage\": \"user notice\"}\n"
@@ -168,14 +168,14 @@
       "allow_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"allow\"}, \"systemMessage\": \"user notice\"}\n",
       "block": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}}\n",
       "block_confirm": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"confirm message\"}}\n",
-      "block_no_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": null}}\n",
+      "block_no_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"Blocked by capt-hook\"}}\n",
       "block_plus_advisory_on_deny": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}}\n",
       "block_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}, \"systemMessage\": \"user notice\"}\n",
       "none": "",
       "notice_only": "{\"systemMessage\": \"user notice\"}\n",
       "rewrite": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n",
       "rewrite_approved": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n",
-      "rewrite_message_only": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"updatedInput\": null}}\n",
+      "rewrite_message_only": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"updatedInput\": {}}}\n",
       "rewrite_no_note": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"updatedInput\": {\"command\": \"safe\"}}}\n",
       "rewrite_plus_allow_plus_warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\\n\\nextra warn\"}}\n",
       "warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"warn message\"}}\n",
@@ -183,41 +183,41 @@
       "warn_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"warn message\"}, \"systemMessage\": \"user notice\"}\n"
     },
     "SessionEnd": {
-      "allow": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"allow\"}}\n",
-      "allow_with_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"allow\", \"additionalContext\": \"allow message\"}}\n",
-      "allow_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"allow\"}, \"systemMessage\": \"user notice\"}\n",
-      "block": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}}\n",
-      "block_confirm": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"confirm message\"}}\n",
-      "block_no_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": null}}\n",
-      "block_plus_advisory_on_deny": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}}\n",
-      "block_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}, \"systemMessage\": \"user notice\"}\n",
+      "allow": "",
+      "allow_with_message": "{\"systemMessage\": \"allow message\"}\n",
+      "allow_with_notice": "{\"systemMessage\": \"user notice\"}\n",
+      "block": "{\"systemMessage\": \"blocked message\"}\n",
+      "block_confirm": "{\"systemMessage\": \"confirm message\"}\n",
+      "block_no_message": "",
+      "block_plus_advisory_on_deny": "{\"systemMessage\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}\n",
+      "block_with_notice": "{\"systemMessage\": \"blocked message\\n\\nuser notice\"}\n",
       "none": "",
       "notice_only": "{\"systemMessage\": \"user notice\"}\n",
-      "rewrite": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n",
-      "rewrite_approved": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n",
-      "rewrite_message_only": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"updatedInput\": null}}\n",
-      "rewrite_no_note": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"updatedInput\": {\"command\": \"safe\"}}}\n",
-      "rewrite_plus_allow_plus_warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\\n\\nextra warn\"}}\n",
-      "warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"additionalContext\": \"warn message\"}}\n",
+      "rewrite": "",
+      "rewrite_approved": "",
+      "rewrite_message_only": "{\"systemMessage\": \"rewritten display\"}\n",
+      "rewrite_no_note": "",
+      "rewrite_plus_allow_plus_warn": "",
+      "warn": "{\"systemMessage\": \"warn message\"}\n",
       "warn_no_message": "",
-      "warn_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"additionalContext\": \"warn message\"}, \"systemMessage\": \"user notice\"}\n"
+      "warn_with_notice": "{\"systemMessage\": \"warn message\\n\\nuser notice\"}\n"
     },
     "SessionStart": {
-      "allow": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"allow\"}}\n",
-      "allow_with_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"allow\", \"additionalContext\": \"allow message\"}}\n",
-      "allow_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"allow\"}, \"systemMessage\": \"user notice\"}\n",
-      "block": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}}\n",
-      "block_confirm": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"confirm message\"}}\n",
-      "block_no_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": null}}\n",
-      "block_plus_advisory_on_deny": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}}\n",
-      "block_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}, \"systemMessage\": \"user notice\"}\n",
+      "allow": "",
+      "allow_with_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"allow message\"}}\n",
+      "allow_with_notice": "{\"systemMessage\": \"user notice\"}\n",
+      "block": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"blocked message\"}}\n",
+      "block_confirm": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"confirm message\"}}\n",
+      "block_no_message": "",
+      "block_plus_advisory_on_deny": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}}\n",
+      "block_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"blocked message\"}, \"systemMessage\": \"user notice\"}\n",
       "none": "",
       "notice_only": "{\"systemMessage\": \"user notice\"}\n",
-      "rewrite": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n",
-      "rewrite_approved": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n",
-      "rewrite_message_only": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"updatedInput\": null}}\n",
-      "rewrite_no_note": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"updatedInput\": {\"command\": \"safe\"}}}\n",
-      "rewrite_plus_allow_plus_warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\\n\\nextra warn\"}}\n",
+      "rewrite": "",
+      "rewrite_approved": "",
+      "rewrite_message_only": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"rewritten display\"}}\n",
+      "rewrite_no_note": "",
+      "rewrite_plus_allow_plus_warn": "",
       "warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"warn message\"}}\n",
       "warn_no_message": "",
       "warn_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"warn message\"}, \"systemMessage\": \"user notice\"}\n"
@@ -228,36 +228,36 @@
       "allow_with_notice": "{\"systemMessage\": \"user notice\"}\n",
       "block": "{\"decision\": \"block\", \"reason\": \"blocked message\"}\n",
       "block_confirm": "{\"decision\": \"block\", \"reason\": \"confirm message\"}\n",
-      "block_no_message": "{\"decision\": \"block\", \"reason\": null}\n",
+      "block_no_message": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n",
       "block_plus_advisory_on_deny": "{\"decision\": \"block\", \"reason\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}\n",
       "block_with_notice": "{\"decision\": \"block\", \"reason\": \"blocked message\", \"systemMessage\": \"user notice\"}\n",
       "none": "",
       "notice_only": "{\"systemMessage\": \"user notice\"}\n",
-      "rewrite": "{\"decision\": \"block\", \"reason\": null}\n",
-      "rewrite_approved": "{\"decision\": \"block\", \"reason\": null}\n",
+      "rewrite": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n",
+      "rewrite_approved": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n",
       "rewrite_message_only": "{\"decision\": \"block\", \"reason\": \"rewritten display\"}\n",
-      "rewrite_no_note": "{\"decision\": \"block\", \"reason\": null}\n",
-      "rewrite_plus_allow_plus_warn": "{\"decision\": \"block\", \"reason\": null}\n",
+      "rewrite_no_note": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n",
+      "rewrite_plus_allow_plus_warn": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n",
       "warn": "{\"decision\": \"block\", \"reason\": \"warn message\"}\n",
       "warn_no_message": "",
       "warn_with_notice": "{\"decision\": \"block\", \"reason\": \"warn message\", \"systemMessage\": \"user notice\"}\n"
     },
     "SubagentStart": {
-      "allow": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"allow\"}}\n",
-      "allow_with_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"allow\", \"additionalContext\": \"allow message\"}}\n",
-      "allow_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"allow\"}, \"systemMessage\": \"user notice\"}\n",
+      "allow": "",
+      "allow_with_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"additionalContext\": \"allow message\"}}\n",
+      "allow_with_notice": "{\"systemMessage\": \"user notice\"}\n",
       "block": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}}\n",
       "block_confirm": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"confirm message\"}}\n",
-      "block_no_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": null}}\n",
+      "block_no_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"Blocked by capt-hook\"}}\n",
       "block_plus_advisory_on_deny": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}}\n",
       "block_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}, \"systemMessage\": \"user notice\"}\n",
       "none": "",
       "notice_only": "{\"systemMessage\": \"user notice\"}\n",
-      "rewrite": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n",
-      "rewrite_approved": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n",
-      "rewrite_message_only": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"updatedInput\": null}}\n",
-      "rewrite_no_note": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"updatedInput\": {\"command\": \"safe\"}}}\n",
-      "rewrite_plus_allow_plus_warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\\n\\nextra warn\"}}\n",
+      "rewrite": "",
+      "rewrite_approved": "",
+      "rewrite_message_only": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"additionalContext\": \"rewritten display\"}}\n",
+      "rewrite_no_note": "",
+      "rewrite_plus_allow_plus_warn": "",
       "warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"additionalContext\": \"warn message\"}}\n",
       "warn_no_message": "",
       "warn_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"additionalContext\": \"warn message\"}, \"systemMessage\": \"user notice\"}\n"
@@ -268,36 +268,36 @@
       "allow_with_notice": "{\"systemMessage\": \"user notice\"}\n",
       "block": "{\"decision\": \"block\", \"reason\": \"blocked message\"}\n",
       "block_confirm": "{\"decision\": \"block\", \"reason\": \"confirm message\"}\n",
-      "block_no_message": "{\"decision\": \"block\", \"reason\": null}\n",
+      "block_no_message": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n",
       "block_plus_advisory_on_deny": "{\"decision\": \"block\", \"reason\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}\n",
       "block_with_notice": "{\"decision\": \"block\", \"reason\": \"blocked message\", \"systemMessage\": \"user notice\"}\n",
       "none": "",
       "notice_only": "{\"systemMessage\": \"user notice\"}\n",
-      "rewrite": "{\"decision\": \"block\", \"reason\": null}\n",
-      "rewrite_approved": "{\"decision\": \"block\", \"reason\": null}\n",
+      "rewrite": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n",
+      "rewrite_approved": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n",
       "rewrite_message_only": "{\"decision\": \"block\", \"reason\": \"rewritten display\"}\n",
-      "rewrite_no_note": "{\"decision\": \"block\", \"reason\": null}\n",
-      "rewrite_plus_allow_plus_warn": "{\"decision\": \"block\", \"reason\": null}\n",
+      "rewrite_no_note": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n",
+      "rewrite_plus_allow_plus_warn": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n",
       "warn": "{\"decision\": \"block\", \"reason\": \"warn message\"}\n",
       "warn_no_message": "",
       "warn_with_notice": "{\"decision\": \"block\", \"reason\": \"warn message\", \"systemMessage\": \"user notice\"}\n"
     },
     "UserPromptSubmit": {
-      "allow": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"allow\"}}\n",
-      "allow_with_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"allow\", \"additionalContext\": \"allow message\"}}\n",
-      "allow_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"allow\"}, \"systemMessage\": \"user notice\"}\n",
+      "allow": "",
+      "allow_with_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"allow message\"}}\n",
+      "allow_with_notice": "{\"systemMessage\": \"user notice\"}\n",
       "block": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}}\n",
       "block_confirm": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"confirm message\"}}\n",
-      "block_no_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": null}}\n",
+      "block_no_message": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"Blocked by capt-hook\"}}\n",
       "block_plus_advisory_on_deny": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}}\n",
       "block_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}, \"systemMessage\": \"user notice\"}\n",
       "none": "",
       "notice_only": "{\"systemMessage\": \"user notice\"}\n",
-      "rewrite": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n",
-      "rewrite_approved": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n",
-      "rewrite_message_only": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"updatedInput\": null}}\n",
-      "rewrite_no_note": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"updatedInput\": {\"command\": \"safe\"}}}\n",
-      "rewrite_plus_allow_plus_warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\\n\\nextra warn\"}}\n",
+      "rewrite": "",
+      "rewrite_approved": "",
+      "rewrite_message_only": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"rewritten display\"}}\n",
+      "rewrite_no_note": "",
+      "rewrite_plus_allow_plus_warn": "",
       "warn": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"warn message\"}}\n",
       "warn_no_message": "",
       "warn_with_notice": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"warn message\"}, \"systemMessage\": \"user notice\"}\n"
@@ -423,42 +423,42 @@
       "allow": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"allow\"}}\n"
+        "stdout": ""
       },
       "allow_with_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"allow\", \"additionalContext\": \"allow message\"}}\n"
+        "stdout": "{\"systemMessage\": \"allow message\"}\n"
       },
       "allow_with_notice": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"allow\"}, \"systemMessage\": \"user notice\"}\n"
+        "stdout": "{\"systemMessage\": \"user notice\"}\n"
       },
       "block": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}}\n"
+        "stdout": "{\"systemMessage\": \"blocked message\"}\n"
       },
       "block_confirm": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"confirm message\"}}\n"
+        "stdout": "{\"systemMessage\": \"confirm message\"}\n"
       },
       "block_no_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": null}}\n"
+        "stdout": ""
       },
       "block_plus_advisory_on_deny": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}}\n"
+        "stdout": "{\"systemMessage\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}\n"
       },
       "block_with_notice": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}, \"systemMessage\": \"user notice\"}\n"
+        "stdout": "{\"systemMessage\": \"blocked message\\n\\nuser notice\"}\n"
       },
       "fail_open_gap": {
         "exit": 0,
@@ -468,12 +468,12 @@
       "fail_open_with_verdict": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"additionalContext\": \"warn message\"}}\n"
+        "stdout": "{\"systemMessage\": \"warn message\"}\n"
       },
       "mandatory_skip_fail_open": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"additionalContext\": \"capt-hook: the mandatory hook guard_boom did not complete (RuntimeError: boom) and did not check this call. Run `capt-hook logs` to see why.\"}, \"systemMessage\": \"capt-hook: the mandatory hook guard_boom did not complete (RuntimeError: boom) and did not check this call. Run `capt-hook logs` to see why.\"}\n"
+        "stdout": "{\"systemMessage\": \"capt-hook: the mandatory hook guard_boom did not complete (RuntimeError: boom) and did not check this call. Run `capt-hook logs` to see why.\"}\n"
       },
       "none": {
         "exit": 0,
@@ -488,32 +488,32 @@
       "rewrite": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n"
+        "stdout": ""
       },
       "rewrite_approved": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n"
+        "stdout": ""
       },
       "rewrite_message_only": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"updatedInput\": null}}\n"
+        "stdout": "{\"systemMessage\": \"rewritten display\"}\n"
       },
       "rewrite_no_note": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"updatedInput\": {\"command\": \"safe\"}}}\n"
+        "stdout": ""
       },
       "rewrite_plus_allow_plus_warn": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\\n\\nextra warn\"}}\n"
+        "stdout": ""
       },
       "warn": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"additionalContext\": \"warn message\"}}\n"
+        "stdout": "{\"systemMessage\": \"warn message\"}\n"
       },
       "warn_no_message": {
         "exit": 0,
@@ -523,7 +523,7 @@
       "warn_with_notice": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Notification\", \"additionalContext\": \"warn message\"}, \"systemMessage\": \"user notice\"}\n"
+        "stdout": "{\"systemMessage\": \"warn message\\n\\nuser notice\"}\n"
       }
     },
     "PermissionRequest": {
@@ -555,7 +555,7 @@
       "block_no_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"deny\"}}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"deny\", \"message\": \"Denied by capt-hook\"}}}\n"
       },
       "block_plus_advisory_on_deny": {
         "exit": 0,
@@ -605,7 +605,7 @@
       "rewrite_message_only": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"allow\", \"updatedInput\": null}}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PermissionRequest\", \"decision\": {\"behavior\": \"allow\", \"updatedInput\": {}}}}\n"
       },
       "rewrite_no_note": {
         "exit": 0,
@@ -637,17 +637,17 @@
       "allow": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"allow\"}}\n"
+        "stdout": ""
       },
       "allow_with_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"allow\", \"additionalContext\": \"allow message\"}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"allow message\"}}\n"
       },
       "allow_with_notice": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"allow\"}, \"systemMessage\": \"user notice\"}\n"
+        "stdout": "{\"systemMessage\": \"user notice\"}\n"
       },
       "block": {
         "exit": 0,
@@ -662,7 +662,7 @@
       "block_no_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": null}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"Blocked by capt-hook\"}}\n"
       },
       "block_plus_advisory_on_deny": {
         "exit": 0,
@@ -702,27 +702,27 @@
       "rewrite": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n"
+        "stdout": ""
       },
       "rewrite_approved": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n"
+        "stdout": ""
       },
       "rewrite_message_only": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"updatedInput\": null}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"rewritten display\"}}\n"
       },
       "rewrite_no_note": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"updatedInput\": {\"command\": \"safe\"}}}\n"
+        "stdout": ""
       },
       "rewrite_plus_allow_plus_warn": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\\n\\nextra warn\"}}\n"
+        "stdout": ""
       },
       "warn": {
         "exit": 0,
@@ -744,17 +744,17 @@
       "allow": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"allow\"}}\n"
+        "stdout": ""
       },
       "allow_with_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"allow\", \"additionalContext\": \"allow message\"}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"additionalContext\": \"allow message\"}}\n"
       },
       "allow_with_notice": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"allow\"}, \"systemMessage\": \"user notice\"}\n"
+        "stdout": "{\"systemMessage\": \"user notice\"}\n"
       },
       "block": {
         "exit": 0,
@@ -769,7 +769,7 @@
       "block_no_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": null}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"Blocked by capt-hook\"}}\n"
       },
       "block_plus_advisory_on_deny": {
         "exit": 0,
@@ -809,27 +809,27 @@
       "rewrite": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n"
+        "stdout": ""
       },
       "rewrite_approved": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n"
+        "stdout": ""
       },
       "rewrite_message_only": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"updatedInput\": null}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"additionalContext\": \"rewritten display\"}}\n"
       },
       "rewrite_no_note": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"updatedInput\": {\"command\": \"safe\"}}}\n"
+        "stdout": ""
       },
       "rewrite_plus_allow_plus_warn": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\\n\\nextra warn\"}}\n"
+        "stdout": ""
       },
       "warn": {
         "exit": 0,
@@ -901,7 +901,7 @@
       "mandatory_skip_fail_open": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"systemMessage\": \"capt-hook: the mandatory hook guard_boom did not complete (RuntimeError: boom) and did not check this call. Run `capt-hook logs` to see why.\"}\n"
+        "stdout": "capt-hook: the mandatory hook guard_boom did not complete (RuntimeError: boom) and did not check this call. Run `capt-hook logs` to see why.\n"
       },
       "none": {
         "exit": 0,
@@ -983,7 +983,7 @@
       "block_no_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": null}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"Blocked by capt-hook\"}}\n"
       },
       "block_plus_advisory_on_deny": {
         "exit": 0,
@@ -1033,7 +1033,7 @@
       "rewrite_message_only": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"updatedInput\": null}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"updatedInput\": {}}}\n"
       },
       "rewrite_no_note": {
         "exit": 0,
@@ -1172,42 +1172,42 @@
       "allow": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"allow\"}}\n"
+        "stdout": ""
       },
       "allow_with_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"allow\", \"additionalContext\": \"allow message\"}}\n"
+        "stdout": "{\"systemMessage\": \"allow message\"}\n"
       },
       "allow_with_notice": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"allow\"}, \"systemMessage\": \"user notice\"}\n"
+        "stdout": "{\"systemMessage\": \"user notice\"}\n"
       },
       "block": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}}\n"
+        "stdout": "{\"systemMessage\": \"blocked message\"}\n"
       },
       "block_confirm": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"confirm message\"}}\n"
+        "stdout": "{\"systemMessage\": \"confirm message\"}\n"
       },
       "block_no_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": null}}\n"
+        "stdout": ""
       },
       "block_plus_advisory_on_deny": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}}\n"
+        "stdout": "{\"systemMessage\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}\n"
       },
       "block_with_notice": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}, \"systemMessage\": \"user notice\"}\n"
+        "stdout": "{\"systemMessage\": \"blocked message\\n\\nuser notice\"}\n"
       },
       "fail_open_gap": {
         "exit": 0,
@@ -1217,12 +1217,12 @@
       "fail_open_with_verdict": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"additionalContext\": \"warn message\"}}\n"
+        "stdout": "{\"systemMessage\": \"warn message\"}\n"
       },
       "mandatory_skip_fail_open": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"additionalContext\": \"capt-hook: the mandatory hook guard_boom did not complete (RuntimeError: boom) and did not check this call. Run `capt-hook logs` to see why.\"}, \"systemMessage\": \"capt-hook: the mandatory hook guard_boom did not complete (RuntimeError: boom) and did not check this call. Run `capt-hook logs` to see why.\"}\n"
+        "stdout": "{\"systemMessage\": \"capt-hook: the mandatory hook guard_boom did not complete (RuntimeError: boom) and did not check this call. Run `capt-hook logs` to see why.\"}\n"
       },
       "none": {
         "exit": 0,
@@ -1237,32 +1237,32 @@
       "rewrite": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n"
+        "stdout": ""
       },
       "rewrite_approved": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n"
+        "stdout": ""
       },
       "rewrite_message_only": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"updatedInput\": null}}\n"
+        "stdout": "{\"systemMessage\": \"rewritten display\"}\n"
       },
       "rewrite_no_note": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"updatedInput\": {\"command\": \"safe\"}}}\n"
+        "stdout": ""
       },
       "rewrite_plus_allow_plus_warn": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\\n\\nextra warn\"}}\n"
+        "stdout": ""
       },
       "warn": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"additionalContext\": \"warn message\"}}\n"
+        "stdout": "{\"systemMessage\": \"warn message\"}\n"
       },
       "warn_no_message": {
         "exit": 0,
@@ -1272,49 +1272,49 @@
       "warn_with_notice": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionEnd\", \"additionalContext\": \"warn message\"}, \"systemMessage\": \"user notice\"}\n"
+        "stdout": "{\"systemMessage\": \"warn message\\n\\nuser notice\"}\n"
       }
     },
     "SessionStart": {
       "allow": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"allow\"}}\n"
+        "stdout": ""
       },
       "allow_with_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"allow\", \"additionalContext\": \"allow message\"}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"allow message\"}}\n"
       },
       "allow_with_notice": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"allow\"}, \"systemMessage\": \"user notice\"}\n"
+        "stdout": "{\"systemMessage\": \"user notice\"}\n"
       },
       "block": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"blocked message\"}}\n"
       },
       "block_confirm": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"confirm message\"}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"confirm message\"}}\n"
       },
       "block_no_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": null}}\n"
+        "stdout": ""
       },
       "block_plus_advisory_on_deny": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"blocked message\\n\\nAdditional advisories (not the reason for the deny):\\n\\nadvisory note\"}}\n"
       },
       "block_with_notice": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"blocked message\"}, \"systemMessage\": \"user notice\"}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"blocked message\"}, \"systemMessage\": \"user notice\"}\n"
       },
       "fail_open_gap": {
         "exit": 0,
@@ -1344,27 +1344,27 @@
       "rewrite": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n"
+        "stdout": ""
       },
       "rewrite_approved": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n"
+        "stdout": ""
       },
       "rewrite_message_only": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"updatedInput\": null}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"rewritten display\"}}\n"
       },
       "rewrite_no_note": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"updatedInput\": {\"command\": \"safe\"}}}\n"
+        "stdout": ""
       },
       "rewrite_plus_allow_plus_warn": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\\n\\nextra warn\"}}\n"
+        "stdout": ""
       },
       "warn": {
         "exit": 0,
@@ -1411,7 +1411,7 @@
       "block_no_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"decision\": \"block\", \"reason\": null}\n"
+        "stdout": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n"
       },
       "block_plus_advisory_on_deny": {
         "exit": 0,
@@ -1451,12 +1451,12 @@
       "rewrite": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"decision\": \"block\", \"reason\": null}\n"
+        "stdout": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n"
       },
       "rewrite_approved": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"decision\": \"block\", \"reason\": null}\n"
+        "stdout": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n"
       },
       "rewrite_message_only": {
         "exit": 0,
@@ -1466,12 +1466,12 @@
       "rewrite_no_note": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"decision\": \"block\", \"reason\": null}\n"
+        "stdout": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n"
       },
       "rewrite_plus_allow_plus_warn": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"decision\": \"block\", \"reason\": null}\n"
+        "stdout": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n"
       },
       "warn": {
         "exit": 0,
@@ -1493,17 +1493,17 @@
       "allow": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"allow\"}}\n"
+        "stdout": ""
       },
       "allow_with_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"allow\", \"additionalContext\": \"allow message\"}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"additionalContext\": \"allow message\"}}\n"
       },
       "allow_with_notice": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"allow\"}, \"systemMessage\": \"user notice\"}\n"
+        "stdout": "{\"systemMessage\": \"user notice\"}\n"
       },
       "block": {
         "exit": 0,
@@ -1518,7 +1518,7 @@
       "block_no_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": null}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"Blocked by capt-hook\"}}\n"
       },
       "block_plus_advisory_on_deny": {
         "exit": 0,
@@ -1558,27 +1558,27 @@
       "rewrite": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n"
+        "stdout": ""
       },
       "rewrite_approved": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n"
+        "stdout": ""
       },
       "rewrite_message_only": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"updatedInput\": null}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"additionalContext\": \"rewritten display\"}}\n"
       },
       "rewrite_no_note": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"updatedInput\": {\"command\": \"safe\"}}}\n"
+        "stdout": ""
       },
       "rewrite_plus_allow_plus_warn": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SubagentStart\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\\n\\nextra warn\"}}\n"
+        "stdout": ""
       },
       "warn": {
         "exit": 0,
@@ -1625,7 +1625,7 @@
       "block_no_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"decision\": \"block\", \"reason\": null}\n"
+        "stdout": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n"
       },
       "block_plus_advisory_on_deny": {
         "exit": 0,
@@ -1665,12 +1665,12 @@
       "rewrite": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"decision\": \"block\", \"reason\": null}\n"
+        "stdout": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n"
       },
       "rewrite_approved": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"decision\": \"block\", \"reason\": null}\n"
+        "stdout": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n"
       },
       "rewrite_message_only": {
         "exit": 0,
@@ -1680,12 +1680,12 @@
       "rewrite_no_note": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"decision\": \"block\", \"reason\": null}\n"
+        "stdout": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n"
       },
       "rewrite_plus_allow_plus_warn": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"decision\": \"block\", \"reason\": null}\n"
+        "stdout": "{\"decision\": \"block\", \"reason\": \"Continue working before stopping.\"}\n"
       },
       "warn": {
         "exit": 0,
@@ -1707,17 +1707,17 @@
       "allow": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"allow\"}}\n"
+        "stdout": ""
       },
       "allow_with_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"allow\", \"additionalContext\": \"allow message\"}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"allow message\"}}\n"
       },
       "allow_with_notice": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"allow\"}, \"systemMessage\": \"user notice\"}\n"
+        "stdout": "{\"systemMessage\": \"user notice\"}\n"
       },
       "block": {
         "exit": 0,
@@ -1732,7 +1732,7 @@
       "block_no_message": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": null}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"Blocked by capt-hook\"}}\n"
       },
       "block_plus_advisory_on_deny": {
         "exit": 0,
@@ -1772,27 +1772,27 @@
       "rewrite": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n"
+        "stdout": ""
       },
       "rewrite_approved": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\"}}\n"
+        "stdout": ""
       },
       "rewrite_message_only": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"updatedInput\": null}}\n"
+        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"rewritten display\"}}\n"
       },
       "rewrite_no_note": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"updatedInput\": {\"command\": \"safe\"}}}\n"
+        "stdout": ""
       },
       "rewrite_plus_allow_plus_warn": {
         "exit": 0,
         "status": "ok",
-        "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"permissionDecision\": \"allow\", \"updatedInput\": {\"command\": \"safe\"}, \"additionalContext\": \"rewrite note\\n\\nextra warn\"}}\n"
+        "stdout": ""
       },
       "warn": {
         "exit": 0,

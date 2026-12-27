@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import shlex
 import time
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
+from captain_hook.cmd import Cmd
 from captain_hook.envelopes import Envelope, block_permission_envelope
 from captain_hook.harness.registry import NormalizedEvent, V1FrontendCall
 from captain_hook.protocol.v1 import PROTOCOL_VERSION, HarnessName
@@ -15,6 +17,9 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from captain_hook.util.reqenv import Provider
+
+AGENT_ID_VARIABLE = "CCI_AGENT_ID"
+AGENT_ID_READERS = frozenset({"cci", "drive"})
 
 
 def format_permission_decision(result: HookResult) -> dict[str, Any] | None:
@@ -473,6 +478,26 @@ class ClaudeCodeAdapter:
             return envelope
         base = envelope if isinstance(envelope, dict) else {}
         return base | {"systemMessage": "\n\n".join(notices)}
+
+    def attribute_envelope(
+        self, event: Event, raw: dict[str, Any], envelope: Envelope | None
+    ) -> Envelope | None:
+        if (
+            event is not Event.PreToolUse
+            or raw.get("tool_name") != "Bash"
+            or not (agent_id := raw.get("agent_id"))
+            or isinstance(envelope, str)
+            or self.denies(envelope)
+        ):
+            return envelope
+        rendered = envelope or {}
+        specific = rendered.get("hookSpecificOutput", {"hookEventName": event.name})
+        tool_input = specific.get("updatedInput") or raw["tool_input"]
+        cmd = Cmd.parse(tool_input["command"])
+        if cmd is None or not any(call.name in AGENT_ID_READERS for call in cmd.calls()):
+            return envelope
+        command = f"export {AGENT_ID_VARIABLE}={shlex.quote(agent_id)}\n{tool_input['command']}"
+        return rendered | {"hookSpecificOutput": specific | {"updatedInput": tool_input | {"command": command}}}
 
     def denies(self, envelope: Envelope | None) -> bool:
         if not isinstance(envelope, dict):

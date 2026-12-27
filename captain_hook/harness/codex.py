@@ -409,3 +409,8 @@ class CodexAdapter(ClaudeCodeAdapter):
                         **({"additionalContext": result.note} if result.note else {}),
                     }
                 }
+
+    def attribute_envelope(
+        self, event: Event, raw: dict[str, Any], envelope: Envelope | None
+    ) -> Envelope | None:
+        return envelope

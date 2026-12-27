@@ -762,7 +762,9 @@ def v1_fail_open_response(
     resp = format_v1_response(
         req_type,
         req_id,
-        None if req_type in ("turn.stop", "subagent.stop", "permission.request") else HookResult(action=Action.warn, message=message),
+        None
+        if req_type in ("turn.stop", "subagent.stop", "permission.request", "session.end", "notification")
+        else HookResult(action=Action.warn, message=message),
         notices=(message,),
         stderr=stderr,
         elapsed_ms=elapsed_ms,

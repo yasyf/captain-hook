@@ -57,7 +57,6 @@ if TYPE_CHECKING:
 
     from captain_hook.cli import CliState
     from captain_hook.dispatch import Envelope
-    from captain_hook.harness.registry import V1FrontendCall
 
     class RegistryLike(Protocol):
         def get(self, *, stale_after: float | None = None) -> Any: ...
@@ -465,7 +464,6 @@ class ProductRuntime:
         ) or request.env.get("CURSOR_CONVERSATION_ID")
         initial_session_id = initial_session_id if isinstance(initial_session_id, str) and initial_session_id else None
 
-        v1_call: V1FrontendCall | None = None
         if (
             self._dispatcher is dispatch_event
             and parse_error is None
@@ -484,7 +482,7 @@ class ProductRuntime:
                 call = adapter.to_v1_request(
                     request.event,
                     raw_dict,
-                    request_id=request.id,
+                    request_id=str(request.id),
                     cwd=request.cwd,
                     root=request.root,
                     mandatory=request.mandatory,
@@ -493,59 +491,49 @@ class ProductRuntime:
                     deadline_unix_ms=request.deadline_unix_ms,
                     env=request.env,
                 )
-            if provider != "claude":
-                captured_stdout: list[str] = []
-                v1_resp, background = self._respond_v1(
-                    call.request,
-                    started=None,
-                    env_override=request.env,
-                    abandon=request.abandon,
-                    ephemeral_session=call.ephemeral_session,
-                    session_env=call.session_env,
-                    abandoned=abandoned,
-                    warmups=warmups,
-                    discovery_stdout=captured_stdout,
-                    agent_transcript_path=call.agent_transcript_path,
-                    ephemeral_cwd=call.ephemeral_cwd,
-                    omitted_fields=call.omitted_fields,
-                )
-                if v1_resp["type"] == "error":
-                    details = cast(Mapping[str, Any], v1_resp.get("details") or {})
-                    stderr = str(details.get("stderr") or "")
-                    stdout = "".join(captured_stdout)
-                    if isinstance(exit_code := details.get("exit"), int):
-                        return EventResponse(status="ok", stdout=stdout, stderr=stderr, exit=exit_code), None
-                    return EventResponse(status="error", stdout=stdout, stderr=stderr, exit=1), None
-                v1_event = resolve_v1_event(call.request)
-                canonical_raw = v1_request_to_dsl_raw(call)
-                reply_ctx = reqenv.RequestOverrides(
-                    env=request.env,
-                    cwd=request.cwd,
-                    client_ppid=request.client_ppid,
-                    session_id=call.session_id or "",
-                )
-                with reqenv.use_request(reply_ctx), use_dispatch(call.as_normalized(canonical_raw)):
-                    envelope = adapter.from_v1_response(v1_resp, call)
-                    envelope = attributed(v1_event, canonical_raw, envelope)
-                stdout = "".join(captured_stdout) + (envelope_text(envelope) + "\n" if envelope else "")
-                stderr = str(v1_resp.get("stderr") or "")
-                guard = cast(GuardCompletion, v1_resp.get("guard") or "")
-                return EventResponse(status="ok", stdout=stdout, stderr=stderr, exit=0, guard=guard), background
-            v1_call = call
-
-        raw_deadline = v1_call.request["context"].get("deadline_unix_ms") if v1_call is not None else None
-        deadline_unix_ms = (
-            resolve_deadline_unix_ms(
-                v1_call.request["type"], raw_deadline if isinstance(raw_deadline, int) else None
+            captured_stdout: list[str] = []
+            v1_resp, background = self._respond_v1(
+                call.request,
+                started=None,
+                env_override=request.env,
+                abandon=request.abandon,
+                ephemeral_session=call.ephemeral_session,
+                session_env=call.session_env,
+                abandoned=abandoned,
+                warmups=warmups,
+                discovery_stdout=captured_stdout,
+                agent_transcript_path=call.agent_transcript_path,
+                ephemeral_cwd=call.ephemeral_cwd,
+                omitted_fields=call.omitted_fields,
             )
-            if v1_call is not None
-            else request.deadline_unix_ms
-        )
+            if v1_resp["type"] == "error":
+                details = cast(Mapping[str, Any], v1_resp.get("details") or {})
+                stderr = str(details.get("stderr") or "")
+                stdout = "".join(captured_stdout)
+                if isinstance(exit_code := details.get("exit"), int):
+                    return EventResponse(status="ok", stdout=stdout, stderr=stderr, exit=exit_code), None
+                return EventResponse(status="error", stdout=stdout, stderr=stderr, exit=1), None
+            v1_event = resolve_v1_event(call.request)
+            canonical_raw = v1_request_to_dsl_raw(call)
+            reply_ctx = reqenv.RequestOverrides(
+                env=request.env,
+                cwd=request.cwd,
+                client_ppid=request.client_ppid,
+                session_id=call.session_id or "",
+            )
+            with reqenv.use_request(reply_ctx), use_dispatch(call.as_normalized(canonical_raw)):
+                envelope = adapter.from_v1_response(v1_resp, call)
+                envelope = attributed(v1_event, canonical_raw, envelope)
+            stdout = "".join(captured_stdout) + (envelope_text(envelope) + "\n" if envelope else "")
+            stderr = str(v1_resp.get("stderr") or "")
+            guard = cast(GuardCompletion, v1_resp.get("guard") or "")
+            return EventResponse(status="ok", stdout=stdout, stderr=stderr, exit=0, guard=guard), background
+
         scoped = _ScopedRequest(
             env=request.env,
             cwd=request.cwd,
             client=_Client(request.client_ppid),
-            deadline_unix_ms=deadline_unix_ms,
+            deadline_unix_ms=request.deadline_unix_ms,
             abandon=request.abandon,
         )
         with request_scope(scoped, initial_session_id) as buffers:
@@ -553,17 +541,10 @@ class ProductRuntime:
                 note_session(initial_session_id)
                 buffers.stderr.write(f"Malformed stdin: {parse_error}\n")
                 return self._response(buffers), None
-            if v1_call is not None:
-                dispatch_event_kind = resolve_v1_event(v1_call.request)
-                canonical_raw = v1_request_to_dsl_raw(v1_call)
-                normalized = v1_call.as_normalized(canonical_raw)
-                dispatch_raw: Any = canonical_raw
-                session_id = v1_call.session_id
-            else:
-                normalized = normalize_event(request.event, raw_dict) if raw_dict is not None else None
-                session_id = normalized.session_id if normalized is not None else initial_session_id
-                dispatch_raw = normalized.raw if normalized is not None else raw
-                dispatch_event_kind = normalized.event if normalized is not None else event
+            normalized = normalize_event(request.event, raw_dict) if raw_dict is not None else None
+            session_id = normalized.session_id if normalized is not None else initial_session_id
+            dispatch_raw = normalized.raw if normalized is not None else raw
+            dispatch_event_kind = normalized.event if normalized is not None else event
             note_session(session_id)
             try:
                 if normalized is not None:
@@ -576,7 +557,6 @@ class ProductRuntime:
                                     dispatch_raw,
                                     session_id,
                                     buffers,
-                                    v1_call=v1_call,
                                 )
                         else:
                             background, guard = self._dispatch(
@@ -585,7 +565,6 @@ class ProductRuntime:
                                 dispatch_raw,
                                 session_id,
                                 buffers,
-                                v1_call=v1_call,
                             )
                 else:
                     background, guard = self._dispatch(request, dispatch_event_kind, dispatch_raw, session_id, buffers)
@@ -629,8 +608,6 @@ class ProductRuntime:
         raw: Any,
         session_id: str | None,
         buffers: RequestBuffers,
-        *,
-        v1_call: V1FrontendCall | None = None,
     ) -> tuple[Background, GuardCompletion]:
         session_dir = ensure_session(_session(session_id)) if session_id else None
         stale_after = PROMPT_REBUILD_WAIT_SECONDS if event is Event.UserPromptSubmit else None
@@ -654,23 +631,13 @@ class ProductRuntime:
             self._guarded_events[request.root] = guarded_events(snapshot.state)
             required = mandatory_completions(event)
             try:
-                if v1_call is not None:
-                    output, background = self._dispatcher(
-                        Path(request.root),
-                        event,
-                        raw,
-                        session_dir=session_dir,
-                        transcript_loader=self._transcript_loader,
-                        v1_call=v1_call,
-                    )
-                else:
-                    output, background = self._dispatcher(
-                        Path(request.root),
-                        event,
-                        raw,
-                        session_dir=session_dir,
-                        transcript_loader=self._transcript_loader,
-                    )
+                output, background = self._dispatcher(
+                    Path(request.root),
+                    event,
+                    raw,
+                    session_dir=session_dir,
+                    transcript_loader=self._transcript_loader,
+                )
             except (Exception, SystemExit) as exc:
                 unfinished = unfinished_mandatory(required)
                 settled = reqenv.mandatory_phase().verdict

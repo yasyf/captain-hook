@@ -632,6 +632,11 @@ class CursorCommonAdapter:
         combined = f"{existing}\n\n{joined}" if existing else joined
         return envelope | {"user_message": combined}
 
+    def attribute_envelope(
+        self, event: Event, raw: dict[str, Any], envelope: Envelope | None
+    ) -> Envelope | None:
+        return envelope
+
     def denies(self, envelope: Envelope | None) -> bool:
         if not isinstance(envelope, dict):
             return False

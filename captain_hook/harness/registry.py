@@ -110,6 +110,10 @@ class HarnessAdapter(Protocol):
 
     def attach_notices(self, event: Event, envelope: Envelope | None, notices: Sequence[str]) -> Envelope | None: ...
 
+    def attribute_envelope(
+        self, event: Event, raw: dict[str, Any], envelope: Envelope | None
+    ) -> Envelope | None: ...
+
     def denies(self, envelope: Envelope | None) -> bool: ...
 
     def fail_open_envelope(self, event: Event, message: str) -> dict[str, Any]: ...
@@ -142,6 +146,10 @@ def _registry() -> dict[Provider, HarnessAdapter]:
 
 def adapter_for(provider: Provider) -> HarnessAdapter:
     return _registry()[provider]
+
+
+def all_adapters() -> tuple[HarnessAdapter, ...]:
+    return tuple(_registry().values())
 
 
 def detect_provider(event_name: str | None = None, raw: Mapping[str, Any] | None = None) -> Provider:
