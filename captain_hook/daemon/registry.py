@@ -136,7 +136,7 @@ def shared_generation(path: Path) -> LanguageGeneration | None:
 
 
 def _language_markers(root: Path, *, since: float) -> tuple[str, ...]:
-    if manager.contains_home(root):
+    if plugins.plugin_scope() == "pi" or manager.contains_home(root):
         return ()
     stamp = (_stat_entry(root), _stat_entry(root / ".gitignore"))
     if (hit := shared_generation(path := marker_path(root))) is not None and hit.current(
@@ -252,8 +252,11 @@ def _roster_entry(path: Path) -> RosterEntry:
 
 def _roster_stamp(root: Path, scope: str | None = None) -> RosterStamp:
     resolved = plugins.plugin_scope() if scope is None else scope
-    claude_paths = (plugins.installed_plugins_path(), *plugins.settings_stack(root))
-    paths = (*claude_paths, *plugins.pi_settings_stack(root)) if resolved == "pi" else claude_paths
+    paths = (
+        plugins.pi_settings_stack(root)
+        if resolved == "pi"
+        else (plugins.installed_plugins_path(), *plugins.settings_stack(root))
+    )
     return tuple((path, _roster_entry(path)) for path in paths)
 
 

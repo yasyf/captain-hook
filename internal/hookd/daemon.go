@@ -18,7 +18,7 @@ const (
 func hostDaemon() daemonkit.Daemon {
 	return daemonkit.Daemon{
 		Label:       hostServiceLabel,
-		Schemas:     []daemonkit.Schema{hostSchema},
+		Schemas:     []daemonkit.Schema{hostSchema, legacyHostSchema},
 		Restart:     daemonkit.RestartOnFailure,
 		Shutdown:    daemonkit.Grace(hostShutdownTimeout),
 		MaxFrame:    maxHostFrame,

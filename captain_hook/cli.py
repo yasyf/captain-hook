@@ -137,24 +137,28 @@ class CliState:
         load_gitignore(self.root)
         if (root := str(self.root)) not in sys.path:
             sys.path.append(root)
+        pi_scope = plugins.plugin_scope() == "pi"
         if self.packs is None:
             discover_hooks(self.hooks_dir)
         if scope == "hooks":
             return []
-        if self.packs is None:
+        if self.packs is None and not pi_scope:
             names = manager.active_builtins(self.root) if languages is None else manager.builtins_for(languages)
             packs = [*(manager.resolve_builtin(name) for name in names), *self.plugin_packs()]
+            resource_packs = packs
         else:
             guards = [manager.resolve_builtin(name) for name in sorted(manager.GUARD_PACKS)]
-            packs = [*guards, *plugins.resolve_session_packs(self.root, self.packs)]
+            extra = self.plugin_packs() if self.packs is None else plugins.resolve_session_packs(self.root, self.packs)
+            packs = [*guards, *extra]
+            resource_packs = extra
         for pack_ in packs:
             discover_pack(pack_.name, pack_.path)
-        if self.packs is not None:
+        if self.packs is not None or pi_scope:
             _state.hooks[:] = [h for h in _state.hooks if h.pack_name not in manager.GUARD_PACKS or h.spec.mandatory]
         register_pack_tools(packs)
         before = len(_state.hooks)
         # Resource provisioning is one shared SessionStart hook; register it once with the union.
-        if resources := list(dict.fromkeys(r for pack_ in packs for r in pack_.descriptor.resources)):
+        if resources := list(dict.fromkeys(r for pack_ in resource_packs for r in pack_.descriptor.resources)):
             register_resource_provisioning(resources)
         # The PR announcer's gating all lives in collect_announcements, so it registers unconditionally.
         register_pr_announcements()
@@ -1353,6 +1357,7 @@ def transcripts_warm(session_id: str, root: Path, max_seconds: int) -> None:
 )
 def worker(socket_path: Path | None) -> None:
     """Serve the Protocol v1 neutral event worker over NDJSON stdio or a Unix domain socket."""
+    # TODO: delete once agent-core consumers move to the pi package
     from captain_hook.worker.v1 import serve_stdio, serve_uds
 
     if socket_path is not None:

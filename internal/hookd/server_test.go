@@ -20,7 +20,8 @@ func TestHostDaemonValidatesOnBothHalves(t *testing.T) {
 	if err := daemon.ValidateForClient(); err != nil {
 		t.Fatalf("ValidateForClient: %v", err)
 	}
-	if daemon.Schemas[0] != hostSchema || daemon.MaxFrame != maxHostFrame {
+	if len(daemon.Schemas) != 2 || daemon.Schemas[0] != hostSchema || daemon.Schemas[1] != legacyHostSchema ||
+		daemon.MaxFrame != maxHostFrame {
 		t.Fatalf("daemon = %#v", daemon)
 	}
 }

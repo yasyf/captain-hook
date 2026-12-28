@@ -41,7 +41,6 @@ from captain_hook.worker.v1 import V1WorkerServer
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = REPO_ROOT / "tests" / "fixtures" / "protocol_v1" / "schema"
 FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures" / "protocol_v1" / "fixtures"
-UPSTREAM_PROTOCOL_DIR = Path.home() / "Code" / "pi-core-spike" / "protocol"
 
 
 def load_schema_registry() -> tuple[Registry[Any], dict[str, dict[str, Any]]]:
@@ -94,18 +93,6 @@ class FakeRegistry:
 
 
 class TestProtocolV1Goldens:
-    def test_fixtures_match_upstream_spec_when_present(self) -> None:
-        if not UPSTREAM_PROTOCOL_DIR.is_dir():
-            pytest.skip("upstream pi-core-spike spec repo not present")
-        for sub in ("schema", "fixtures"):
-            upstream = UPSTREAM_PROTOCOL_DIR / sub
-            local = REPO_ROOT / "tests" / "fixtures" / "protocol_v1" / sub
-            upstream_files = sorted(p.name for p in upstream.glob("*.json"))
-            local_files = sorted(p.name for p in local.glob("*.json"))
-            assert local_files == upstream_files
-            for name in upstream_files:
-                assert (local / name).read_bytes() == (upstream / name).read_bytes()
-
     @pytest.mark.parametrize("fixture_path", sorted(FIXTURES_DIR.glob("*.json")), ids=lambda p: p.name)
     def test_all_golden_fixtures_validate_against_v1_schemas(self, fixture_path: Path) -> None:
         data = json.loads(fixture_path.read_text(encoding="utf-8"))
@@ -125,7 +112,19 @@ class TestProtocolV1Goldens:
                 validate_v1_message(msg)
                 if msg["type"] in ("hello", "health.ping") or (
                     not msg["type"].endswith(".ok")
-                    and msg["type"] not in ("error", "tools.list", "tools.call", "tools.progress", "tools.result", "tools.cancel", "tools.changed", "message.deliver", "message.ack", "session.registry")
+                    and msg["type"]
+                    not in (
+                        "error",
+                        "tools.list",
+                        "tools.call",
+                        "tools.progress",
+                        "tools.result",
+                        "tools.cancel",
+                        "tools.changed",
+                        "message.deliver",
+                        "message.ack",
+                        "session.registry",
+                    )
                 ):
                     decode_v1_frame(json.dumps(msg).encode("utf-8"))
         elif kind == "registry_and_delivery":

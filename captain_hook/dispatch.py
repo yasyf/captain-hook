@@ -82,7 +82,11 @@ SHORT_EVENT_MARGIN_SECONDS = 0.25
 
 
 def sync_deadline_margin(event: Event) -> float:
-    return SHORT_EVENT_MARGIN_SECONDS if event in (Event.SessionEnd, Event.Notification) else SYNC_DEADLINE_MARGIN_SECONDS
+    if event in (Event.SessionEnd, Event.Notification) or reqenv.provider() == "pi":
+        return SHORT_EVENT_MARGIN_SECONDS
+    return SYNC_DEADLINE_MARGIN_SECONDS
+
+
 MANDATORY_HOOK_THREADS = 8
 MANDATORY_COLLECT_SLACK_SECONDS = 0.25
 ASYNC_HOOK_TIMEOUT_SECONDS = 180.0
@@ -818,20 +822,15 @@ def denies(envelope: Envelope | None) -> bool:
     if not isinstance(envelope, dict):
         return False
     from captain_hook.harness.registry import adapter_for, all_adapters, current_dispatch
-    from captain_hook.protocol.v1 import v1_response_denies
 
     if (active := current_dispatch()) is not None:
-        if active.provider == "pi":
-            return v1_response_denies(envelope)
         return adapter_for(active.provider).denies(envelope)
-    return v1_response_denies(envelope) or any(adapter.denies(envelope) for adapter in all_adapters())
+    return any(adapter.denies(envelope) for adapter in all_adapters())
 
 
 def attributed(event: Event, raw: dict[str, Any], envelope: Envelope | None) -> Envelope | None:
-    from captain_hook.harness.registry import current_adapter, current_provider
+    from captain_hook.harness.registry import current_adapter
 
-    if current_provider() == "pi":
-        return envelope
     return current_adapter().attribute_envelope(event, raw, envelope)
 
 
@@ -859,9 +858,7 @@ def dispatch_hooks_verdict(
         unstarted: list[Future[HookResult | None]] = [Future() for _ in closed]
         for future in unstarted:
             future.cancel()
-        return fold_results(
-            *in_registration_order(entries + closed, futures + unstarted), margin
-        )
+        return fold_results(*in_registration_order(entries + closed, futures + unstarted), margin)
     matching, events = measured_call("prepare", "", prepare_hook_events, evt, async_=False, mandatory=False)
     if not matching:
         return fold_results(entries, futures, margin)
@@ -875,9 +872,7 @@ def dispatch_hooks_verdict(
     fanout = Fanout(len(groups))
     try:
         started = start_hooks(matching, groups, events, session_dir, margin, fanout, blocked)
-        return fold_results(
-            *in_registration_order(entries + matching, futures + started), margin
-        )
+        return fold_results(*in_registration_order(entries + matching, futures + started), margin)
     finally:
         fanout.close()
 

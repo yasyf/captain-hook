@@ -663,6 +663,13 @@ def format_v1_response(
             elif result.action is Action.block:
                 resp["action"] = "block"
                 resp["reason"] = result.message or "Blocked by capt-hook"
+            elif result.action is Action.rewrite and isinstance(
+                prompt := (result.updated_input or {}).get("prompt"), str
+            ):
+                resp["action"] = "transform"
+                resp["transformed_prompt"] = prompt
+                if result.note:
+                    resp["additional_context"] = result.note
             else:
                 resp["action"] = "allow"
                 if ctx := result_context(result):

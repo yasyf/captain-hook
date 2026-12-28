@@ -110,9 +110,7 @@ class HarnessAdapter(Protocol):
 
     def attach_notices(self, event: Event, envelope: Envelope | None, notices: Sequence[str]) -> Envelope | None: ...
 
-    def attribute_envelope(
-        self, event: Event, raw: dict[str, Any], envelope: Envelope | None
-    ) -> Envelope | None: ...
+    def attribute_envelope(self, event: Event, raw: dict[str, Any], envelope: Envelope | None) -> Envelope | None: ...
 
     def denies(self, envelope: Envelope | None) -> bool: ...
 
@@ -132,12 +130,14 @@ def _registry() -> dict[Provider, HarnessAdapter]:
         from captain_hook.harness.codex import CodexAdapter
         from captain_hook.harness.cursor.cloud import CursorCloudAdapter
         from captain_hook.harness.cursor.ide import CursorIdeAdapter
+        from captain_hook.harness.pi import PiAdapter
 
         _ADAPTERS = {
             "claude": ClaudeCodeAdapter(),
             "codex": CodexAdapter(),
             "cursor": CursorIdeAdapter(),
             "cursor_cloud": CursorCloudAdapter(),
+            "pi": PiAdapter(),
         }
     return _ADAPTERS
 
@@ -156,7 +156,7 @@ def detect_provider(event_name: str | None = None, raw: Mapping[str, Any] | None
         assert explicit is not None
         return explicit
     detected = reqenv.provider()
-    if detected in ("codex", "cursor", "cursor_cloud"):
+    if detected in ("codex", "cursor", "cursor_cloud", "pi"):
         return detected
     from captain_hook.harness.cursor.common import is_cursor_event
 
@@ -180,8 +180,7 @@ def current_provider() -> Provider | None:
 
 
 def current_adapter() -> HarnessAdapter:
-    provider = current_provider()
-    return adapter_for("claude" if provider is None or provider == "pi" else provider)
+    return adapter_for(current_provider() or "claude")
 
 
 @contextmanager
@@ -198,8 +197,9 @@ def resolve_event_name(event_name: str) -> Event:
         return Event[event_name]
     except KeyError:
         from captain_hook.harness.cursor.common import CURSOR_EVENT_MAP
+        from captain_hook.harness.pi import PI_EVENT_MAP
 
-        if (mapped := CURSOR_EVENT_MAP.get(event_name)) is not None:
+        if (mapped := CURSOR_EVENT_MAP.get(event_name) or PI_EVENT_MAP.get(event_name)) is not None:
             return mapped
         raise
 

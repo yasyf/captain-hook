@@ -1,0 +1,14 @@
+{
+  "name": "capt-hook",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./extensions/capt-hook.ts"],
+    "skills": ["./captain_hook/skills"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}
