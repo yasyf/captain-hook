@@ -373,12 +373,7 @@ def _prepare_event_dispatch(
     if (
         (event is Event.SubagentStop and raw.get("agent_transcript_path"))
         or (event in TOOL_EVENTS and in_lane)
-        or (
-            root_session
-            and event is Event.UserPromptSubmit
-            and parent is not None
-            and claim_unborn(session_dir, parent)
-        )
+        or (root_session and event is Event.UserPromptSubmit and parent is not None and claim_unborn(session_dir, parent))
     ):
         unborn.set()
 
