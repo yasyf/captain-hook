@@ -23,19 +23,19 @@ if TYPE_CHECKING:
 WORKER = {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}
 
 
+def method_word(arg: str, following: str | None, long: str) -> str | None:
+    if arg in ("-X", long):
+        return following
+    if arg.startswith("-X"):
+        return arg[2:]
+    return arg.partition("=")[2] if arg.startswith(f"{long}=") else None
+
+
 def explicit_methods(args: tuple[str, ...], long: str) -> list[str]:
     return [
         method.upper()
-        for arg, following in zip(args, (*args[1:], ""), strict=True)
-        if (
-            method := following
-            if arg in ("-X", long)
-            else arg[2:]
-            if arg.startswith("-X")
-            else arg.partition("=")[2]
-            if arg.startswith(f"{long}=")
-            else ""
-        )
+        for arg, following in zip(args, (*args[1:], None), strict=True)
+        if (method := method_word(arg, following, long))
     ]
 
 
