@@ -105,9 +105,10 @@ def test_existential_negative_exhausts_the_validated_final_page():
         assert sum(request["operation"] == "resume" for request in operations) == 1
 
 
-def test_existential_restarts_the_whole_boolean_attempt_after_a_late_stale_handle():
+@pytest.mark.parametrize("status", ["stale_handle", "changed"])
+def test_existential_restarts_the_whole_boolean_attempt_after_a_late_invalidation(status):
     attempts = [
-        [inputs_page("old", cursor="old"), "stale_handle"],
+        [inputs_page("old", cursor="old"), status],
         [inputs_page("new", cursor="new"), inputs_page("positive")],
     ]
     with paged_session(attempts) as (session, operations):
@@ -125,11 +126,18 @@ def test_existential_restarts_the_whole_boolean_attempt_after_a_late_stale_handl
 
 @pytest.mark.parametrize("status", ["changed", "stale_cursor"])
 def test_existential_late_failure_cannot_become_a_complete_negative(status):
-    with paged_session([[inputs_page("negative", cursor="first"), status]]) as (session, operations):
+    attempts = (
+        [[inputs_page("negative", cursor="first"), status], [inputs_page("negative", cursor="second"), status]]
+        if status == "changed"
+        else [[inputs_page("negative", cursor="first"), status]]
+    )
+    with paged_session(attempts) as (session, operations):
         with pytest.raises(EvidenceIncomplete) as caught:
             session.any_deep_input(lambda _: False)
         assert caught.value.status == status
-        assert sum(request["operation"] == "prepare_graph" for request in operations) == 1
+        expected = 2 if status == "changed" else 1
+        assert sum(request["operation"] == "prepare_graph" for request in operations) == expected
+        assert sum(request["operation"] == "query_graph" for request in operations) == expected
 
 
 def test_existential_stale_retry_is_bounded():

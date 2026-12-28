@@ -856,6 +856,34 @@ class TestDecide:
         )
         assert found(judge, ctx) is None
 
+    def test_a_judge_refusal_reports_its_reason_and_keeps_or_fallthrough(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        said = Evidence(id="words:1a2b3c4d5e6f", source="prompt", quote="post it")
+        ctx = Context.fake("test.write", PLACE, said=[said], tree=TREE)
+        object.__setattr__(ctx, "evt", event(tmp_path))
+        answer = LabelAnswer("none", {"none": 0.9, "words:1a2b3c4d5e6f": 0.1}, 0.9)
+        monkeypatch.setattr(
+            spawnllm, "decide_sync", MagicMock(return_value=Decision({"permits": answer}, "jev-1.13.0", 120, 95.0))
+        )
+        assert declared(Rule("said", UserSaid("never")), quiet_empty=True).decide(ctx) == Deny(ASK, "")
+
+        refused = declared(Rule("judged", Decide("permit")), Rule("said", UserSaid("never")), quiet_empty=True).decide(
+            ctx
+        )
+        expected = "judged: the judge refused (jev-1.13.0 is sure no single item permits exactly this action)"
+        assert refused == Deny(ASK, expected)
+        assert 0 < len(refused.detail.encode("utf-8")) <= 160
+
+        or_miss = declared(Rule("either", Or(Decide("permit"), UserSaid("never"))), quiet_empty=True).decide(ctx)
+        assert or_miss == Deny(ASK, expected.replace("judged:", "either:"))
+
+        default = declared(Rule("judged", Decide("permit")), Rule("said", UserSaid("never"))).decide(ctx)
+        assert default == Deny(ASK, "judged: nothing found; said: nothing found")
+
+        or_hit = declared(Rule("either", Or(Decide("permit"), UserSaid("post it"))), quiet_empty=True).decide(ctx)
+        assert isinstance(or_hit, Allow) and or_hit.ticket.rule == "either"
+
     def test_jev_split_between_two_permitting_items_allows_on_the_likelier(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

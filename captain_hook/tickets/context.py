@@ -643,6 +643,7 @@ class Context:
         sources: Where the user's words, answers, the tree's tool calls, and the user's rulings are read.
         evt: The event being decided; ``None`` for a context a test builds.
         facts: Lookups a hook injects by type, such as a thread read from a chat system.
+        refusals: Reasons judges refused evidence while deciding rules over this context.
     """
 
     kind: str
@@ -655,6 +656,7 @@ class Context:
     sources: Sources
     evt: BaseHookEvent | None = None
     facts: dict[type, Any] = field(default_factory=dict[type, Any])
+    refusals: list[str] = field(default_factory=list[str], compare=False, repr=False)
 
     @classmethod
     def of(

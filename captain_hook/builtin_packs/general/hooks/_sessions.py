@@ -1980,6 +1980,7 @@ TERMINAL_CLOSE = Tickets(
     "cc-notes answer before the closing session starts.",
     ttl=RETRY_WINDOW,
     hook="sessions",
+    quiet_empty=True,
 )
 WORKTREE_REMOVE = Tickets(
     "sessions.worktree-rm",
@@ -1989,6 +1990,7 @@ WORKTREE_REMOVE = Tickets(
     deny="Have the owner name the worktree selector in a cc-notes answer before the removing session starts.",
     ttl=RETRY_WINDOW,
     hook="sessions",
+    quiet_empty=True,
 )
 LAUNCHD_STOP = Tickets(
     "sessions.launchctl",
@@ -1999,6 +2001,7 @@ LAUNCHD_STOP = Tickets(
     "starts.",
     ttl=RETRY_WINDOW,
     hook="sessions",
+    quiet_empty=True,
 )
 TASK_STOP = Tickets(
     "sessions.task-stop",
@@ -2009,6 +2012,7 @@ TASK_STOP = Tickets(
     "this agent started, or have the owner name the task id in a cc-notes answer before the stopping session starts.",
     hook="sessions",
     own_session=True,
+    quiet_empty=True,
 )
 KILL_PROCESS = Tickets(
     "sessions.kill",
@@ -2019,6 +2023,7 @@ KILL_PROCESS = Tickets(
     f"{' and '.join(sorted(KILL_RULING_TAGS))} before the acting session starts.",
     ttl=RETRY_WINDOW,
     hook="sessions",
+    quiet_empty=True,
 )
 KILL_SESSION = Tickets(
     "sessions.kill-session",
@@ -2029,6 +2034,7 @@ KILL_SESSION = Tickets(
     f"tagged {' and '.join(sorted(KILL_RULING_TAGS))} before the acting session starts.",
     ttl=RETRY_WINDOW,
     hook="sessions",
+    quiet_empty=True,
 )
 
 
@@ -2044,6 +2050,7 @@ def owner_named(kind: str, key: str, target: str) -> Tickets:
         deny=f"Ask the owner to name the {target} and say to end it; their answer lifts this block once.",
         ttl=OWNER_NAMED_TTL,
         hook=f"{kind}.owner",
+        quiet_empty=True,
     )
 
 
@@ -2059,6 +2066,7 @@ KILL_TAPPED = Tickets(
     deny="Ask on a board card whose words name the pid or script and your lane; the owner's yes lifts one kill.",
     ttl=RETRY_WINDOW,
     hook="sessions.kill.tap",
+    quiet_empty=True,
 )
 KILL_ASKED = Tickets(
     "sessions.kill.asked",
@@ -2068,6 +2076,7 @@ KILL_ASKED = Tickets(
     deny="Ask the owner which leftover processes to end; their typed words lift one kill of each.",
     ttl=RETRY_WINDOW,
     hook="sessions.kill.asked",
+    quiet_empty=True,
 )
 OWNER_NAMED = {
     TERMINAL_CLOSE.kind: TERMINAL_CLOSE_NAMED,
@@ -2085,6 +2094,7 @@ SETTLED_CLOSE = Tickets(
     "recorded in cc-notes before the closing session.",
     ttl=None,
     hook="sessions",
+    quiet_empty=True,
 )
 
 
@@ -2102,13 +2112,17 @@ def refusal(message: str, hook: str, refused: Deny) -> Ungranted:
     return Ungranted(message, f"{hook}: {refused.detail}" if refused.detail else "")
 
 
+def noted(ungranted: Ungranted, hook: str, refused: Deny) -> str:
+    return " ".join(part for part in (ungranted.detail, refused.detail and f"{hook}: {refused.detail}") if part)
+
+
 def owner_lift(evt: BaseHookEvent, tickets: Tickets, action: Proposal, ungranted: Ungranted) -> Ungranted | None:
     """``None`` when the owner named *action*'s target in their own words, for the spawning root only, once."""
     if (named := OWNER_NAMED.get(tickets.kind)) is None or not spawning_root(evt):
         return ungranted
     if isinstance(verdict := named.check(evt, action), Allow):
         return None
-    return Ungranted(ungranted.message, f"{ungranted.detail} {named.hook}: {verdict.detail}".strip())
+    return Ungranted(ungranted.message, noted(ungranted, named.hook, verdict))
 
 
 def lift(
@@ -2153,7 +2167,7 @@ def kill_lift(evt: BaseHookEvent, row: ProcessRow, message: str) -> Ungranted | 
         if (ungranted := lift(evt, tickets, action, message, owner=False)) is None:
             return None
         refusals.append(ungranted)
-    ungranted = refusals[0] if refusals else Ungranted(message)
+    ungranted = next((item for item in refusals if item.detail), refusals[0]) if refusals else Ungranted(message)
     if (untapped := tap_lift(evt, row, ungranted)) is None:
         return None
     named = Proposal(
@@ -2191,7 +2205,7 @@ def asked_lift(
         summary=f"kill -{signal} {row.pid}",
     )
     if not isinstance(verdict := KILL_ASKED.check(evt, action), Allow):
-        return Ungranted(message, f"{ungranted.detail} {KILL_ASKED.hook}: {verdict.detail}".strip())
+        return Ungranted(message, noted(ungranted, KILL_ASKED.hook, verdict))
     if (
         isinstance(now := read_ownership(), Ownership)
         and now.table.rows.get(row.pid) == row

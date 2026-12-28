@@ -302,7 +302,6 @@ set_tool_input(
     "sonnet",
     tool="Agent|Task",
     only_if=[Agent("Explore|claude-code-guide")],
-    note="Recon subagents run on sonnet, not the haiku default. Pinned `model='sonnet'` on this spawn.",
     tests={
         Input(agent_type="Explore"): Rewrite(model="sonnet"),
         Input(agent_type="Explore", model="haiku"): Allow(),
@@ -455,6 +454,7 @@ llm_nudge(
         ),
         Agent("Explore|claude-code-guide|codex-wrapper|codex:codex-wrapper"),
     ],
+    max_fires=1,
     agent=False,
     transcript=False,
     lean_jev=True,

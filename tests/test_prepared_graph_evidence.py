@@ -1,5 +1,6 @@
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -482,6 +483,115 @@ def test_a_prepared_graph_that_stays_expired_after_one_more_preparation_is_typed
         session.has_edit_to("src/**")
     assert client.prepare_count == 2
     assert [operation for operation, _ in client.requests].count("query_graph") == 2
+
+
+@pytest.mark.parametrize("status", ["stale_handle", "changed"])
+def test_graph_is_prepared_again_once_on_invalidation(status):
+    class Once(RecordingClient):
+        left = 1
+
+        def pages(self, operation, **arguments):
+            if operation == "query_graph" and self.left:
+                self.left = 0
+                self.requests.append((operation, arguments))
+                raise EvidenceIncomplete(status, "prepared graph source changed")
+            yield from super().pages(operation, **arguments)
+
+    client = Once()
+    session = session_with_sources(client, 1)
+
+    assert session.has_edit_to("src/**") is False
+    assert session.has_read("README.md") is False
+    assert client.prepare_count == 2
+    assert session.graph.lapses == 1
+    assert [operation for operation, _ in client.requests] == [
+        "prepare_graph",
+        "query_graph",
+        "prepare_graph",
+        "query_graph",
+        "query_graph",
+    ]
+
+
+def test_repeat_changed_failure_discards_handle_and_stays_unwrapped():
+    from captain_hook.snapshots.client import GraphEvidenceExpired
+
+    client = RecordingClient()
+    client.fail_query = "changed"
+    session = session_with_sources(client, 1)
+
+    with pytest.raises(EvidenceIncomplete, match="prepared graph expired") as caught:
+        session.has_edit_to("src/**")
+    assert caught.value.status == "changed"
+    assert not isinstance(caught.value, GraphEvidenceExpired)
+    assert client.prepare_count == 2
+    assert [operation for operation, _ in client.requests].count("query_graph") == 2
+    assert session.graph.outcome is None
+    assert session.graph.lapses == 2
+    assert not client._graphs
+
+
+def test_paged_graph_query_recovers_on_late_changed_without_partial_or_duplicate_results():
+    from tests.test_snapshot_existential import inputs_page, paged_session
+
+    attempts = [
+        [inputs_page("stale-first", cursor="c1"), "changed"],
+        [inputs_page("fresh-first", cursor="c2"), inputs_page("fresh-second")],
+    ]
+    with paged_session(attempts) as (session, operations):
+        assert [window.commands[0] for window in session.deep_inputs()] == ["fresh-first", "fresh-second"]
+        assert sum(request["operation"] == "prepare_graph" for request in operations) == 2
+        assert sum(request["operation"] == "query_graph" for request in operations) == 2
+        assert sum(request["operation"] == "resume" for request in operations) == 2
+
+    repeat_attempts = [
+        [inputs_page("first", cursor="c1"), "changed"],
+        [inputs_page("second", cursor="c2"), "changed"],
+    ]
+    with paged_session(repeat_attempts) as (session, operations):
+        with pytest.raises(EvidenceIncomplete) as caught:
+            list(session.deep_inputs())
+        assert caught.value.status == "changed"
+        assert sum(request["operation"] == "prepare_graph" for request in operations) == 2
+        assert sum(request["operation"] == "query_graph" for request in operations) == 2
+
+
+@pytest.mark.parametrize("path_kind", ["query_pages", "any_input"])
+@pytest.mark.parametrize("elapsed", [0.2, 0.8])
+def test_changed_reprepare_respects_existing_deadline(monkeypatch, path_kind, elapsed):
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr("captain_hook.snapshots.client.time.time", lambda: clock.now)
+
+    class TimedClient(RecordingClient):
+        left = 1
+
+        def pages(self, operation, **arguments):
+            if operation == "query_graph" and self.left:
+                self.left = 0
+                self.requests.append((operation, arguments))
+                clock.now += elapsed
+                raise EvidenceIncomplete("changed", "prepared graph source changed")
+            if operation == "query_graph" and arguments["query"]["kind"] == "deep_predicate_inputs":
+                self.requests.append((operation, arguments))
+                yield {"kind": "records", "record_schema": "cc-transcript.predicate-inputs/1", "records_json": []}
+                return
+            yield from super().pages(operation, **arguments)
+
+    client = TimedClient()
+    session = session_with_sources(client, 1)
+    def run():
+        return session.has_edit_to("src/**") if path_kind == "query_pages" else session.any_deep_input(lambda _: False)
+
+    if elapsed < 0.75:
+        assert run() is False
+        assert client.prepare_count == 2
+        assert [arguments["deadline_unix_ms"] for _, arguments in client.requests] == [100_750] * 4
+    else:
+        with pytest.raises(EvidenceIncomplete) as caught:
+            run()
+        assert caught.value.status == "deadline"
+        assert client.prepare_count == 1
+        assert [operation for operation, _ in client.requests] == ["prepare_graph", "query_graph"]
 
 
 def test_failed_graph_release_retries_when_request_client_closes(monkeypatch):

@@ -116,10 +116,12 @@ type ScalarKey = tuple[
 type ScalarValue = bool | int | str | None
 
 
-def graph_deadline(client: SnapshotClient) -> int:
+def graph_deadline(client: SnapshotClient, *, limit_unix_ms: int | None = None) -> int:
     from captain_hook.util import reqenv
 
     deadline = client.foreground_deadline_unix_ms or int((time.time() + GRAPH_WORK_SECONDS) * 1000)
+    if limit_unix_ms is not None:
+        deadline = min(deadline, limit_unix_ms)
     if (request := reqenv.current()) is not None and request.deadline_unix_ms:
         deadline = min(deadline, request.deadline_unix_ms - 1000)
     if deadline <= int(time.time() * 1000):
@@ -262,6 +264,7 @@ FAIL_OPEN_EVIDENCE_STATUSES = frozenset(
         "stale_cursor",
     }
 )
+REPREPARABLE_GRAPH_STATUSES = frozenset({"stale_handle", "changed"})
 
 
 def fails_open(exc: EvidenceIncomplete) -> bool:
@@ -1114,7 +1117,7 @@ class PreparedGraphEvidence:
             self.references += 1
         return self
 
-    def require(self, session: RemoteSession) -> PreparedGraphHandle:
+    def require(self, session: RemoteSession, *, deadline_unix_ms: int | None = None) -> PreparedGraphHandle:
         with self.guard:
             if self.references == 0:
                 raise EvidenceIncomplete("stale_handle", "prepared graph is closed")
@@ -1134,7 +1137,7 @@ class PreparedGraphEvidence:
                             roots=[str(path) for path in self.sources.roots],
                             direct_paths=[str(path) for path in self.sources.direct_paths],
                             active_since_unix_ms=self.sources.active_since_unix_ms,
-                            deadline_unix_ms=graph_deadline(session.client),
+                            deadline_unix_ms=graph_deadline(session.client, limit_unix_ms=deadline_unix_ms),
                             limits=graph_limits(),
                         )
                     )
@@ -1156,26 +1159,36 @@ class PreparedGraphEvidence:
             return self.outcome
 
     def answer(
-        self, session: RemoteSession, query: Mapping[str, object], *, observers: Sequence[Mapping[str, object]] = ()
+        self,
+        session: RemoteSession,
+        query: Mapping[str, object],
+        *,
+        observers: Sequence[Mapping[str, object]] = (),
+        deadline_unix_ms: int | None = None,
     ) -> list[dict[str, Any]]:
-        return list(self._answer_pages(session, query, observers=observers))
+        return list(self._answer_pages(session, query, observers=observers, deadline_unix_ms=deadline_unix_ms))
 
     def _answer_pages(
-        self, session: RemoteSession, query: Mapping[str, object], *, observers: Sequence[Mapping[str, object]] = ()
+        self,
+        session: RemoteSession,
+        query: Mapping[str, object],
+        *,
+        observers: Sequence[Mapping[str, object]] = (),
+        deadline_unix_ms: int | None = None,
     ) -> Iterator[dict[str, Any]]:
-        handle = self.require(session)
+        handle = self.require(session, deadline_unix_ms=deadline_unix_ms)
         try:
             yield from session.client.pages(
                 "query_graph",
                 handle=handle.wire(),
                 selectors=[dict(selector) for selector in session.selectors],
                 query=dict(query),
-                deadline_unix_ms=graph_deadline(session.client),
+                deadline_unix_ms=graph_deadline(session.client, limit_unix_ms=deadline_unix_ms),
                 limits=graph_limits(),
                 **({"observers": [dict(observer) for observer in observers]} if observers else {}),
             )
         except EvidenceIncomplete as exc:
-            if exc.status == "stale_handle":
+            if exc.status in REPREPARABLE_GRAPH_STATUSES:
                 with self.guard:
                     if self.outcome is handle:
                         assert self.client is not None
@@ -1187,8 +1200,14 @@ class PreparedGraphEvidence:
     def any_input(self, session: RemoteSession, predicate: Callable[[PredicateInputs], bool]) -> bool:
         from cc_transcript.snapshots import SnapshotIncomplete, decode_projection
 
-        def attempt() -> bool:
-            with closing(self._answer_pages(session, {"kind": "deep_predicate_inputs", "order": "forward"})) as pages:
+        def attempt(deadline_unix_ms: int) -> bool:
+            with closing(
+                self._answer_pages(
+                    session,
+                    {"kind": "deep_predicate_inputs", "order": "forward"},
+                    deadline_unix_ms=deadline_unix_ms,
+                )
+            ) as pages:
                 for data in pages:
                     if data.get("kind") != "records":
                         raise SnapshotProtocolError("predicate inputs returned an unexpected projection")
@@ -1203,12 +1222,13 @@ class PreparedGraphEvidence:
             return False
 
         try:
+            deadline = graph_deadline(session.client)
             try:
-                return attempt()
+                return attempt(deadline)
             except EvidenceIncomplete as exc:
-                if exc.status != "stale_handle":
+                if exc.status not in REPREPARABLE_GRAPH_STATUSES:
                     raise
-                return attempt()
+                return attempt(deadline)
         except EvidenceIncomplete as exc:
             if exc.status in {"incomplete", "deadline"}:
                 session.client.schedule_root_warm(session.path, session.classifier, session.tail_bytes)
@@ -1220,12 +1240,13 @@ class PreparedGraphEvidence:
         self, session: RemoteSession, query: Mapping[str, object], *, observers: Sequence[Mapping[str, object]] = ()
     ) -> Iterator[dict[str, Any]]:
         try:
+            deadline = graph_deadline(session.client)
             try:
-                yield from self.answer(session, query, observers=observers)
+                yield from self.answer(session, query, observers=observers, deadline_unix_ms=deadline)
             except EvidenceIncomplete as exc:
-                if exc.status != "stale_handle":
+                if exc.status not in REPREPARABLE_GRAPH_STATUSES:
                     raise
-                yield from self.answer(session, query, observers=observers)
+                yield from self.answer(session, query, observers=observers, deadline_unix_ms=deadline)
         except EvidenceIncomplete as exc:
             if exc.status in {"incomplete", "deadline"}:
                 session.client.schedule_root_warm(session.path, session.classifier, session.tail_bytes)
