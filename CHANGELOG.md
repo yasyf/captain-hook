@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The `authoring-hooks` skill loads a 5 KB entry instead of 18.5 KB.** `SKILL.md` keeps its frontmatter,
+  hard rules, and lint and test commands, and points to the one mode reference the input calls for:
+  `create-mode.md`, `fix-mode.md`, or `extend-mode.md`, plus `the-bar.md` before writing any message or
+  registration. The moved instructions are unchanged.
+- **The `bootstrapping-hooks`, `scanning-sessions`, and `translating-styleguides` skills load shorter
+  entries.** Each `SKILL.md` keeps its frontmatter, hard rules, and commands, and points to the step
+  reference the current step needs. Entries shrink from 11.4 KB to 4.5 KB, 12.9 KB to 6.6 KB, and
+  16.7 KB to 3.8 KB. The moved instructions are unchanged.
 - **The tickets judge `Decide` runs on TypeSafe Jev alone and fails open when Jev is not sure.**
   `Decide` no longer falls back to an LLM or asks a refusing judge a second time. With 0.8 or more on
   the evidence items together, the action goes ahead citing the likeliest. Two owner answers that each

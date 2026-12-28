@@ -73,8 +73,18 @@ def test_expected_skills_present() -> None:
 
 def test_authoring_hooks_owns_the_drafting_references() -> None:
     references = SKILLS_DIR / "authoring-hooks" / "references"
-    assert {p.name for p in references.iterdir()} == MOVED_REFERENCES | {"pitfalls.md"}
-    assert tree_files(SKILLS_DIR / "bootstrapping-hooks") == {"SKILL.md"}
+    assert {p.name for p in references.iterdir()} == MOVED_REFERENCES | {
+        "pitfalls.md",
+        "the-bar.md",
+        "create-mode.md",
+        "fix-mode.md",
+        "extend-mode.md",
+    }
+    assert tree_files(SKILLS_DIR / "bootstrapping-hooks") == {
+        "SKILL.md",
+        "references/survey-and-propose.md",
+        "references/write-and-verify.md",
+    }
 
 
 class TestMaybeLaunchBootstrap:
