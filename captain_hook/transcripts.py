@@ -106,7 +106,13 @@ def load_transcript(path: str | Path | None) -> Session | RemoteSession:
     from cc_transcript.query import Session
 
     from captain_hook.harness.registry import current_provider
-    from captain_hook.snapshots.client import CURRENT_CLIENT, HOOK_TAIL_BYTES, NATIVE_CLASSIFIER, EvidenceIncomplete
+    from captain_hook.snapshots.client import (
+        CURRENT_CLIENT,
+        HOOK_TAIL_BYTES,
+        NATIVE_CLASSIFIER,
+        EvidenceIncomplete,
+        claude_only_tail,
+    )
 
     if not path:
         return Session(())
@@ -122,7 +128,13 @@ def load_transcript(path: str | Path | None) -> Session | RemoteSession:
 
     tail_bytes = HOOK_TAIL_BYTES if provider in (None, "claude") else None
     try:
-        session = client.acquire(path, tail_bytes=tail_bytes)
+        try:
+            session = client.acquire(path, tail_bytes=tail_bytes)
+        except EvidenceIncomplete as exc:
+            if tail_bytes is None or not claude_only_tail(exc):
+                raise
+            tail_bytes = None
+            session = client.acquire(path, tail_bytes=None)
     except EvidenceIncomplete as exc:
         if exc.status in {"incomplete", "deadline"}:
             client.schedule_root_warm(path, NATIVE_CLASSIFIER, tail_bytes)

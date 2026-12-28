@@ -304,7 +304,7 @@ class ProductRuntime:
         else:
             ctx_env = dict(cast(Mapping[str, str], ctx.get("env") or {}))
             env = dict(os.environ) | ctx_env
-            if "CAPT_HOOK_PROVIDER" not in ctx_env:
+            if "CAPT_HOOK_PROVIDER" not in ctx_env or provider != "claude":
                 env["CAPT_HOOK_PROVIDER"] = provider
         cwd = str(ctx["cwd"])
         root = str(ctx.get("root") or cwd)

@@ -271,6 +271,10 @@ def fails_open(exc: EvidenceIncomplete) -> bool:
     return exc.status in FAIL_OPEN_EVIDENCE_STATUSES
 
 
+def claude_only_tail(exc: EvidenceIncomplete) -> bool:
+    return exc.status == "invalid_request" and exc.reason == "tail_bytes requires a Claude source"
+
+
 def encode_frame(message: Mapping[str, object]) -> bytes:
     raw = bytearray()
     encoder = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), allow_nan=False)

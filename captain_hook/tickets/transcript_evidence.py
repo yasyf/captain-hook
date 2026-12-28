@@ -16,6 +16,7 @@ from captain_hook.snapshots.client import (
     FixedLease,
     RemoteSession,
     SnapshotProtocolError,
+    claude_only_tail,
 )
 from captain_hook.transcripts import LazyTranscript, TranscriptSource
 from captain_hook.util import reqenv
@@ -87,13 +88,24 @@ def instruction_turns(source: EvidenceSession, window: int) -> list[InstructionT
     ]
 
 
-def fixed_session(client: Any, description: dict[str, Any], stack: ExitStack) -> RemoteSession:
+def acquire_description(client: Any, path: Path) -> tuple[dict[str, Any], int | None]:
+    try:
+        return client.acquired(path, classifier=NATIVE_CLASSIFIER, tail_bytes=HOOK_TAIL_BYTES), HOOK_TAIL_BYTES
+    except EvidenceIncomplete as exc:
+        if not claude_only_tail(exc):
+            raise
+        return client.acquired(path, classifier=NATIVE_CLASSIFIER, tail_bytes=None), None
+
+
+def fixed_session(
+    client: Any, description: dict[str, Any], stack: ExitStack, *, tail_bytes: int | None = HOOK_TAIL_BYTES
+) -> RemoteSession:
     session = RemoteSession(
         client,
-        FixedLease(client, description, tail_bytes=HOOK_TAIL_BYTES),
+        FixedLease(client, description, tail_bytes=tail_bytes),
         Path(description["canonical_path"]),
         description["classifier"],
-        tail_bytes=HOOK_TAIL_BYTES,
+        tail_bytes=tail_bytes,
     )
     stack.callback(session.release)
     return session
@@ -103,14 +115,14 @@ def acquired_source(client: Any, spec: TranscriptSource, stack: ExitStack) -> Se
     from captain_hook.transcripts import load_transcript
 
     try:
-        description = client.acquired(spec.path, classifier=NATIVE_CLASSIFIER, tail_bytes=HOOK_TAIL_BYTES)
+        description, tail_bytes = acquire_description(client, spec.path)
     except EvidenceIncomplete as error:
         if spec.unborn is not None and spec.unborn.is_set() and error.status == "missing":
             return load_transcript(None)
         raise
     if spec.unborn is not None:
         spec.unborn.clear()
-    return fixed_session(client, description, stack)
+    return fixed_session(client, description, stack, tail_bytes=tail_bytes)
 
 
 def classified(session: RemoteSession, stack: ExitStack) -> RemoteSession:
@@ -139,7 +151,7 @@ def classified(session: RemoteSession, stack: ExitStack) -> RemoteSession:
     acquired = list(client.pages("classify_view", view=session.view(), classifier=classifier))
     if len(acquired) != 1 or acquired[0].get("kind") != "acquired":
         raise SnapshotProtocolError("view classification returned no leased description")
-    return fixed_session(client, acquired[0]["description"], stack)
+    return fixed_session(client, acquired[0]["description"], stack, tail_bytes=session.tail_bytes)
 
 
 def source_spec(transcript: Any, stack: ExitStack) -> TranscriptSource | None:
@@ -173,7 +185,7 @@ def selected_views(
         raise SnapshotProtocolError("ticket source selection returned no views")
     expected = (["excerpt"] if needles else []) + (["tail"] if tail_events else [])
     views = result[0]["views"]
-    acquired = [fixed_session(client, view["description"], stack) for view in views]
+    acquired = [fixed_session(client, view["description"], stack, tail_bytes=base.tail_bytes) for view in views]
     if [view["label"] for view in views] != expected:
         raise SnapshotProtocolError("ticket source selection returned different views")
     return acquired
@@ -193,9 +205,8 @@ def sessions(sources: TranscriptSources) -> Iterator[list[EvidenceSession]]:
             raise EvidenceIncomplete("invalid_request", "ticket evidence requires an admitted snapshot client")
         output = []
         if root is not None:
-            base = fixed_session(
-                client, client.acquired(root.path, classifier=NATIVE_CLASSIFIER, tail_bytes=HOOK_TAIL_BYTES), stack
-            )
+            description, root_tail_bytes = acquire_description(client, root.path)
+            base = fixed_session(client, description, stack, tail_bytes=root_tail_bytes)
             if sources.needles or root.tail_events is not None:
                 output.extend(
                     EvidenceSession(classified(session, stack), True)
