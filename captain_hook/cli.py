@@ -65,24 +65,9 @@ if TYPE_CHECKING:
     from captain_hook.transcripts import LazyTranscript
     from captain_hook.types import RegisteredHook
 
-# capt-hook plugin/marketplace identity, rehomed from the deleted packs.contract module.
-DEFAULT_PREFIX = "uvx --isolated capt-hook"
 # A captain-hook dependency version floor is a lower bound: `>=X.Y.Z` (a bare pin or `<=`/`==`
 # would not let a newer captain-hook resolve). `pack test` requires it in a pack plugin's plugin.json.
 VERSION_FLOOR_RE = re.compile(r">=\s*\d+\.\d+\.\d+")
-
-
-def search_upward(start: Path, *rel: str, stop: Path | None = None) -> Path | None:
-    """The nearest existing ``base/rel`` walking from ``start`` upward; when ``stop`` is given the
-    walk halts at ``stop`` (inclusive) and never ascends above it."""
-    bound = stop.resolve() if stop is not None else None
-    for base in (start, *start.parents):
-        for r in rel:
-            if (cand := base / r).is_file():
-                return cand
-        if bound is not None and base.resolve() == bound:
-            break
-    return None
 
 
 EVENT_NAMES = ", ".join(n for e in Event if (n := e.name))

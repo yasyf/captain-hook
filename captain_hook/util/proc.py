@@ -344,10 +344,6 @@ def raw_kernel_argv(pid: int) -> list[bytes] | None:
     return parse_procargs2(buffer.raw[: size.value])
 
 
-def kernel_argv(pid: int) -> list[str] | None:
-    return [arg.decode("latin-1").translate(PS_VIS) for arg in args] if (args := raw_kernel_argv(pid)) else None
-
-
 def started_at(lstart: str) -> datetime:
     return datetime.strptime(" ".join(lstart.split()), "%a %b %d %H:%M:%S %Y")
 
@@ -454,26 +450,6 @@ def process_class(row: ProcessRow) -> str | None:
 
 def is_agent(row: ProcessRow) -> bool:
     return is_claude(row.tokens) or is_pi(row.tokens) or row.argv0 in {"claude", "codex", "pi"}
-
-
-def process_start_time(pid: int) -> str | None:
-    """The kernel start-time of ``pid`` (``ps -o lstart``), stable across reads for one process.
-
-    Recorded in the daemon meta at startup and re-derived by the ops surface so a recycled pid — a
-    crashed daemon's pid reassigned to an unrelated live process — is detected as stale, never
-    signalled. Returns ``None`` when the pid is gone or ``ps`` is unavailable.
-    """
-    try:
-        out = subprocess.run(
-            ["ps", "-o", "lstart=", "-p", str(pid)],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=5,
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return out.strip() or None
 
 
 def probe(pids: Sequence[int]) -> dict[int, ProcessRow] | None:

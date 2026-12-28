@@ -99,6 +99,20 @@ def admitted_snapshot_clients(
         BACKGROUND_SNAPSHOT_CLIENT.reset(background_token)
 
 
+def schedule_cleanup(slots: threading.BoundedSemaphore, pool: ThreadPoolExecutor, cleanup: Callable[[], None]) -> None:
+    if not slots.acquire(blocking=False):
+        cleanup()
+        return
+
+    def run() -> None:
+        try:
+            cleanup()
+        finally:
+            slots.release()
+
+    pool.submit(run)
+
+
 def handshake(input_stream: BinaryIO, output_stream: BinaryIO, *, build: str) -> bool:
     if (first := read_message(input_stream)) is None:
         return False
@@ -213,7 +227,7 @@ class WorkerService:
                 try:
                     self._write(error_response(request.id, traceback.format_exc()))
                 finally:
-                    self._schedule_cleanup(retry_pending_cleanup)
+                    schedule_cleanup(self._cleanup_slots, self._cleanup, retry_pending_cleanup)
                 return
         elapsed_ms = (time.perf_counter() - start) * 1000
         result = result_response(request.id, replace(response, elapsed_ms=elapsed_ms))
@@ -221,7 +235,7 @@ class WorkerService:
             try:
                 self._write(result)
             finally:
-                self._schedule_cleanup(retry_pending_cleanup)
+                schedule_cleanup(self._cleanup_slots, self._cleanup, retry_pending_cleanup)
             return
         self._write(background_begin_message(request.id))
         with self._guard:
@@ -262,19 +276,6 @@ class WorkerService:
             with self._guard:
                 self._background_outstanding -= 1
                 self._guard.notify_all()
-
-    def _schedule_cleanup(self, cleanup: Callable[[], None]) -> None:
-        if not self._cleanup_slots.acquire(blocking=False):
-            cleanup()
-            return
-
-        def run() -> None:
-            try:
-                cleanup()
-            finally:
-                self._cleanup_slots.release()
-
-        self._cleanup.submit(run)
 
     def _done(self, future: Future[None]) -> None:
         with self._guard:

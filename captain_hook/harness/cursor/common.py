@@ -12,6 +12,7 @@ from captain_hook.harness.registry import NormalizedEvent, V1FrontendCall
 from captain_hook.protocol.v1 import PROTOCOL_VERSION, HarnessName
 from captain_hook.types import TOOL_EVENTS, Action, Event, HookResult
 from captain_hook.util import reqenv
+from captain_hook.util.payload import parse_json_payload
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -83,19 +84,6 @@ def normalize_tool_name(name: str) -> str:
             return f"mcp__{server}__{tool}"
         return f"mcp__cursor__{rest}"
     return name
-
-
-def parse_json_payload(value: Any) -> Any:
-    if not isinstance(value, str):
-        return value
-    stripped = value.strip()
-    if not stripped or stripped[0] not in "{[":
-        return value
-    try:
-        parsed = json.loads(stripped)
-    except (json.JSONDecodeError, ValueError):
-        return value
-    return parsed if isinstance(parsed, dict | list) else value
 
 
 def normalize_tool_input(canonical_tool: str, raw_input: Any) -> dict[str, Any]:
