@@ -6,21 +6,17 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 const PROTO_V = 3;
 const HOST_SCHEMA = "captain-hook.host.v2";
+const MISMATCH_PREFIX = "capt-hook protocol mismatch";
 const HDR_LEN = 32;
 const TIMEOUT_MS = 2_000;
 const DRAIN = new Error("daemon draining");
 const EDIT_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit"]);
+const TOOL_ACTIONS = new Set(["allow", "block", "ask", "rewrite"]);
 const SCOPED_ENV_RE =
   /^((XDG_(CACHE|STATE)_HOME|CEREBRAS_API_KEY|AI_AGENT)$|(CAPT_HOOK|CAPTAIN_HOOK|HOOKS|PI)_)/;
 const permissionMode = () => process.env.PI_CC_PERMISSION_MODE?.trim() || undefined;
-
-class DaemonError extends Error {
-  mismatch: boolean;
-  constructor(message: string, mismatch = false) {
-    super(message);
-    this.mismatch = mismatch;
-  }
-}
+const formatErr = (e: { code?: string; message?: string }) =>
+  [e.code, e.message].filter(Boolean).join(": ") || "daemon error";
 
 type WireResp = {
   protocol?: number;
@@ -33,13 +29,11 @@ type WireResp = {
   session?: string;
   payload?: { Body?: string; error?: { code?: string; message?: string } };
 };
-type EventReply = {
-  status?: string;
-  stdout?: string;
-  stderr?: string;
-  exit?: number;
-};
+type EventReply = { status?: string; stdout?: string; stderr?: string; exit?: number };
 type V1Reply = {
+  type?: string;
+  code?: string;
+  message?: string;
   action?: string;
   reason?: string;
   updated_input?: Record<string, unknown>;
@@ -48,27 +42,15 @@ type V1Reply = {
   system_message?: string;
   env?: Record<string, string>;
 };
-type DispatchResult = { reply: V1Reply | null; error?: string };
+type DispatchResult = { reply: V1Reply; error?: undefined } | { reply?: undefined; error: string };
 
-function parseJson<T>(text: string): T {
-  try {
-    return JSON.parse(text) as T;
-  } catch (err) {
-    throw new DaemonError(
-      `invalid daemon JSON: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-}
-
-function checkAckVersion(ack: WireResp, requirePresent: boolean): DaemonError | null {
+function checkAckVersion(ack: WireResp, requirePresent: boolean): Error | null {
   const protoBad = ack.protocol !== undefined ? ack.protocol !== PROTO_V : requirePresent;
   const schemaBad = ack.schema !== undefined ? ack.schema !== HOST_SCHEMA : requirePresent;
   if (!protoBad && !schemaBad) return null;
   const got = `${ack.schema ?? "unknown"} (protocol ${ack.protocol ?? "unknown"})`;
-  const want = `${HOST_SCHEMA} (protocol ${PROTO_V})`;
-  return new DaemonError(
-    `capt-hook protocol mismatch: daemon speaks ${got}, extension requires ${want}`,
-    true,
+  return new Error(
+    `${MISMATCH_PREFIX}: daemon speaks ${got}, extension requires ${HOST_SCHEMA} (protocol ${PROTO_V})`,
   );
 }
 
@@ -115,24 +97,23 @@ export function encodePacket(
 
 export function decodeFrame(body: Buffer): { kind: number; id: bigint; payload: Buffer } {
   if (body.length < HDR_LEN || body.toString("ascii", 0, 4) !== "DKS1") {
-    throw new DaemonError("invalid daemonkit frame");
+    throw new Error("capt-hook error: invalid daemonkit frame");
   }
   const proto = body.readUInt16BE(4);
   if (proto !== PROTO_V) {
-    throw new DaemonError(
-      `capt-hook protocol mismatch: daemon speaks protocol ${proto}, extension requires protocol ${PROTO_V}`,
-      true,
+    throw new Error(
+      `${MISMATCH_PREFIX}: daemon speaks protocol ${proto}, extension requires protocol ${PROTO_V}`,
     );
   }
   const start = HDR_LEN + body.readUInt16BE(28) + body.readUInt16BE(30);
-  if (start > body.length) throw new DaemonError("truncated daemonkit frame");
+  if (start > body.length) throw new Error("capt-hook error: truncated daemonkit frame");
   return { kind: body[6], id: body.readBigUInt64BE(8), payload: body.subarray(start) };
 }
 
 export default function captHookExtension(pi: ExtensionAPI): void {
   let sock: Socket | null = null;
   let connectP: Promise<Socket> | null = null;
-  let mismatchErr: DaemonError | null = null;
+  let mismatchErr: Error | null = null;
   let warnedMismatch: string | null = null;
   let nextId = 0n;
   const pending = new Map<bigint, [(r: WireResp) => void, (e: Error) => void]>();
@@ -177,8 +158,8 @@ export default function captHookExtension(pi: ExtensionAPI): void {
             const frame = decodeFrame(buf.subarray(4, 4 + len));
             buf = buf.subarray(4 + len);
             if (!session) {
-              if (frame.kind !== 2) throw new DaemonError("expected hello ack");
-              const ack = parseJson<WireResp>(frame.payload.toString());
+              if (frame.kind !== 2) throw new Error("capt-hook error: expected hello ack");
+              const ack = JSON.parse(frame.payload.toString()) as WireResp;
               const mismatch = checkAckVersion(ack, false);
               if (mismatch) {
                 if (ack.rejected || !ack.session) return fail(mismatch);
@@ -191,22 +172,20 @@ export default function captHookExtension(pi: ExtensionAPI): void {
                 return reject(mismatch);
               }
               if (ack.rejected || !ack.session) {
-                return fail(new DaemonError(ack.reason || ack.code || "handshake rejected"));
+                return fail(
+                  new Error(`capt-hook error: ${ack.reason || ack.code || "handshake rejected"}`),
+                );
               }
               const missing = checkAckVersion(ack, true);
               if (missing) return fail(missing);
               session = Buffer.from(ack.session, "base64");
-              if (sock === s) {
-                connectP = null;
-                mismatchErr = null;
-                warnedMismatch = null;
-              }
+              if (sock === s) connectP = mismatchErr = warnedMismatch = null;
               if (!pending.size) s.unref();
               resolve(s);
             } else if (frame.kind === 8) {
               return fail(new Error("daemon goaway"));
             } else if (frame.kind === 4) {
-              const resp = parseJson<WireResp>(frame.payload.toString());
+              const resp = JSON.parse(frame.payload.toString()) as WireResp;
               if (resp.ack && sock === s) s.write(encodePacket(10, session, frame.id));
               pending.get(frame.id)?.[0](resp);
             }
@@ -277,40 +256,42 @@ export default function captHookExtension(pi: ExtensionAPI): void {
         return sendOnce(reqBuf, deadlineMs);
       });
       const errMsg = (resp.rejected && (resp.reason || resp.code || "rejected")) || resp.err;
-      if (errMsg) throw new DaemonError(errMsg);
-      const prodErr = resp.payload?.error;
-      if (prodErr) {
-        const detail =
-          prodErr.code && prodErr.message
-            ? `${prodErr.code}: ${prodErr.message}`
-            : prodErr.message || prodErr.code || "daemon error";
-        throw new DaemonError(detail);
-      }
-      if (!resp.payload?.Body) throw new DaemonError("empty daemon response");
-      const body = parseJson<EventReply>(Buffer.from(resp.payload.Body, "base64").toString());
+      if (errMsg) throw new Error(`capt-hook error: ${errMsg}`);
+      if (resp.payload?.error) throw new Error(`capt-hook error: ${formatErr(resp.payload.error)}`);
+      if (!resp.payload?.Body) throw new Error("capt-hook error: empty daemon response");
+      const body = JSON.parse(Buffer.from(resp.payload.Body, "base64").toString()) as EventReply;
       if ((body.status && body.status !== "ok") || (body.exit !== undefined && body.exit !== 0)) {
         const detail =
           body.stderr?.trim() ||
           (body.exit ? `daemon exited with code ${body.exit}` : `daemon error (${body.status})`);
-        throw new DaemonError(detail);
+        throw new Error(`capt-hook error: ${detail}`);
       }
-      const reply = body.stdout?.trim() ? parseJson<V1Reply>(body.stdout) : null;
-      if (reply?.system_message) ctx.ui.notify(reply.system_message, "info");
+      if (!body.stdout?.trim()) throw new Error("capt-hook error: empty daemon response");
+      const reply = JSON.parse(body.stdout) as V1Reply;
+      if (!reply || typeof reply !== "object") {
+        throw new Error("capt-hook error: invalid daemon reply");
+      }
+      if (reply.type === "error") throw new Error(`capt-hook error: ${formatErr(reply)}`);
+      if (event === "tool_call" && !TOOL_ACTIONS.has(reply.action ?? "")) {
+        throw new Error(`capt-hook error: unexpected reply action ${String(reply.action)}`);
+      }
+      if (reply.system_message) ctx.ui.notify(reply.system_message, "info");
       return { reply };
     } catch (err) {
-      if (err instanceof DaemonError) {
-        const msg = err.mismatch ? err.message : `capt-hook error: ${err.message}`;
-        if (!err.mismatch || warnedMismatch !== err.message) {
-          if (err.mismatch) warnedMismatch = err.message;
-          process.stderr.write(`${msg}\n`);
-          ctx.ui.notify(msg, "warning");
-        }
-        return { reply: null, error: msg };
+      const detail = err instanceof Error ? err.message : String(err);
+      const mismatch = detail.startsWith(MISMATCH_PREFIX);
+      const msg =
+        mismatch || detail.startsWith("capt-hook ")
+          ? detail
+          : err instanceof SyntaxError
+            ? `capt-hook error: invalid daemon JSON: ${detail}`
+            : `guard unavailable: ${detail}`;
+      if (!mismatch || warnedMismatch !== msg) {
+        if (mismatch) warnedMismatch = msg;
+        process.stderr.write(`${msg}\n`);
+        ctx.ui.notify(msg, "warning");
       }
-      const msg = `capt-hook unavailable: ${err instanceof Error ? err.message : String(err)}`;
-      process.stderr.write(`${msg}\n`);
-      ctx.ui.notify(msg, "warning");
-      return { reply: null };
+      return { error: msg };
     } finally {
       clearTimeout(timer);
     }
@@ -346,7 +327,6 @@ export default function captHookExtension(pi: ExtensionAPI): void {
   pi.on("tool_call", async (event, ctx) => {
     const { reply, error } = await dispatch("tool_call", event, ctx);
     if (error) return { block: true, reason: error };
-    if (!reply) return;
     const reason = reply.reason || "Blocked by capt-hook";
     if (reply.action === "block") return { block: true, reason };
     if (reply.action === "ask") {

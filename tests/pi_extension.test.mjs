@@ -218,10 +218,10 @@ describe("pi capt-hook extension", () => {
     });
   });
 
-  it("fails open and warns on stderr and UI at session_start and each failed reconnect", async () => {
+  it("blocks tool_call with guard unavailable on unreachable daemon without throwing on lifecycle events", async () => {
     await withEnv({ CAPT_HOOKD_SOCKET: "" }, async () => {
       const { handlers, notifications, ctx } = makeHarness();
-      const { lines } = await captureStderr(async () => {
+      const { result, lines } = await captureStderr(async () => {
         await handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx);
         const first = await handlers.get("tool_call")(
           { type: "tool_call", toolCallId: "t1", toolName: "bash", input: { command: "ls" } },
@@ -231,20 +231,67 @@ describe("pi capt-hook extension", () => {
           { type: "tool_call", toolCallId: "t2", toolName: "bash", input: { command: "pwd" } },
           ctx,
         );
-        assert.equal(first, undefined);
-        assert.equal(second, undefined);
+        await handlers.get("session_shutdown")({ type: "session_shutdown", reason: "quit" }, ctx);
+        return { first, second };
       });
-      assert.equal(lines.length, 3);
-      for (const line of lines) assert.match(line, /^capt-hook unavailable: .+\n$/);
-      assert.equal(notifications.length, 3);
+      assert.deepEqual(result.first, {
+        block: true,
+        reason: "guard unavailable: capt-hookd socket not found",
+      });
+      assert.deepEqual(result.second, {
+        block: true,
+        reason: "guard unavailable: capt-hookd socket not found",
+      });
+      assert.equal(lines.length, 4);
+      for (const line of lines) {
+        assert.match(line, /^guard unavailable: capt-hookd socket not found\n$/);
+      }
+      assert.equal(notifications.length, 4);
       for (const [msg, level] of notifications) {
         assert.equal(level, "warning");
-        assert.match(msg, /^capt-hook unavailable:/);
+        assert.match(msg, /^guard unavailable: /);
       }
     });
+
+    const dir = mkdtempSync(join(tmpdir(), "chref-"));
+    const live = join(dir, "live.sock");
+    const stale = join(dir, "stale.sock");
+    const missing = join(dir, "missing.sock");
+    const srv = createServer();
+    try {
+      await new Promise((resolve) => srv.listen(live, resolve));
+      linkSync(live, stale);
+      await new Promise((resolve) => srv.close(resolve));
+
+      for (const [sockPath, codeRe] of [
+        [stale, /ECONNREFUSED/],
+        [missing, /ENOENT/],
+      ]) {
+        await withEnv({ CAPT_HOOKD_SOCKET: sockPath }, async () => {
+          const { handlers, notifications, ctx } = makeHarness();
+          const { result, lines } = await captureStderr(() =>
+            handlers.get("tool_call")(
+              { type: "tool_call", toolCallId: "tr-1", toolName: "bash", input: { command: "ls" } },
+              ctx,
+            ),
+          );
+          assert.equal(result?.block, true);
+          assert.match(result.reason, /^guard unavailable: /);
+          assert.match(result.reason, codeRe);
+          assert.equal(lines.length, 1);
+          assert.match(lines[0], /^guard unavailable: /);
+          assert.match(lines[0], codeRe);
+          assert.equal(notifications.length, 1);
+          assert.equal(notifications[0][1], "warning");
+          assert.equal(notifications[0][0], result.reason);
+        });
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
-  it("bounds hung handshake and hung event replies to 2s, warns, and reconnects cleanly", async () => {
+  it("blocks tool_call with guard unavailable after 2s timeout, warns without throwing on session_start, and reconnects cleanly", async () => {
     const hungHandshake = await startMockDaemon(() => {}, { hangHandshake: true });
     try {
       await withEnv({ CAPT_HOOKD_SOCKET: hungHandshake.sockPath }, async () => {
@@ -256,9 +303,10 @@ describe("pi capt-hook extension", () => {
         const elapsed = Date.now() - started;
         assert.ok(elapsed >= 1_800 && elapsed < 4_000, `handshake bound missed: ${elapsed}ms`);
         assert.equal(lines.length, 1);
-        assert.match(lines[0], /capt-hook unavailable: capt-hookd timeout after 2000ms/);
+        assert.match(lines[0], /^guard unavailable: capt-hookd timeout after 2000ms\n$/);
         assert.equal(notifications.length, 1);
         assert.equal(notifications[0][1], "warning");
+        assert.equal(notifications[0][0], "guard unavailable: capt-hookd timeout after 2000ms");
       });
     } finally {
       await hungHandshake.close();
@@ -291,12 +339,16 @@ describe("pi capt-hook extension", () => {
           ),
         );
         const elapsed = Date.now() - started;
-        assert.equal(result, undefined);
+        assert.deepEqual(result, {
+          block: true,
+          reason: "guard unavailable: capt-hookd timeout after 2000ms",
+        });
         assert.ok(elapsed >= 1_800 && elapsed < 4_000, `event timeout bound missed: ${elapsed}ms`);
         assert.equal(lines.length, 1);
-        assert.match(lines[0], /capt-hook unavailable: capt-hookd timeout after 2000ms/);
+        assert.match(lines[0], /^guard unavailable: capt-hookd timeout after 2000ms\n$/);
         assert.equal(notifications.length, 1);
         assert.equal(notifications[0][1], "warning");
+        assert.equal(notifications[0][0], result.reason);
 
         const next = await handlers.get("tool_call")(
           { type: "tool_call", toolCallId: "h2", toolName: "bash", input: { command: "ls" } },
@@ -928,68 +980,90 @@ describe("pi capt-hook extension", () => {
     }
   });
 
-  it("fails open with stderr and UI warnings on connection refused and missing socket path", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "chref-"));
-    const live = join(dir, "live.sock");
-    const stale = join(dir, "stale.sock");
-    const missing = join(dir, "missing.sock");
-    const srv = createServer();
-    try {
-      await new Promise((resolve) => srv.listen(live, resolve));
-      linkSync(live, stale);
-      await new Promise((resolve) => srv.close(resolve));
-
-      for (const [sockPath, codeRe] of [
-        [stale, /ECONNREFUSED/],
-        [missing, /ENOENT/],
-      ]) {
-        await withEnv({ CAPT_HOOKD_SOCKET: sockPath }, async () => {
-          const { handlers, notifications, ctx } = makeHarness();
-          const { result, lines } = await captureStderr(() =>
-            handlers.get("tool_call")(
-              { type: "tool_call", toolCallId: "tr-1", toolName: "bash", input: { command: "ls" } },
-              ctx,
-            ),
-          );
-          assert.equal(result, undefined);
-          assert.equal(lines.length, 1);
-          assert.match(lines[0], /^capt-hook unavailable: /);
-          assert.match(lines[0], codeRe);
-          assert.equal(notifications.length, 1);
-          assert.equal(notifications[0][1], "warning");
-          assert.match(notifications[0][0], /^capt-hook unavailable: /);
-        });
+  it("blocks tool_call and warns on handshake and response rejection without throwing on lifecycle events", async () => {
+    const rejectedHandshake = await startMockDaemon(() => {}, {
+      ack: {
+        protocol: 3,
+        schema: "captain-hook.host.v2",
+        rejected: true,
+        code: "session_capacity",
+        reason: "session slots full",
+      },
+    });
+    const rejectedResp = await startMockDaemon(({ parsed, reply }) => {
+      if (parsed.toolCallId === "rej-1") {
+        reply(
+          Buffer.from(
+            JSON.stringify({
+              rejected: true,
+              code: "build_mismatch",
+              reason: "wire: client schema is not accepted by this server",
+            }),
+            "utf8",
+          ),
+        );
+      } else {
+        reply(encodeEventReply({ v: 1, type: "tool.before.ok", id: "pi", action: "allow" }));
       }
+    });
+    try {
+      await withEnv({ CAPT_HOOKD_SOCKET: rejectedHandshake.sockPath }, async () => {
+        const { handlers, notifications, ctx } = makeHarness();
+        const { result, lines } = await captureStderr(async () => {
+          await handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx);
+          return await handlers.get("tool_call")(
+            { type: "tool_call", toolCallId: "hs-rej", toolName: "bash", input: { command: "ls" } },
+            ctx,
+          );
+        });
+        assert.equal(result?.block, true);
+        assert.ok(result.reason.includes("session slots full"));
+        assert.equal(lines.length, 2);
+        for (const line of lines) assert.ok(line.includes("session slots full"));
+        assert.equal(notifications.length, 2);
+        for (const [msg, level] of notifications) {
+          assert.equal(level, "warning");
+          assert.ok(msg.includes("session slots full"));
+        }
+      });
+
+      await withEnv({ CAPT_HOOKD_SOCKET: rejectedResp.sockPath }, async () => {
+        const { handlers, notifications, ctx } = makeHarness();
+        const { result, lines } = await captureStderr(() =>
+          handlers.get("tool_call")(
+            { type: "tool_call", toolCallId: "rej-1", toolName: "bash", input: { command: "ls" } },
+            ctx,
+          ),
+        );
+        assert.equal(result?.block, true);
+        assert.ok(result.reason.includes("wire: client schema is not accepted by this server"));
+        assert.equal(lines.length, 1);
+        assert.ok(lines[0].includes("wire: client schema is not accepted by this server"));
+        assert.equal(notifications.length, 1);
+        assert.equal(notifications[0][1], "warning");
+
+        const okRes = await handlers.get("tool_call")(
+          { type: "tool_call", toolCallId: "rej-ok", toolName: "bash", input: { command: "ls" } },
+          ctx,
+        );
+        assert.equal(okRes, undefined);
+        assert.equal(rejectedResp.state.connections, 1);
+      });
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      await rejectedHandshake.close();
+      await rejectedResp.close();
     }
   });
 
-  it("blocks tool_call with daemon error text and warns on non-zero exit, error status, wire error, rejection, and product error", async () => {
-    const daemon = await startMockDaemon(({ parsed, reply }) => {
+  it("blocks tool_call and warns on error frames, non-zero exits, and empty replies without throwing on lifecycle events", async () => {
+    const daemon = await startMockDaemon(({ req, parsed, reply }) => {
+      if (req.event === "session_start") {
+        reply(Buffer.from(JSON.stringify({ err: "session error" }), "utf8"));
+        return;
+      }
       switch (parsed.toolCallId) {
-        case "nz":
-          reply(
-            encodeEventReply(null, {}, { exit: 1, stderr: "Invalid event type: 'tool_call'.\n" }),
-          );
-          break;
-        case "err-status":
-          reply(encodeEventReply(null, {}, { status: "error", exit: 0, stderr: "" }));
-          break;
         case "wire-err":
           reply(Buffer.from(JSON.stringify({ err: "worker crashed on dispatch" }), "utf8"));
-          break;
-        case "wire-rej":
-          reply(
-            Buffer.from(
-              JSON.stringify({
-                rejected: true,
-                code: "build_mismatch",
-                reason: "wire: client schema is not accepted by this server",
-              }),
-              "utf8",
-            ),
-          );
           break;
         case "prod-err":
           reply(
@@ -1006,28 +1080,47 @@ describe("pi capt-hook extension", () => {
             ),
           );
           break;
+        case "err-status":
+          reply(encodeEventReply(null, {}, { status: "error", exit: 0, stderr: "" }));
+          break;
+        case "nz":
+          reply(encodeEventReply(null, {}, { exit: 2, stderr: "hook runner failed\n" }));
+          break;
+        case "v1-err":
+          reply(
+            encodeEventReply({
+              v: 1,
+              type: "error",
+              code: "internal_error",
+              message: "worker fault",
+            }),
+          );
+          break;
+        case "empty":
+          reply(encodeEventReply(null));
+          break;
         default:
           reply(encodeEventReply({ v: 1, type: "tool.before.ok", id: "pi", action: "allow" }));
       }
     });
-    const rejectedHandshake = await startMockDaemon(() => {}, {
-      ack: {
-        protocol: 3,
-        schema: "captain-hook.host.v2",
-        rejected: true,
-        code: "session_capacity",
-        reason: "session slots full",
-      },
-    });
     try {
       await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath }, async () => {
         const { handlers, notifications, ctx } = makeHarness();
+        const startOut = await captureStderr(() =>
+          handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx),
+        );
+        assert.equal(startOut.lines.length, 1);
+        assert.ok(startOut.lines[0].includes("session error"));
+        assert.equal(notifications.length, 1);
+        assert.equal(notifications[0][1], "warning");
+
         const cases = [
-          ["nz", "Invalid event type: 'tool_call'."],
-          ["err-status", "daemon error (error)"],
           ["wire-err", "worker crashed on dispatch"],
-          ["wire-rej", "wire: client schema is not accepted by this server"],
           ["prod-err", "peer_mismatch: client pid does not match socket peer"],
+          ["err-status", "daemon error (error)"],
+          ["nz", "hook runner failed"],
+          ["v1-err", "internal_error: worker fault"],
+          ["empty", "empty daemon response"],
         ];
         for (const [id, expected] of cases) {
           const before = notifications.length;
@@ -1053,35 +1146,28 @@ describe("pi capt-hook extension", () => {
         assert.equal(okRes, undefined);
         assert.equal(daemon.state.connections, 1);
       });
-
-      await withEnv({ CAPT_HOOKD_SOCKET: rejectedHandshake.sockPath }, async () => {
-        const { handlers, notifications, ctx } = makeHarness();
-        const { result, lines } = await captureStderr(() =>
-          handlers.get("tool_call")(
-            { type: "tool_call", toolCallId: "hs-rej", toolName: "bash", input: { command: "ls" } },
-            ctx,
-          ),
-        );
-        assert.equal(result?.block, true);
-        assert.ok(result.reason.includes("session slots full"));
-        assert.equal(lines.length, 1);
-        assert.ok(lines[0].includes("session slots full"));
-        assert.equal(notifications.length, 1);
-        assert.equal(notifications[0][1], "warning");
-      });
     } finally {
       await daemon.close();
-      await rejectedHandshake.close();
     }
   });
 
-  it("warns once naming both versions on schema mismatch and blocks every guarded tool_call", async () => {
-    const daemon = await startMockDaemon(() => {}, {
+  it("warns once naming both versions on schema or protocol mismatch and blocks every guarded tool_call", async () => {
+    const schemaDaemon = await startMockDaemon(() => {}, {
       ackProtocol: 3,
       ackSchema: "captain-hook.host.v1",
     });
+    const protoDaemon = await startMockDaemon(() => {}, {
+      frameProto: 4,
+      ack: {
+        protocol: 4,
+        schema: "captain-hook.host.v2",
+        rejected: true,
+        code: "handshake_failed",
+        reason: "unsupported protocol",
+      },
+    });
     try {
-      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath }, async () => {
+      await withEnv({ CAPT_HOOKD_SOCKET: schemaDaemon.sockPath }, async () => {
         const { handlers, notifications, ctx } = makeHarness();
         const { result, lines } = await captureStderr(async () => {
           await handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx);
@@ -1114,27 +1200,11 @@ describe("pi capt-hook extension", () => {
         assert.equal(notifications.length, 1);
         assert.equal(notifications[0][1], "warning");
         assert.equal(notifications[0][0], result.first.reason);
-        assert.equal(daemon.state.connections, 1);
-        assert.equal(daemon.state.requests.length, 0);
+        assert.equal(schemaDaemon.state.connections, 1);
+        assert.equal(schemaDaemon.state.requests.length, 0);
       });
-    } finally {
-      await daemon.close();
-    }
-  });
 
-  it("warns once naming both versions on wire protocol mismatch and blocks every guarded tool_call", async () => {
-    const daemon = await startMockDaemon(() => {}, {
-      frameProto: 4,
-      ack: {
-        protocol: 4,
-        schema: "captain-hook.host.v2",
-        rejected: true,
-        code: "handshake_failed",
-        reason: "unsupported protocol",
-      },
-    });
-    try {
-      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath }, async () => {
+      await withEnv({ CAPT_HOOKD_SOCKET: protoDaemon.sockPath }, async () => {
         const { handlers, notifications, ctx } = makeHarness();
         const { result, lines } = await captureStderr(async () => {
           const first = await handlers.get("tool_call")(
@@ -1158,6 +1228,71 @@ describe("pi capt-hook extension", () => {
         assert.ok(lines[0].includes("protocol 3"));
         assert.equal(notifications.length, 1);
         assert.equal(notifications[0][1], "warning");
+      });
+    } finally {
+      await schemaDaemon.close();
+      await protoDaemon.close();
+    }
+  });
+
+  it("blocks tool_call and warns on unknown event responses without throwing on lifecycle events", async () => {
+    const daemon = await startMockDaemon(({ req, parsed, reply }) => {
+      if (req.event === "session_start") {
+        reply(
+          encodeEventReply(null, {}, { exit: 1, stderr: "Invalid event type: 'session_start'.\n" }),
+        );
+      } else if (parsed.toolCallId === "ue-exit") {
+        reply(
+          encodeEventReply(
+            null,
+            {},
+            {
+              exit: 1,
+              stderr: "Invalid event type: 'tool_call'. Valid event names are: PreToolUse\n",
+            },
+          ),
+        );
+      } else {
+        reply(
+          encodeEventReply({
+            v: 1,
+            type: "error",
+            code: "unknown_type",
+            message: "unknown message type: 'tool_call'",
+          }),
+        );
+      }
+    });
+    try {
+      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath }, async () => {
+        const { handlers, notifications, ctx } = makeHarness();
+        const startOut = await captureStderr(() =>
+          handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx),
+        );
+        assert.equal(startOut.lines.length, 1);
+        assert.ok(startOut.lines[0].includes("Invalid event type: 'session_start'."));
+        assert.equal(notifications.length, 1);
+        assert.equal(notifications[0][1], "warning");
+
+        for (const [id, expected] of [
+          ["ue-exit", "Invalid event type: 'tool_call'."],
+          ["ue-v1", "unknown_type: unknown message type: 'tool_call'"],
+        ]) {
+          const before = notifications.length;
+          const { result, lines } = await captureStderr(() =>
+            handlers.get("tool_call")(
+              { type: "tool_call", toolCallId: id, toolName: "bash", input: { command: "ls" } },
+              ctx,
+            ),
+          );
+          assert.equal(result?.block, true);
+          assert.ok(result.reason.includes(expected), `missing ${expected} in ${result.reason}`);
+          assert.equal(lines.length, 1);
+          assert.ok(lines[0].includes(expected));
+          assert.equal(notifications.length, before + 1);
+          assert.equal(notifications.at(-1)[1], "warning");
+          assert.ok(notifications.at(-1)[0].includes(expected));
+        }
       });
     } finally {
       await daemon.close();
