@@ -335,6 +335,21 @@ def test_subagent_legacy_tool_input_agent_type_round_trips(event_name: str) -> N
     assert evt.cwd is None
 
 
+@pytest.mark.parametrize(
+    ("event_name", "grok_name", "canonical"),
+    [
+        pytest.param("PreToolUse", "run_terminal_command", "Bash", id="pre-shell"),
+        pytest.param("PreToolUse", "search_replace", "Edit", id="pre-edit"),
+        pytest.param("PostToolUse", "write", "Write", id="post-write"),
+    ],
+)
+def test_grok_tool_names_dispatch_as_claude_tools(event_name: str, grok_name: str, canonical: str) -> None:
+    raw: dict[str, Any] = {"session_id": "grok", "tool_name": grok_name, "tool_input": {"command": "ls"}}
+    call = ClaudeCodeAdapter().to_v1_request(event_name, raw, cwd=RUNNER_CWD)
+    assert (call.request["tool_name"], call.request["native_tool_name"]) == (canonical, grok_name)
+    assert v1_request_to_dsl_raw(call)["tool_name"] == canonical
+
+
 @pytest.mark.parametrize("skip_flag", (False, True))
 def test_skip_permissions_preserved_across_worker_and_inline_dispatch(
     tmp_path: Path,

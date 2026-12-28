@@ -94,6 +94,12 @@ def record_actor(event: PostToolUseEvent) -> None:
     )
 """
 ACTOR_CALLS = 5
+GROK_PLUGIN = ROOT / "captain_hook"
+GROK_HOOKS = """
+from captain_hook import block_command
+
+block_command(["touch", "PROHIBITED-MARKER"], reason="Synthetic prohibited action")
+"""
 REQUEST_ID = re.compile(r"dispatch \| .*'request_id': (\d+)")
 
 
@@ -218,6 +224,46 @@ def test_allowed_and_blocked_verdicts(project: Path) -> None:
     blocked = bash(project, session, "rm -rf build/")
     assert denied(blocked)
     assert "Recursive force-delete is forbidden" in blocked.stdout
+
+
+def test_grok_plugin_hook_denies_a_shell_call_before_it_runs(project: Path) -> None:
+    (project / ".claude" / "hooks" / "grok.py").write_text(GROK_HOOKS)
+    manifest = json.loads((GROK_PLUGIN / ".grok-plugin" / "plugin.json").read_text())
+    [group] = json.loads((GROK_PLUGIN / manifest["hooks"]).read_text())["hooks"]["PreToolUse"]
+    [handler] = group["hooks"]
+    session = uuid.uuid4().hex
+    transcript = project / f"{session}.jsonl"
+    transcript.touch()
+    call = {"command": "touch PROHIBITED-MARKER", "explanation": "synthetic"}
+    body = {
+        "hookEventName": "pre_tool_use",
+        "sessionId": session,
+        "cwd": str(project),
+        "workspaceRoot": str(project),
+        "transcriptPath": str(transcript),
+        "toolName": "run_terminal_command",
+        "toolUseId": "call_1",
+        "toolInput": call,
+        "hook_event_name": "PreToolUse",
+        "session_id": session,
+        "transcript_path": str(transcript),
+        "tool_name": "run_terminal_command",
+        "tool_input": call,
+        "tool_use_id": "call_1",
+    }
+    plugin_env = {name: str(GROK_PLUGIN) for name in ("GROK_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT", "CURSOR_PLUGIN_ROOT")}
+    result = subprocess.run(
+        ["sh", "-c", handler["command"]],
+        cwd=project,
+        input=json.dumps(body),
+        env=environment(project) | plugin_env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert denied(result)
+    assert "Synthetic prohibited action" in result.stdout
 
 
 def test_worker_is_reused_across_events() -> None:

@@ -48,6 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as two load errors on every hook load. The plugin now ships `.grok-plugin/plugin.json`, which only
   Grok reads, pointing at `hooks/grok-hooks.json`: the same hooks without those two events. Claude Code
   still reads `hooks/hooks.json` unchanged.
+- **Command and edit guards fire on Grok's tool names.** Grok names a shell call `run_terminal_command`
+  and edits `search_replace` and `write`, so a `block_command` rule let a matching Grok shell call run.
+  Those names now map to `Bash`, `Edit`, and `Write`.
 - **A mandatory hook keeps its 15-second transcript window when a hook beside it finishes first.**
   Mandatory hooks of one event run on a thread pool and share one snapshot client, and
   `foreground_at_least` put back the deadline it saw on entry. A hook that finished first restored
