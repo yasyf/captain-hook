@@ -81,6 +81,7 @@ hook(
         "carry made-up data only. Put real evidence in a file on the owner's Mac or on a private cc-present page."
     ),
     block=True,
+    mandatory=True,
     tests={
         Input(command="gh gist create rows.txt", env=WORKER): Block(pattern="never publish gists"),
         Input(command="gh gist create --public -d notes rows.txt", env=WORKER): Block(),

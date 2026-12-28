@@ -505,6 +505,7 @@ hook(
         "Run it from the directory you mean to clean, or `rm` the named paths."
     ),
     block=True,
+    mandatory=True,
     tests={
         Input(command=r"find / -name '*.pyc' -exec rm {} \;"): Block(),
         Input(command="find /Users/yasyf -iname '*.log' -exec rm {} +"): Block(),
