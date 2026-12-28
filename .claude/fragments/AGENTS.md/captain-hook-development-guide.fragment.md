@@ -25,6 +25,7 @@ captain-hook/
 ├── .claude/            # This repo's own hook wiring, settings, and the fragments this guide renders from
 ├── .claude-plugin/     # Marketplace manifest publishing this repo's skills as a Claude Code plugin
 ├── .cursor-plugin/     # Native Cursor plugin manifest pointing at bundled skills and Cursor hooks
+├── extensions/         # Native pi extension forwarding pi lifecycle events to capt-hookd
 ├── hooks/              # Native Cursor hooks configuration (`cursor-hooks.json`)
 ├── .superset/          # Superset devbox config for this repo
 ├── go.mod / go.sum     # Go module for capt-hookd and its daemon internals

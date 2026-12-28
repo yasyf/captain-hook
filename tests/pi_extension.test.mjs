@@ -1,0 +1,479 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import captHookExtension, { decodeFrame, encodePacket, findSocketPath, scopedEnv } from "../extensions/capt-hook.ts";
+
+function makeHarness(overrides = {}) {
+  const handlers = new Map();
+  const notifications = [];
+  const pi = { on: (name, fn) => handlers.set(name, fn) };
+  captHookExtension(pi);
+  const ctx = {
+    cwd: overrides.cwd ?? "/workspace/demo",
+    hasUI: overrides.hasUI ?? true,
+    sessionManager: {
+      getSessionId: () => overrides.sessionId ?? "pi-sess-1",
+      getSessionFile: () => overrides.sessionFile ?? "/sessions/pi-sess-1.jsonl",
+    },
+    ui: { notify: (msg, level) => notifications.push([msg, level]) },
+  };
+  return { handlers, notifications, ctx };
+}
+
+function encodeEventReply(v1Reply, extra = {}) {
+  const body = Buffer.from(
+    JSON.stringify({
+      schema: 1,
+      status: "ok",
+      stdout: v1Reply ? JSON.stringify(v1Reply) : "",
+      stderr: "",
+      exit: 0,
+      elapsed_ms: 0.4,
+    }),
+    "utf8",
+  ).toString("base64");
+  return Buffer.from(JSON.stringify({ ...extra, payload: { Body: body } }), "utf8");
+}
+
+async function startMockDaemon(onRequest, opts = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "chpi-"));
+  const sockPath = join(dir, "d.sock");
+  const session = Buffer.from("0123456789abcdef");
+  const state = { connections: 0, hellos: [], requests: [], acks: [], goaways: 0 };
+  let ackWaiter = null;
+  let goawayWaiter = null;
+  const sockets = new Set();
+
+  const server = createServer((sock) => {
+    sockets.add(sock);
+    sock.on("close", () => sockets.delete(sock));
+    state.connections += 1;
+    const connNum = state.connections;
+    let buf = Buffer.alloc(0);
+
+    sock.on("data", (chunk) => {
+      buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+      while (buf.length >= 4) {
+        const len = buf.readUInt32BE(0);
+        if (buf.length < 4 + len) break;
+        const frame = decodeFrame(buf.subarray(4, 4 + len));
+        buf = buf.subarray(4 + len);
+        if (frame.kind === 1) {
+          state.hellos.push(JSON.parse(frame.payload.toString("utf8")));
+          if (opts.drainPreambleCount && connNum <= opts.drainPreambleCount) {
+            sock.end(Buffer.from("DR", "ascii"));
+            return;
+          }
+          const ack = Buffer.from(
+            JSON.stringify({
+              protocol: 3,
+              schema: "captain-hook.host.v1",
+              session: session.toString("base64"),
+              phase: "ready",
+            }),
+            "utf8",
+          );
+          sock.write(encodePacket(2, 1, 0n, 0n, "", ack));
+        } else if (frame.kind === 3) {
+          const req = JSON.parse(frame.payload.toString("utf8"));
+          const parsed = JSON.parse(req.payload_raw);
+          state.requests.push({ id: frame.id, req, parsed, connNum });
+          const replyNow = (respBuf) => {
+            if (opts.lifecycleBeforeResponse) {
+              sock.write(encodePacket(11, 1, 0n, 0n, "", Buffer.from(JSON.stringify({ phase: "ready" }), "utf8")));
+            }
+            sock.write(encodePacket(4, 1, frame.id, 0n, "", respBuf));
+          };
+          onRequest({ id: frame.id, req, parsed, connNum, reply: replyNow });
+        } else if (frame.kind === 10) {
+          state.acks.push({ id: frame.id, session: Buffer.from(frame.payload) });
+          if (ackWaiter) {
+            const w = ackWaiter;
+            ackWaiter = null;
+            w();
+          }
+        } else if (frame.kind === 8) {
+          state.goaways += 1;
+          if (goawayWaiter) {
+            const w = goawayWaiter;
+            goawayWaiter = null;
+            w();
+          }
+          sock.end();
+        }
+      }
+    });
+  });
+
+  await new Promise((resolve) => server.listen(sockPath, resolve));
+  return {
+    sockPath,
+    session,
+    state,
+    waitForAck: () => (state.acks.length ? Promise.resolve() : new Promise((r) => { ackWaiter = r; })),
+    waitForGoAway: () => (state.goaways ? Promise.resolve() : new Promise((r) => { goawayWaiter = r; })),
+    close: async () => {
+      for (const s of sockets) s.destroy();
+      await new Promise((resolve) => server.close(resolve));
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+async function withEnv(updates, fn) {
+  const saved = {};
+  for (const k of Object.keys(updates)) saved[k] = process.env[k];
+  for (const [k, v] of Object.entries(updates)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
+
+describe("pi capt-hook extension", () => {
+  it("resolves socket from CAPT_HOOKD_SOCKET or DAEMONKIT_HOME", async () => {
+    await withEnv({ CAPT_HOOKD_SOCKET: "" }, () => {
+      assert.equal(findSocketPath(), null);
+    });
+    await withEnv({ CAPT_HOOKD_SOCKET: "/custom/daemon.sock" }, () => {
+      assert.equal(findSocketPath(), "/custom/daemon.sock");
+    });
+    const fakeHome = mkdtempSync(join(tmpdir(), "chdk-"));
+    try {
+      const stateDir = join(fakeHome, ".daemonkit", "a", "com.example.captain-hook.host.v1");
+      mkdirSync(stateDir, { recursive: true });
+      await withEnv({ CAPT_HOOKD_SOCKET: undefined, DAEMONKIT_HOME: fakeHome }, () => {
+        assert.equal(findSocketPath(), join(stateDir, "daemon.sock"));
+      });
+    } finally {
+      rmSync(fakeHome, { recursive: true, force: true });
+    }
+  });
+
+  it("filters scoped environment and forces CAPT_HOOK_PROVIDER=pi", () => {
+    const out = scopedEnv({
+      PI_PROJECT_DIR: "/proj",
+      CAPT_HOOK_PROVIDER: "claude",
+      XDG_CACHE_HOME: "/cache",
+      AWS_SECRET_ACCESS_KEY: "secret",
+      UNRELATED_VAR: "drop",
+    });
+    assert.deepEqual(out, {
+      PI_PROJECT_DIR: "/proj",
+      CAPT_HOOK_PROVIDER: "pi",
+      XDG_CACHE_HOME: "/cache",
+    });
+  });
+
+  it("registers only pi lifecycle hooks and no stop gate", () => {
+    const { handlers } = makeHarness();
+    assert.deepEqual(
+      [...handlers.keys()].sort(),
+      [
+        "before_agent_start",
+        "input",
+        "session_before_compact",
+        "session_shutdown",
+        "session_start",
+        "tool_call",
+        "tool_result",
+      ],
+    );
+    assert.equal(handlers.has("agent_before_settle"), false);
+  });
+
+  it("fails open and notifies once when capt-hookd is unavailable", async () => {
+    await withEnv({ CAPT_HOOKD_SOCKET: "" }, async () => {
+      const { handlers, notifications, ctx } = makeHarness();
+      const first = await handlers.get("tool_call")({ type: "tool_call", toolCallId: "t1", toolName: "bash", input: { command: "ls" } }, ctx);
+      const second = await handlers.get("tool_call")({ type: "tool_call", toolCallId: "t2", toolName: "bash", input: { command: "pwd" } }, ctx);
+      assert.equal(first, undefined);
+      assert.equal(second, undefined);
+      assert.equal(notifications.length, 1);
+      assert.equal(notifications[0][1], "warning");
+      assert.match(notifications[0][0], /capt-hook unavailable/);
+    });
+  });
+
+  it("completes handshake, sends FrameAck with session token, ignores lifecycle frames, and applies session_start reply", async () => {
+    const daemon = await startMockDaemon(
+      ({ reply }) => {
+        reply(
+          encodeEventReply(
+            {
+              v: 1,
+              type: "session.start.ok",
+              id: "pi",
+              env: { PI_EXT_TEST_ENV: "loaded" },
+              additional_context: "session banner",
+              system_message: "hooks active",
+            },
+            { ack: true },
+          ),
+        );
+      },
+      { lifecycleBeforeResponse: true },
+    );
+    const prevTestEnv = process.env.PI_EXT_TEST_ENV;
+    try {
+      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath }, async () => {
+        const { handlers, notifications, ctx } = makeHarness();
+        await handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx);
+        await daemon.waitForAck();
+        assert.deepEqual(daemon.state.hellos, [{ protocol: 3, schema: "captain-hook.host.v1" }]);
+        assert.equal(daemon.state.requests.length, 1);
+        const { req, parsed } = daemon.state.requests[0];
+        assert.equal(req.schema, 1);
+        assert.equal(req.event, "session_start");
+        assert.equal(req.client_pid, process.pid);
+        assert.equal(req.client_ppid, process.ppid);
+        assert.equal(req.env.CAPT_HOOK_PROVIDER, "pi");
+        assert.equal(parsed.session_id, "pi-sess-1");
+        assert.equal(parsed.transcript_path, "/sessions/pi-sess-1.jsonl");
+        assert.equal(process.env.PI_EXT_TEST_ENV, "loaded");
+        assert.deepEqual(notifications, [["hooks active", "info"]]);
+        assert.equal(daemon.state.acks.length, 1);
+        assert.equal(daemon.state.acks[0].id, 1n);
+        assert.ok(daemon.state.acks[0].session.equals(daemon.session));
+        const injected = await handlers.get("before_agent_start")();
+        assert.deepEqual(injected, {
+          message: { customType: "capt-hook", content: "session banner", display: false },
+        });
+        assert.equal(await handlers.get("before_agent_start")(), undefined);
+      });
+    } finally {
+      if (prevTestEnv === undefined) delete process.env.PI_EXT_TEST_ENV;
+      else process.env.PI_EXT_TEST_ENV = prevTestEnv;
+      await daemon.close();
+    }
+  });
+
+  it("handles input block, transform with images, and queued context", async () => {
+    const daemon = await startMockDaemon(({ parsed, reply }) => {
+      if (parsed.text === "forbidden") {
+        reply(encodeEventReply({ v: 1, type: "prompt.submit.ok", id: "pi", action: "block", reason: "no secrets" }));
+      } else {
+        reply(
+          encodeEventReply({
+            v: 1,
+            type: "prompt.submit.ok",
+            id: "pi",
+            action: "transform",
+            transformed_prompt: "clean prompt",
+            additional_context: "prompt note",
+          }),
+        );
+      }
+    });
+    try {
+      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath }, async () => {
+        const { handlers, notifications, ctx } = makeHarness();
+        const blocked = await handlers.get("input")({ type: "input", text: "forbidden", source: "interactive" }, ctx);
+        assert.deepEqual(blocked, { action: "handled" });
+        assert.deepEqual(notifications, [["no secrets", "warning"]]);
+
+        const images = [{ type: "image", data: "abc", mimeType: "image/png" }];
+        const transformed = await handlers.get("input")({ type: "input", text: "raw", images, source: "interactive" }, ctx);
+        assert.deepEqual(transformed, { action: "transform", text: "clean prompt", images });
+        const msg = await handlers.get("before_agent_start")();
+        assert.deepEqual(msg, { message: { customType: "capt-hook", content: "prompt note", display: false } });
+      });
+    } finally {
+      await daemon.close();
+    }
+  });
+
+  it("applies tool_call block, in-place rewrite, and combines pre/post notes on tool_result preserving structuredContent", async () => {
+    const daemon = await startMockDaemon(({ req, parsed, reply }) => {
+      if (req.event === "tool_call" && parsed.input.command === "rm -rf /") {
+        reply(encodeEventReply({ v: 1, type: "tool.before.ok", id: "pi", action: "block", reason: "denied", terminate: true }));
+      } else if (req.event === "tool_call") {
+        reply(
+          encodeEventReply({
+            v: 1,
+            type: "tool.before.ok",
+            id: "pi",
+            action: "rewrite",
+            updated_input: { path: "safe.py" },
+            additional_context: "pre-note",
+          }),
+        );
+      } else {
+        reply(
+          encodeEventReply({
+            v: 1,
+            type: "tool.after.ok",
+            id: "pi",
+            action: "block",
+            reason: "post-block",
+            additional_context: "post-note",
+          }),
+        );
+      }
+    });
+    try {
+      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath }, async () => {
+        const { handlers, ctx } = makeHarness();
+        const blocked = await handlers.get("tool_call")(
+          { type: "tool_call", toolCallId: "c-blk", toolName: "bash", input: { command: "rm -rf /" } },
+          ctx,
+        );
+        assert.deepEqual(blocked, { block: true, reason: "denied", terminate: true });
+
+        const inputObj = { path: "old.py", obsolete: true };
+        const rwRes = await handlers.get("tool_call")(
+          { type: "tool_call", toolCallId: "c-rw", toolName: "read", input: inputObj },
+          ctx,
+        );
+        assert.equal(rwRes, undefined);
+        assert.deepEqual(inputObj, { path: "safe.py" });
+
+        const postRes = await handlers.get("tool_result")(
+          {
+            type: "tool_result",
+            toolCallId: "c-rw",
+            toolName: "read",
+            input: inputObj,
+            content: [{ type: "text", text: "original" }],
+            structuredContent: { lines: 3 },
+            isError: false,
+          },
+          ctx,
+        );
+        assert.deepEqual(postRes, {
+          content: [
+            { type: "text", text: "original" },
+            { type: "text", text: "pre-note\n\npost-block\n\npost-note" },
+          ],
+          structuredContent: { lines: 3 },
+          isError: true,
+        });
+      });
+    } finally {
+      await daemon.close();
+    }
+  });
+
+  it("strips non-serializable fields from session_before_compact and honors cancel", async () => {
+    const daemon = await startMockDaemon(({ reply }) => {
+      reply(
+        encodeEventReply({
+          v: 1,
+          type: "compact.before.ok",
+          id: "pi",
+          action: "cancel",
+          reason: "wait for tests",
+          additional_context: "compact advice",
+        }),
+      );
+    });
+    try {
+      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath }, async () => {
+        const { handlers, notifications, ctx } = makeHarness();
+        const res = await handlers.get("session_before_compact")(
+          {
+            type: "session_before_compact",
+            reason: "threshold",
+            customInstructions: "keep errors",
+            willRetry: false,
+            signal: new AbortController().signal,
+            branchEntries: [{ id: "big-entry" }],
+            preparation: { tokensBefore: 64000, firstKeptEntryId: "e-9", messagesToSummarize: [{ role: "user" }] },
+          },
+          ctx,
+        );
+        assert.deepEqual(res, { cancel: true });
+        assert.deepEqual(notifications, [["wait for tests", "warning"]]);
+        const sent = daemon.state.requests[0].parsed;
+        assert.equal("signal" in sent, false);
+        assert.equal("branchEntries" in sent, false);
+        assert.deepEqual(sent.preparation, { tokensBefore: 64000, firstKeptEntryId: "e-9" });
+        const msg = await handlers.get("before_agent_start")();
+        assert.deepEqual(msg, { message: { customType: "capt-hook", content: "compact advice", display: false } });
+      });
+    } finally {
+      await daemon.close();
+    }
+  });
+
+  it("reconnects once after DR drain preamble and after runtime_draining rejection", async () => {
+    const drainDaemon = await startMockDaemon(
+      ({ reply }) => reply(encodeEventReply({ v: 1, type: "tool.before.ok", id: "pi", action: "block", reason: "after-dr" })),
+      { drainPreambleCount: 1 },
+    );
+    try {
+      await withEnv({ CAPT_HOOKD_SOCKET: drainDaemon.sockPath }, async () => {
+        const { handlers, ctx } = makeHarness();
+        const res = await handlers.get("tool_call")({ type: "tool_call", toolCallId: "d1", toolName: "bash", input: { command: "x" } }, ctx);
+        assert.deepEqual(res, { block: true, reason: "after-dr" });
+        assert.equal(drainDaemon.state.connections, 2);
+      });
+    } finally {
+      await drainDaemon.close();
+    }
+
+    const rejectDaemon = await startMockDaemon(({ connNum, reply }) => {
+      if (connNum === 1) {
+        reply(Buffer.from(JSON.stringify({ rejected: true, code: "runtime_draining", reason: "draining" }), "utf8"));
+      } else {
+        reply(encodeEventReply({ v: 1, type: "tool.before.ok", id: "pi", action: "block", reason: "after-reject" }));
+      }
+    });
+    try {
+      await withEnv({ CAPT_HOOKD_SOCKET: rejectDaemon.sockPath }, async () => {
+        const { handlers, ctx } = makeHarness();
+        const res = await handlers.get("tool_call")({ type: "tool_call", toolCallId: "d2", toolName: "bash", input: { command: "y" } }, ctx);
+        assert.deepEqual(res, { block: true, reason: "after-reject" });
+        assert.equal(rejectDaemon.state.connections, 2);
+      });
+    } finally {
+      await rejectDaemon.close();
+    }
+  });
+
+  it("multiplexes out-of-order concurrent tool calls over one socket and sends GoAway on shutdown", async () => {
+    let firstReply = null;
+    let fastDone = false;
+    const daemon = await startMockDaemon(({ req, parsed, reply }) => {
+      if (req.event === "session_shutdown") {
+        reply(encodeEventReply({ v: 1, type: "session.end.ok", id: "pi" }));
+        return;
+      }
+      if (parsed.toolCallId === "slow") {
+        firstReply = () => reply(encodeEventReply({ v: 1, type: "tool.before.ok", id: "pi", action: "block", reason: "slow-res" }));
+        if (fastDone) firstReply();
+      } else {
+        reply(encodeEventReply({ v: 1, type: "tool.before.ok", id: "pi", action: "block", reason: "fast-res" }));
+        fastDone = true;
+        if (firstReply) firstReply();
+      }
+    });
+    try {
+      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath }, async () => {
+        const { handlers, ctx } = makeHarness();
+        const pSlow = handlers.get("tool_call")({ type: "tool_call", toolCallId: "slow", toolName: "bash", input: { command: "a" } }, ctx);
+        const pFast = handlers.get("tool_call")({ type: "tool_call", toolCallId: "fast", toolName: "bash", input: { command: "b" } }, ctx);
+        const [rSlow, rFast] = await Promise.all([pSlow, pFast]);
+        assert.deepEqual(rSlow, { block: true, reason: "slow-res" });
+        assert.deepEqual(rFast, { block: true, reason: "fast-res" });
+        assert.equal(daemon.state.connections, 1);
+
+        await handlers.get("session_shutdown")({ type: "session_shutdown", reason: "quit" }, ctx);
+        await daemon.waitForGoAway();
+        assert.equal(daemon.state.goaways, 1);
+      });
+    } finally {
+      await daemon.close();
+    }
+  });
+});
