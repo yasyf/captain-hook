@@ -994,6 +994,61 @@ class TestPiWaitingCondition:
         finally:
             runtime.close()
 
+    def test_startup_prompt_reads_unborn_pi_transcript_as_empty(self, tmp_path: Path) -> None:
+        transcript = tmp_path / "pi-unborn.jsonl"
+        sync_seen: list[int] = []
+        async_seen: list[int] = []
+
+        @on(Event.UserPromptSubmit)
+        def sync_float(evt: UserPromptSubmitEvent) -> HookResult:
+            sync_seen.append(len(evt.ctx.t))
+            return evt.warn("SYNC_RAN")
+
+        @on(Event.UserPromptSubmit, async_=True)
+        def async_record(evt: UserPromptSubmitEvent) -> None:
+            async_seen.append(len(evt.ctx.t))
+
+        snapshot = SimpleNamespace(state=current_state(), tools={}, discovery_stdout="", discovery_stderr="")
+        registry = SimpleNamespace(get=lambda *, stale_after=None: snapshot)
+        runtime = ProductRuntime(registry_factory=lambda _: registry, install_writer=False)
+        ctx = {
+            "harness": "pi",
+            "session_id": "pi-unborn-1",
+            "transcript_path": str(transcript),
+            "cwd": str(tmp_path),
+            "root": str(tmp_path),
+            "timestamp_ms": int(time.time() * 1000),
+            "env": {"PI_PROJECT_DIR": str(tmp_path)},
+        }
+        try:
+            start_resp, _ = runtime.dispatch_v1(
+                {"v": 1, "type": "session.start", "id": "pi-start", "source": "startup", "context": ctx}
+            )
+            assert start_resp["type"] == "session.start.ok"
+
+            first_resp, first_bg = runtime.dispatch_v1(
+                {"v": 1, "type": "prompt.submit", "id": "pi-prompt-1", "prompt": "hello", "context": ctx}
+            )
+            assert first_resp["type"] == "prompt.submit.ok"
+            assert first_resp["additional_context"] == "SYNC_RAN"
+            assert "system_message" not in first_resp
+            assert first_bg is not None
+            first_bg()
+            assert sync_seen == [0]
+            assert async_seen == [0]
+
+            second_resp, second_bg = runtime.dispatch_v1(
+                {"v": 1, "type": "prompt.submit", "id": "pi-prompt-2", "prompt": "again", "context": ctx}
+            )
+            if second_bg is not None:
+                second_bg()
+            assert second_resp["type"] == "prompt.submit.ok"
+            assert "sync_float" in second_resp.get("system_message", "")
+            assert sync_seen == [0]
+            assert async_seen == [0]
+        finally:
+            runtime.close()
+
 
 class TestRealPacksEveryFrontend:
     @pytest.mark.parametrize("provider", ALL_FRONTENDS)
