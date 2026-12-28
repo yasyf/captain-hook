@@ -120,8 +120,15 @@ def test_command_batch_stops_after_the_first_matching_native_page(tmp_path, monk
 
 @pytest.mark.parametrize("status", ["changed", "stale_cursor"])
 def test_command_batch_late_failure_cannot_become_a_complete_negative(status):
-    with paged_session([[inputs_page("unrelated", cursor="first"), status]]) as (session, operations):
+    attempts = (
+        [[inputs_page("unrelated", cursor="first"), status], [inputs_page("unrelated", cursor="second"), status]]
+        if status == "changed"
+        else [[inputs_page("unrelated", cursor="first"), status]]
+    )
+    with paged_session(attempts) as (session, operations):
         with pytest.raises(EvidenceIncomplete) as caught:
             ran_any_command(session, [("wanted",)], subagents=True)
         assert caught.value.status == status
-        assert sum(request["operation"] == "prepare_graph" for request in operations) == 1
+        expected = 2 if status == "changed" else 1
+        assert sum(request["operation"] == "prepare_graph" for request in operations) == expected
+        assert sum(request["operation"] == "query_graph" for request in operations) == expected

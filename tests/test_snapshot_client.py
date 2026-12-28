@@ -452,6 +452,58 @@ def test_a_graph_query_after_the_prepared_graph_lapsed_prepares_it_again(tmp_pat
     assert not fixture.client._graphs
 
 
+def test_a_graph_query_after_a_subagent_append_prepares_it_again(tmp_path, monkeypatch):
+    from captain_hook.testing.helpers import fixture_line
+    from captain_hook.testing.snapshots import FixtureOwner
+    from tests.helpers import raw_assistant, raw_text, raw_tool_use
+    from tests.test_snapshot_fixture_owner import write_messages
+
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    source = tmp_path / "session.jsonl"
+    children = tmp_path / "session" / "subagents"
+    children.mkdir(parents=True)
+    child = children / "agent-child.jsonl"
+    write_messages(source, raw_text("user", "root"))
+    write_messages(child, raw_text("user", "subagent"))
+    fixture = FixtureOwner()
+    fixture.client.bind_tool_registry({})
+    sent = []
+    exchange = fixture.client._exchange
+
+    def record(wrapper):
+        request = wrapper["request"]
+        reply = exchange(wrapper)
+        if request["operation"] in {"prepare_graph", "query_graph"}:
+            sent.append((request["operation"], request["deadline_unix_ms"], reply["response"]["status"]))
+        return reply
+
+    fixture.client._exchange = record
+    session = fixture.load(source)
+    try:
+        assert session.has_read("README.md") is False
+        edit = raw_tool_use("Edit", {"file_path": "src/app.py", "old_string": "a", "new_string": "b"})
+        with child.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(fixture_line(1, raw_assistant(edit))) + "\n")
+        assert session.has_edit_to("src/**") is True
+        assert session.has_read("README.md") is False
+        assert session.graph.lapses == 1
+    finally:
+        session.release()
+        fixture.close()
+
+    assert [(operation, status) for operation, _, status in sent] == [
+        ("prepare_graph", "ok"),
+        ("query_graph", "ok"),
+        ("query_graph", "changed"),
+        ("prepare_graph", "ok"),
+        ("query_graph", "ok"),
+        ("query_graph", "ok"),
+    ]
+    assert sent[3][1] == sent[2][1]
+    assert sent[4][1] == sent[2][1]
+    assert not fixture.client._graphs
+
+
 def test_codex_append_warming_does_not_lower_the_whole_source(tmp_path, monkeypatch):
     from captain_hook.testing.snapshots import FixtureOwner
     from tests.helpers import raw_text

@@ -211,7 +211,7 @@ def test_first_negative_demand_carries_its_siblings_and_answers_them_without_ano
 
 def test_a_changed_primary_fails_unchanged_and_leaves_its_root_positive_sibling_to_ask_itself():
     changed = EvidenceIncomplete("changed", "child transcript changed during traversal")
-    client = ObservingClient(changed, {"kind": "scalar", "value": True})
+    client = ObservingClient(changed, changed, {"kind": "scalar", "value": True})
     root = root_session(client)
     reader, editor = root.retain(), root.retain()
 
@@ -223,7 +223,7 @@ def test_a_changed_primary_fails_unchanged_and_leaves_its_root_positive_sibling_
         assert reader.lease.scalar_results == {}
         assert editor.has_tool("Edit") is True
 
-    assert sent(client) == [(READ, [EDIT]), (EDIT, [READ])]
+    assert sent(client) == [(READ, [EDIT]), (READ, [EDIT]), (EDIT, [READ])]
     assert list(plan.outcomes.values()) == [True]
 
 
