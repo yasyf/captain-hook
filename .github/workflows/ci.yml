@@ -150,6 +150,10 @@ jobs:
         with:
           go-version: 1.26.5
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - uses: astral-sh/setup-uv@v8.2.0
         with:
           python-version: "3.13"
@@ -181,6 +185,17 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 4
         run: go test -race -count=1 ./...
+
+      - name: Check formatting at 100 columns
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          npx --yes prettier@3.10.3 --print-width 100 --check extensions/capt-hook.ts tests/pi_extension.test.mjs
+          uvx ruff==0.15.16 format --line-length 100 --check captain_hook/harness/pi.py tests/test_budget.py tests/test_pi_extension.py
+
+      - name: Test pi extension
+        if: ${{ !cancelled() }}
+        run: node --test --experimental-strip-types tests/pi_extension.test.mjs
 
       # Owner replay: the shipped (no-extras) environment, before the host section adds dev.
       - name: Sync the owner environment

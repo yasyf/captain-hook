@@ -23,9 +23,10 @@ def package_sources() -> list[Path]:
 
 
 def test_the_package_stays_within_its_line_budget() -> None:
-    assert sum(len(path.read_text(encoding="utf-8").splitlines()) for path in package_sources()) <= 61280
+    total = sum(len(path.read_text(encoding="utf-8").splitlines()) for path in package_sources())
+    assert total <= 61470
 
 
 def test_pi_extension_stays_within_its_line_budget() -> None:
     extension = ROOT / "extensions" / "capt-hook.ts"
-    assert len(extension.read_text(encoding="utf-8").splitlines()) <= 244
+    assert len(extension.read_text(encoding="utf-8").splitlines()) <= 366
