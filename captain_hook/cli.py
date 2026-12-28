@@ -159,6 +159,7 @@ class CliState:
         before = len(_state.hooks)
         if resources := list(dict.fromkeys(r for pack_ in resource_packs for r in pack_.descriptor.resources)):
             register_resource_provisioning(resources)
+        # The PR announcer's gating all lives in collect_announcements, so it registers unconditionally.
         register_pr_announcements()
         register_fault_announcements()
         if _state.load_errors:

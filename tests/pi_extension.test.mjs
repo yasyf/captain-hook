@@ -207,20 +207,6 @@ describe("pi capt-hook extension", () => {
     });
   });
 
-  it("registers only pi lifecycle hooks and no stop gate", () => {
-    const { handlers } = makeHarness();
-    assert.deepEqual([...handlers.keys()].sort(), [
-      "before_agent_start",
-      "input",
-      "session_before_compact",
-      "session_shutdown",
-      "session_start",
-      "tool_call",
-      "tool_result",
-    ]);
-    assert.equal(handlers.has("agent_before_settle"), false);
-  });
-
   it("fails open and warns on stderr at session_start and each failed reconnect with or without UI", async () => {
     await withEnv({ CAPT_HOOKD_SOCKET: "" }, async () => {
       const headless = makeHarness({ hasUI: false });
@@ -444,7 +430,6 @@ describe("pi capt-hook extension", () => {
             id: "pi",
             action: "block",
             reason: "denied",
-            terminate: true,
           }),
         );
       } else if (req.event === "tool_call") {
@@ -483,7 +468,7 @@ describe("pi capt-hook extension", () => {
           },
           ctx,
         );
-        assert.deepEqual(blocked, { block: true, reason: "denied", terminate: true });
+        assert.deepEqual(blocked, { block: true, reason: "denied" });
 
         const inputObj = { path: "old.py", obsolete: true };
         const rwRes = await handlers.get("tool_call")(

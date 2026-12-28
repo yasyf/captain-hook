@@ -1,6 +1,5 @@
 import { readdirSync } from "node:fs";
-import { createConnection } from "node:net";
-import type { Socket } from "node:net";
+import { createConnection, type Socket } from "node:net";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -8,8 +7,9 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 const PROTO_V = 3;
 const HDR_LEN = 32;
 const TIMEOUT_MS = 2_000;
+const DRAIN = new Error("daemon draining");
 const SCOPED_ENV_RE =
-  /^((XDG_(CACHE|STATE)_HOME|CEREBRAS_API_KEY|AI_AGENT|CLAUDECODE)$|(CAPT_HOOK|CAPTAIN_HOOK|HOOKS|CLAUDE|FACTORY|ORCA|CURSOR|PI)_)/;
+  /^((XDG_(CACHE|STATE)_HOME|CEREBRAS_API_KEY|AI_AGENT)$|(CAPT_HOOK|CAPTAIN_HOOK|HOOKS|PI)_)/;
 
 type WireResp = {
   rejected?: boolean;
@@ -18,25 +18,17 @@ type WireResp = {
   reason?: string;
   err?: string;
   session?: string;
-  payload?: { Body?: string; error?: { code?: string; message?: string } };
+  payload?: { Body?: string };
 };
 type V1Reply = {
   action?: string;
   reason?: string;
-  terminate?: boolean;
   updated_input?: Record<string, unknown>;
   transformed_prompt?: string;
   additional_context?: string;
   system_message?: string;
   env?: Record<string, string>;
 };
-type Pending = {
-  resolve: (r: WireResp) => void;
-  reject: (e: Error) => void;
-  timer: NodeJS.Timeout;
-};
-
-const drainErr = () => Object.assign(new Error("daemon draining"), { code: "DRAIN" });
 
 export function findSocketPath(): string | null {
   if (process.env.CAPT_HOOKD_SOCKET !== undefined) return process.env.CAPT_HOOKD_SOCKET || null;
@@ -67,19 +59,16 @@ export function encodePacket(
 ): Buffer {
   const body = Buffer.isBuffer(payload) ? payload : Buffer.from(JSON.stringify(payload));
   const opBuf = Buffer.from(op);
-  const bodyLen = HDR_LEN + opBuf.length + body.length;
-  const pkt = Buffer.alloc(4 + bodyLen);
-  pkt.writeUInt32BE(bodyLen, 0);
-  pkt.write("DKS1", 4, "ascii");
-  pkt.writeUInt16BE(PROTO_V, 8);
-  pkt[10] = kind;
-  pkt[11] = 1;
-  pkt.writeBigUInt64BE(id, 12);
-  pkt.writeBigUInt64BE(deadlineMs, 24);
-  pkt.writeUInt16BE(opBuf.length, 32);
-  opBuf.copy(pkt, 36);
-  body.copy(pkt, 36 + opBuf.length);
-  return pkt;
+  const hdr = Buffer.alloc(4 + HDR_LEN);
+  hdr.writeUInt32BE(HDR_LEN + opBuf.length + body.length, 0);
+  hdr.write("DKS1", 4, "ascii");
+  hdr.writeUInt16BE(PROTO_V, 8);
+  hdr[10] = kind;
+  hdr[11] = 1;
+  hdr.writeBigUInt64BE(id, 12);
+  hdr.writeBigUInt64BE(deadlineMs, 24);
+  hdr.writeUInt16BE(opBuf.length, 32);
+  return Buffer.concat([hdr, opBuf, body]);
 }
 
 export function decodeFrame(body: Buffer): { kind: number; id: bigint; payload: Buffer } {
@@ -97,44 +86,41 @@ export function decodeFrame(body: Buffer): { kind: number; id: bigint; payload: 
 
 export default function captHookExtension(pi: ExtensionAPI): void {
   let sock: Socket | null = null;
-  let ready = false;
-  let session: Buffer = Buffer.alloc(0);
-  let connectP: Promise<void> | null = null;
+  let connectP: Promise<Socket> | null = null;
   let nextId = 0n;
-  const pending = new Map<bigint, Pending>();
+  const pending = new Map<bigint, [(r: WireResp) => void, (e: Error) => void]>();
   const pendingMessages: string[] = [];
   const toolNotes = new Map<string, string>();
 
   const reset = (err?: Error): void => {
     const prev = sock;
-    const wasReady = ready;
     sock = connectP = null;
-    ready = false;
-    session = Buffer.alloc(0);
     if (prev) {
-      if (!err && wasReady) prev.end(encodePacket(8, Buffer.alloc(0)));
+      if (!err) prev.end(encodePacket(8, Buffer.alloc(0)));
       else prev.destroy();
     }
-    for (const entry of pending.values()) {
-      clearTimeout(entry.timer);
-      entry.reject(err ?? new Error("daemon closed"));
-    }
+    for (const [, reject] of pending.values()) reject(err ?? new Error("daemon closed"));
     pending.clear();
   };
 
-  const ensureConnected = (deadlineMs: number): Promise<void> => {
-    if (sock && ready) return Promise.resolve();
+  const ensureConnected = (deadlineMs: number): Promise<Socket> => {
+    if (sock) return Promise.resolve(sock);
     if (connectP) return connectP;
     const sockPath = findSocketPath();
     if (!sockPath) return Promise.reject(new Error("capt-hookd socket not found"));
-    connectP = new Promise<void>((resolve, reject) => {
+    const p = new Promise<Socket>((resolve, reject) => {
       const s = createConnection(sockPath);
-      sock = s;
+      let session: Buffer | null = null;
       let buf = Buffer.alloc(0);
       const fail = (err: Error) => {
         clearTimeout(hsTimer);
-        reject(err);
-        if (sock === s) reset(err);
+        if (sock === s) {
+          reset(err);
+        } else {
+          if (connectP === p) connectP = null;
+          s.destroy();
+          reject(err);
+        }
       };
       const hsTimer = setTimeout(
         () => fail(new Error(`handshake timeout after ${TIMEOUT_MS}ms`)),
@@ -144,35 +130,30 @@ export default function captHookExtension(pi: ExtensionAPI): void {
         s.write(encodePacket(1, { protocol: PROTO_V, schema: "captain-hook.host.v1" })),
       );
       s.on("data", (chunk: Buffer) => {
-        buf = Buffer.concat([buf, chunk]);
+        buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
         try {
-          if (!ready && buf.subarray(0, 2).toString("ascii") === "DR") return fail(drainErr());
+          if (!session && buf.subarray(0, 2).toString("ascii") === "DR") return fail(DRAIN);
           while (buf.length >= 4) {
             const len = buf.readUInt32BE(0);
             if (buf.length < 4 + len) break;
             const frame = decodeFrame(buf.subarray(4, 4 + len));
             buf = buf.subarray(4 + len);
-            if (!ready) {
+            if (!session) {
               if (frame.kind !== 2) throw new Error("expected hello ack");
               const ack = JSON.parse(frame.payload.toString()) as WireResp;
               if (ack.rejected || !ack.session) throw new Error(ack.reason || "handshake rejected");
               session = Buffer.from(ack.session, "base64");
-              ready = true;
+              sock = s;
+              connectP = null;
               clearTimeout(hsTimer);
               if (!pending.size) s.unref();
-              resolve();
+              resolve(s);
             } else if (frame.kind === 8) {
               return fail(new Error("daemon goaway"));
             } else if (frame.kind === 4) {
               const resp = JSON.parse(frame.payload.toString()) as WireResp;
               if (resp.ack && sock === s) s.write(encodePacket(10, session, frame.id));
-              const entry = pending.get(frame.id);
-              if (entry) {
-                clearTimeout(entry.timer);
-                pending.delete(frame.id);
-                if (!pending.size) s.unref();
-                entry.resolve(resp);
-              }
+              pending.get(frame.id)?.[0](resp);
             }
           }
         } catch (err) {
@@ -182,72 +163,36 @@ export default function captHookExtension(pi: ExtensionAPI): void {
       s.on("error", fail);
       s.on("close", () => fail(new Error("daemon socket closed")));
     });
-    return connectP;
+    return (connectP = p);
   };
 
-  const sendOnce = async (
-    event: string,
-    payload: object,
-    cwd: string,
-    deadlineMs: number,
-  ): Promise<WireResp> => {
-    await ensureConnected(deadlineMs);
-    const s = sock;
-    if (!s || !ready) throw new Error("daemon disconnected");
+  const sendOnce = async (reqBuf: Buffer, deadlineMs: number): Promise<WireResp> => {
+    const s = await ensureConnected(deadlineMs);
     const left = deadlineMs - Date.now();
     if (left <= 0) throw new Error(`capt-hookd timeout after ${TIMEOUT_MS}ms`);
     const id = ++nextId;
-    const req = {
-      schema: 1,
-      event,
-      root: process.env.PI_PROJECT_DIR || cwd,
-      cwd,
-      env: scopedEnv(),
-      payload_raw: JSON.stringify(payload),
-      client_pid: process.pid,
-      client_ppid: process.ppid,
-      deadline_unix_ms: deadlineMs,
-    };
-    return await new Promise<WireResp>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        const err = new Error(`capt-hookd timeout after ${TIMEOUT_MS}ms`);
-        if (sock === s) reset(err);
-        else reject(err);
-      }, left).unref();
-      pending.set(id, { resolve, reject, timer });
-      s.ref();
-      s.write(encodePacket(3, req, id, BigInt(deadlineMs), "captain.event.v1"));
-    });
-  };
-
-  const sendEvent = async (
-    event: string,
-    payload: object,
-    cwd: string,
-  ): Promise<V1Reply | null> => {
-    const deadlineMs = Date.now() + TIMEOUT_MS;
-    let resp: WireResp;
+    let timer: NodeJS.Timeout | undefined;
     try {
-      resp = await sendOnce(event, payload, cwd, deadlineMs);
+      const resp = await new Promise<WireResp>((resolve, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(`capt-hookd timeout after ${TIMEOUT_MS}ms`);
+          if (sock === s) reset(err);
+          else reject(err);
+        }, left).unref();
+        pending.set(id, [resolve, reject]);
+        s.ref();
+        s.write(encodePacket(3, reqBuf, id, BigInt(deadlineMs), "captain.event.v1"));
+      });
       if (resp.rejected && resp.code === "runtime_draining") {
-        reset(drainErr());
-        resp = await sendOnce(event, payload, cwd, deadlineMs);
+        if (sock === s) reset(DRAIN);
+        throw DRAIN;
       }
-    } catch (err) {
-      if ((err as { code?: string }).code !== "DRAIN") throw err;
-      resp = await sendOnce(event, payload, cwd, deadlineMs);
+      return resp;
+    } finally {
+      clearTimeout(timer);
+      pending.delete(id);
+      if (!pending.size && sock === s) s.unref();
     }
-    const errMsg =
-      (resp.rejected && (resp.reason || resp.code || "rejected")) ||
-      resp.err ||
-      resp.payload?.error?.message ||
-      resp.payload?.error?.code;
-    if (errMsg) throw new Error(errMsg);
-    if (!resp.payload?.Body) return null;
-    const body = JSON.parse(Buffer.from(resp.payload.Body, "base64").toString()) as {
-      stdout?: string;
-    };
-    return body.stdout?.trim() ? (JSON.parse(body.stdout) as V1Reply) : null;
   };
 
   const notify = (ctx: ExtensionContext, msg: string, level: "info" | "warning") => {
@@ -255,19 +200,44 @@ export default function captHookExtension(pi: ExtensionAPI): void {
   };
 
   const dispatch = async (
-    name: string,
+    event: string,
     raw: unknown,
     ctx: ExtensionContext,
   ): Promise<V1Reply | null> => {
     const file = ctx.sessionManager.getSessionFile();
-    const payload = {
-      ...(raw as Record<string, unknown>),
-      session_id: ctx.sessionManager.getSessionId(),
-      cwd: ctx.cwd,
-      ...(file ? { transcript_path: file } : {}),
-    };
+    const deadlineMs = Date.now() + TIMEOUT_MS;
+    const reqBuf = Buffer.from(
+      JSON.stringify({
+        schema: 1,
+        event,
+        root: process.env.PI_PROJECT_DIR || ctx.cwd,
+        cwd: ctx.cwd,
+        env: scopedEnv(),
+        payload_raw: JSON.stringify({
+          ...(raw as Record<string, unknown>),
+          session_id: ctx.sessionManager.getSessionId(),
+          cwd: ctx.cwd,
+          ...(file ? { transcript_path: file } : {}),
+        }),
+        client_pid: process.pid,
+        client_ppid: process.ppid,
+        deadline_unix_ms: deadlineMs,
+      }),
+    );
     try {
-      const reply = await sendEvent(name, payload, ctx.cwd);
+      let resp: WireResp;
+      try {
+        resp = await sendOnce(reqBuf, deadlineMs);
+      } catch (err) {
+        if (err !== DRAIN) throw err;
+        resp = await sendOnce(reqBuf, deadlineMs);
+      }
+      const errMsg = (resp.rejected && (resp.reason || resp.code || "rejected")) || resp.err;
+      if (errMsg) throw new Error(errMsg);
+      const body = resp.payload?.Body
+        ? (JSON.parse(Buffer.from(resp.payload.Body, "base64").toString()) as { stdout?: string })
+        : null;
+      const reply = body?.stdout?.trim() ? (JSON.parse(body.stdout) as V1Reply) : null;
       if (reply?.system_message) notify(ctx, reply.system_message, "info");
       return reply;
     } catch (err) {
@@ -313,11 +283,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
     const reply = await dispatch("tool_call", event, ctx);
     if (!reply) return;
     if (reply.action === "block") {
-      return {
-        block: true,
-        reason: reply.reason || "Blocked by capt-hook",
-        ...(reply.terminate ? { terminate: true } : {}),
-      };
+      return { block: true, reason: reply.reason || "Blocked by capt-hook" };
     }
     if (reply.action === "rewrite" && reply.updated_input) {
       const inp = event.input as Record<string, unknown>;
@@ -336,11 +302,10 @@ export default function captHookExtension(pi: ExtensionAPI): void {
       pre,
       blocked ? reply.reason || "Blocked by capt-hook" : "",
       reply?.additional_context,
-    ].filter((s): s is string => Boolean(s));
-    if (!notes.length && !blocked) return;
-    const added = notes.length ? [{ type: "text" as const, text: notes.join("\n\n") }] : [];
+    ].filter(Boolean);
+    if (!notes.length) return;
     return {
-      content: [...event.content, ...added],
+      content: [...event.content, { type: "text" as const, text: notes.join("\n\n") }],
       ...(event.structuredContent !== undefined
         ? { structuredContent: event.structuredContent }
         : {}),

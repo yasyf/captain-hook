@@ -383,12 +383,15 @@ class Registry:
         reconcile_pack_tools(snapshot.tools)
 
     def _build(self, requested: float) -> RegistrySnapshot:
+        # Retry a discovery whose stable inputs moved under it (a torn mid-rewrite read); serve the latest.
         for attempt in range(BUILD_RETRIES):
             languages = _language_markers(self._cli_state.root, since=time.monotonic() if attempt else requested)
             before = Fingerprint.with_languages(self._cli_state, languages, fresh=True)
             latest = self._discover_once(before, languages)
             if Fingerprint.with_languages(self._cli_state, languages, fresh=True) == before:
                 return latest
+        # Every retry churned: serve the freshest attempt but mark it non-cacheable so a possibly-torn
+        # snapshot cannot poison the next request.
         return replace(latest, cacheable=False)
 
     def _discover_once(self, fingerprint: Fingerprint, languages: tuple[str, ...]) -> RegistrySnapshot:

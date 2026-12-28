@@ -186,12 +186,12 @@ jobs:
         timeout-minutes: 4
         run: go test -race -count=1 ./...
 
-      - name: Check formatting at 100 columns
+      - name: Check formatting
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           npx --yes prettier@3.10.3 --print-width 100 --check extensions/capt-hook.ts tests/pi_extension.test.mjs
-          uvx ruff==0.15.16 format --line-length 100 --check captain_hook/harness/pi.py tests/test_budget.py tests/test_pi_extension.py
+          uvx ruff==0.15.16 format --check captain_hook/harness/pi.py tests/test_budget.py tests/test_pi_extension.py
 
       - name: Test pi extension
         if: ${{ !cancelled() }}
