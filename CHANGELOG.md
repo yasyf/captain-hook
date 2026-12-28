@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hook, or code that produced the behavior, or to hand that change to another agent. It asks once per
   user message, never on a `Stop` that an earlier hook extended, and counts the user's words when they
   arrive by Slack DM or quoted in another agent's message.
+- **The steering pack says when an order to another agent reaches past what the user meant.** When a
+  session hands work to another agent with `Agent`, `SendMessage`, a ccu `steer`, `ask`, or `task`, or an
+  addressed cci post, Claude Sonnet compares the order with the user's last 12 messages. It names the part
+  that works on something the user stopped or put off, carries the user's rule over to a separate project,
+  or takes a step that cannot be undone and that the user did not ask for, and it asks for a correction.
+  The order still goes out. Covering every other case inside the user's own work, and working out how to
+  do it, stay silent.
 
 ### Changed
 
