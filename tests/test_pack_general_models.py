@@ -13,19 +13,18 @@ from tests.helpers import build_ctx
 
 if TYPE_CHECKING:
     from pathlib import Path
-    from types import ModuleType
 
     import pytest
 
 MODELS_MODULE = "captain_hook.builtin_packs.general.hooks.models"
-RECON_MODEL_NOTE_MAX_BYTES = 128
 REVIEW_ROUTING_MESSAGE_MAX_BYTES = 256
 
 
-def load_models() -> ModuleType:
+def load_models() -> None:
     if (module := sys.modules.get(MODELS_MODULE)) is not None:
-        return importlib.reload(module)
-    return importlib.import_module(MODELS_MODULE)
+        importlib.reload(module)
+    else:
+        importlib.import_module(MODELS_MODULE)
 
 
 def spawn_event(tool_input: dict[str, Any], *, session_dir: Path, agent_id: str | None = None) -> PreToolUseEvent:
@@ -35,78 +34,26 @@ def spawn_event(tool_input: dict[str, Any], *, session_dir: Path, agent_id: str 
     return PreToolUseEvent(_raw=raw, ctx=build_ctx(session_dir=session_dir))
 
 
-def test_pin_recon_model_dedupes_notice_and_keeps_model_selection(
+def test_recon_spawns_rewrite_without_notice(tmp_path: Path) -> None:
+    load_models()
+    session_dir = tmp_path / "session"
+
+    for tool_input in (
+        {"subagent_type": "Explore", "prompt": "find models.py"},
+        {"subagent_type": "claude-code-guide", "prompt": "explain hooks"},
+    ):
+        result = dispatch(Event.PreToolUse, spawn_event(tool_input, session_dir=session_dir), session_dir=session_dir)
+        assert isinstance(result, dict)
+        out = result["hookSpecificOutput"]
+        assert out["updatedInput"]["model"] == "sonnet"
+        assert "additionalContext" not in out
+
+
+def test_review_routing_spawn_warns_once_per_agent_with_one_judge_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    models = load_models()
-    session_a = tmp_path / "session-a"
-    session_b = tmp_path / "session-b"
-
-    first = dispatch(
-        Event.PreToolUse,
-        spawn_event({"subagent_type": "Explore", "prompt": "find models.py"}, session_dir=session_a),
-        session_dir=session_a,
-    )
-    assert isinstance(first, dict)
-    first_out = first["hookSpecificOutput"]
-    assert first_out["updatedInput"]["model"] == "sonnet"
-    assert first_out["additionalContext"] == models.RECON_MODEL_NOTE
-    assert 0 < len(first_out["additionalContext"].encode("utf-8")) <= RECON_MODEL_NOTE_MAX_BYTES
-
-    for tool_input, agent_id in (
-        ({"subagent_type": "Explore", "prompt": "find dispatch.py"}, None),
-        ({"subagent_type": "claude-code-guide", "prompt": "explain hooks"}, "tm1"),
-    ):
-        repeat = dispatch(
-            Event.PreToolUse,
-            spawn_event(tool_input, session_dir=session_a, agent_id=agent_id),
-            session_dir=session_a,
-        )
-        assert isinstance(repeat, dict)
-        repeat_out = repeat["hookSpecificOutput"]
-        assert repeat_out["updatedInput"]["model"] == "sonnet"
-        assert "additionalContext" not in repeat_out
-
-    other_session = dispatch(
-        Event.PreToolUse,
-        spawn_event({"subagent_type": "Explore", "prompt": "find models.py"}, session_dir=session_b),
-        session_dir=session_b,
-    )
-    assert isinstance(other_session, dict)
-    other_out = other_session["hookSpecificOutput"]
-    assert other_out["updatedInput"]["model"] == "sonnet"
-    assert other_out["additionalContext"] == models.RECON_MODEL_NOTE
-
-    changed_note = "Recon subagents run on sonnet. Pinned `model='sonnet'` (updated)."
-    monkeypatch.setattr(models, "RECON_MODEL_NOTE", changed_note)
-
-    changed = dispatch(
-        Event.PreToolUse,
-        spawn_event({"subagent_type": "Explore", "prompt": "find state.py"}, session_dir=session_a),
-        session_dir=session_a,
-    )
-    assert isinstance(changed, dict)
-    changed_out = changed["hookSpecificOutput"]
-    assert changed_out["updatedInput"]["model"] == "sonnet"
-    assert changed_out["additionalContext"] == changed_note
-    assert len(changed_out["additionalContext"].encode("utf-8")) <= RECON_MODEL_NOTE_MAX_BYTES
-
-    changed_repeat = dispatch(
-        Event.PreToolUse,
-        spawn_event({"subagent_type": "Explore", "prompt": "find session.py"}, session_dir=session_a),
-        session_dir=session_a,
-    )
-    assert isinstance(changed_repeat, dict)
-    changed_repeat_out = changed_repeat["hookSpecificOutput"]
-    assert changed_repeat_out["updatedInput"]["model"] == "sonnet"
-    assert "additionalContext" not in changed_repeat_out
-
-
-def test_review_routing_spawn_dedupes_codex_route_notice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    models = load_models()
-    session_a = tmp_path / "session-a"
-    session_b = tmp_path / "session-b"
-    should_fire = False
+    load_models()
+    session_dir = tmp_path / "session"
     review_calls = 0
 
     def fake_decide_verdict(
@@ -116,66 +63,26 @@ def test_review_routing_spawn_dedupes_codex_route_notice(tmp_path: Path, monkeyp
         if "runs code/diff review" not in instructions:
             return NudgeVerdict(fire=False, reasoning="non-review hook")
         review_calls += 1
-        return NudgeVerdict(fire=should_fire, reasoning="route to codex")
+        return NudgeVerdict(fire=True, reasoning="route to codex")
 
     monkeypatch.setattr(HookContext, "decide_verdict", fake_decide_verdict)
     prompt = {"prompt": "Review the diff for correctness and concurrency issues"}
 
-    skipped = dispatch(
-        Event.PreToolUse,
-        spawn_event(prompt, session_dir=session_a),
-        session_dir=session_a,
-    )
-    assert skipped is None
+    first = dispatch(Event.PreToolUse, spawn_event(prompt, session_dir=session_dir), session_dir=session_dir)
+    assert isinstance(first, dict)
+    notice = first["hookSpecificOutput"]["additionalContext"]
+    assert "codex:codex-wrapper" in notice
+    assert 0 < len(notice.encode("utf-8")) <= REVIEW_ROUTING_MESSAGE_MAX_BYTES
+
+    repeat = dispatch(Event.PreToolUse, spawn_event(prompt, session_dir=session_dir), session_dir=session_dir)
+    assert repeat is None
     assert review_calls == 1
 
-    should_fire = True
-    first = dispatch(
+    teammate = dispatch(
         Event.PreToolUse,
-        spawn_event(prompt, session_dir=session_a),
-        session_dir=session_a,
+        spawn_event(prompt, session_dir=session_dir, agent_id="tm1"),
+        session_dir=session_dir,
     )
-    assert isinstance(first, dict)
-    first_notice = first["hookSpecificOutput"]["additionalContext"]
-    assert first_notice == models.REVIEW_ROUTING_MESSAGE
-    assert 0 < len(first_notice.encode("utf-8")) <= REVIEW_ROUTING_MESSAGE_MAX_BYTES
+    assert isinstance(teammate, dict)
+    assert teammate["hookSpecificOutput"]["additionalContext"] == notice
     assert review_calls == 2
-
-    for agent_id in (None, "tm1"):
-        repeat = dispatch(
-            Event.PreToolUse,
-            spawn_event(prompt, session_dir=session_a, agent_id=agent_id),
-            session_dir=session_a,
-        )
-        assert repeat is None
-    assert review_calls == 4
-
-    other_session = dispatch(
-        Event.PreToolUse,
-        spawn_event(prompt, session_dir=session_b),
-        session_dir=session_b,
-    )
-    assert isinstance(other_session, dict)
-    assert other_session["hookSpecificOutput"]["additionalContext"] == models.REVIEW_ROUTING_MESSAGE
-    assert review_calls == 5
-
-    changed_notice = "Code review and bug diagnosis route to gpt-6.1-sol via `codex:codex-wrapper`."
-    monkeypatch.setattr(models, "REVIEW_ROUTING_MESSAGE", changed_notice)
-
-    changed = dispatch(
-        Event.PreToolUse,
-        spawn_event(prompt, session_dir=session_a),
-        session_dir=session_a,
-    )
-    assert isinstance(changed, dict)
-    assert changed["hookSpecificOutput"]["additionalContext"] == changed_notice
-    assert len(changed["hookSpecificOutput"]["additionalContext"].encode("utf-8")) <= REVIEW_ROUTING_MESSAGE_MAX_BYTES
-    assert review_calls == 6
-
-    changed_repeat = dispatch(
-        Event.PreToolUse,
-        spawn_event(prompt, session_dir=session_a),
-        session_dir=session_a,
-    )
-    assert changed_repeat is None
-    assert review_calls == 7
