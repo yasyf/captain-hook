@@ -681,8 +681,11 @@ def resolve_plugin_dirs(ancestor: ProcessRow | None) -> tuple[Path, ...]:
 def resolve_agent_plugin_dirs(ancestor: ProcessRow | None) -> tuple[Path, ...]:
     if ancestor is None:
         return ()
-    raw = pi_extension_dirs(ancestor.tokens) if is_pi(ancestor.tokens) else plugin_dirs(ancestor.tokens)
-    return resolve_dir_paths(ancestor, raw)
+    if is_pi(ancestor.tokens):
+        return resolve_dir_paths(ancestor, pi_extension_dirs(ancestor.tokens))
+    if reqenv.provider() == "pi":
+        return ()
+    return resolve_dir_paths(ancestor, plugin_dirs(ancestor.tokens))
 
 
 @cache

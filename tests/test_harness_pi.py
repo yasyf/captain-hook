@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal
 
+import jsonschema
 import pytest
 from cc_transcript.query import Session
+from referencing import Registry, Resource
 
 from captain_hook import (
     BashCall,
@@ -18,7 +21,9 @@ from captain_hook import (
     Harness,
     HookResult,
     Not,
+    PostToolUseEvent,
     PostToolUseFailureEvent,
+    PreCompactEvent,
     PreToolUseEvent,
     RanCommand,
     ReadFile,
@@ -38,8 +43,9 @@ from captain_hook.builtin_packs.general.hooks.plans import DirectsReplanning, No
 from captain_hook.cli import reconcile_pack_tools
 from captain_hook.conditions import AllEditsUnder, check_condition
 from captain_hook.dispatch import denies
+from captain_hook.harness.pi import reverse_map_pi_tool_input
 from captain_hook.harness.pi_transcript import PiSession, is_pi_transcript_path, load_pi_transcript, normalize_pi_tool
-from captain_hook.harness.registry import NormalizedEvent, adapter_for, use_dispatch
+from captain_hook.harness.registry import NormalizedEvent, adapter_for, detect_provider, use_dispatch
 from captain_hook.loader import discover_pack
 from captain_hook.protocol.v1 import (
     format_v1_response,
@@ -50,7 +56,8 @@ from captain_hook.protocol.v1 import (
 )
 from captain_hook.testing.helpers import build_context, run_inline_tests
 from captain_hook.types import Action
-from captain_hook.util import paths, reqenv
+from captain_hook.util import paths, proc, reqenv
+from captain_hook.worker.protocol import EventRequest
 from captain_hook.worker.runtime import ProductRuntime
 
 CC_CONTEXT_CACHE = Path.home() / ".claude" / "plugins" / "cache" / "cc-context" / "cc-context"
@@ -290,8 +297,25 @@ class TestPiProviderDetection:
     def test_explicit_pi_provider(self) -> None:
         with reqenv.use_request(overrides({"CAPT_HOOK_PROVIDER": "pi"})):
             assert reqenv.provider() == "pi"
-        with pytest.raises(KeyError):
-            adapter_for("pi")
+        assert adapter_for("pi").provider == "pi"
+        assert detect_provider("tool_call", {}) == "pi"
+
+    def test_pi_ignores_claude_ancestor_plugin_dirs(self, tmp_path: Path) -> None:
+        claude_plugin = tmp_path / "claude-plugin"
+        claude_plugin.mkdir()
+        claude_row = proc.ProcessRow(
+            pid=100,
+            ppid=1,
+            pgid=100,
+            uid=501,
+            started=datetime(2026, 12, 28, 0, 0, 0),
+            command=f"claude --plugin-dir {claude_plugin}",
+            argv=("claude", "--plugin-dir", str(claude_plugin)),
+        )
+        with reqenv.use_request(overrides({"CAPT_HOOK_PROVIDER": "pi"})):
+            assert proc.resolve_agent_plugin_dirs(claude_row) == ()
+        with reqenv.use_request(overrides({"CAPT_HOOK_PROVIDER": "claude"})):
+            assert proc.resolve_agent_plugin_dirs(claude_row) == (claude_plugin.resolve(),)
 
     @pytest.mark.parametrize(
         ("key", "value"),
@@ -1104,3 +1128,284 @@ class TestRealPacksEveryFrontend:
         assert len(results) >= 11
         failures = [row for row in results if not row[2]]
         assert not failures, f"ccu standing {provider} inline failures: {failures}"
+
+
+def pi_v1_validator() -> tuple[Registry[Any], dict[str, dict[str, Any]]]:
+    schema_dir = Path(__file__).resolve().parent / "fixtures" / "protocol_v1" / "schema"
+    resources: list[tuple[str, Resource[Any]]] = []
+    schemas: dict[str, dict[str, Any]] = {}
+    for schema_path in sorted(schema_dir.glob("*.schema.json")):
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        schemas[schema_path.name.removesuffix(".schema.json")] = schema
+        res = Resource.from_contents(schema)
+        if "$id" in schema:
+            resources.append((schema["$id"], res))
+        resources.append((schema_path.name, res))
+    return Registry().with_resources(resources), schemas
+
+
+def assert_v1_schema(msg: dict[str, Any]) -> None:
+    registry, schemas = pi_v1_validator()
+    jsonschema.Draft202012Validator(schemas[msg["type"]], registry=registry).validate(msg)
+
+
+def pi_event_request(
+    tmp_path: Path, event: str, payload: dict[str, Any], *, req_id: str = "pi-req-1"
+) -> EventRequest:
+    return EventRequest(
+        id=req_id,
+        event=event,
+        root=str(tmp_path),
+        cwd=str(tmp_path),
+        env={"CAPT_HOOK_PROVIDER": "pi", "PI_PROJECT_DIR": str(tmp_path)},
+        payload_raw=json.dumps({"session_id": "pi-s1", "cwd": str(tmp_path)} | payload),
+    )
+
+
+class TestPiAdapterDispatch:
+    def test_reverse_map_pi_tool_input_shapes(self) -> None:
+        assert reverse_map_pi_tool_input({"file_path": "b.py", "offset": 2}, "read", {"path": "a.py"}) == {
+            "path": "b.py",
+            "offset": 2,
+        }
+        assert reverse_map_pi_tool_input({"file_path": "b.py", "content": "hi"}, "write", {"path": "a.py"}) == {
+            "path": "b.py",
+            "content": "hi",
+        }
+        assert reverse_map_pi_tool_input(
+            {"file_path": "b.py", "old_string": "x", "new_string": "y"},
+            "edit",
+            {"path": "a.py", "oldText": "x", "newText": "old"},
+        ) == {"path": "b.py", "oldText": "x", "newText": "y"}
+        assert reverse_map_pi_tool_input(
+            {"file_path": "b.py", "old_string": "x", "new_string": "y"},
+            "edit",
+            {"path": "a.py", "edits": [{"oldText": "x", "newText": "old"}]},
+        ) == {"path": "b.py", "edits": [{"oldText": "x", "newText": "y"}]}
+        assert reverse_map_pi_tool_input(
+            {"file_path": "b.py", "edits": [{"old_string": "a", "new_string": "b"}]},
+            "edit",
+            {"path": "a.py", "edits": [{"oldText": "a", "newText": "z"}, {"oldText": "c", "newText": "d"}]},
+        ) == {"path": "b.py", "edits": [{"oldText": "a", "newText": "b"}]}
+        assert reverse_map_pi_tool_input(
+            {"pattern": "foo", "-i": True, "-C": 3, "head_limit": 20}, "grep", {"pattern": "foo"}
+        ) == {"pattern": "foo", "ignoreCase": True, "context": 3, "limit": 20}
+
+    def test_pi_adapter_translates_all_pi_events_to_valid_v1_requests(self, tmp_path: Path) -> None:
+        adapter = adapter_for("pi")
+        base = {"session_id": "pi-s1", "cwd": str(tmp_path), "transcript_path": str(tmp_path / "s.jsonl")}
+        cases: list[tuple[str, dict[str, Any], str]] = [
+            ("session_start", base | {"reason": "new", "previousSessionFile": "/prev.jsonl"}, "session.start"),
+            ("session_shutdown", base | {"reason": "quit", "targetSessionFile": "/next.jsonl"}, "session.end"),
+            (
+                "input",
+                base
+                | {
+                    "text": "ship it",
+                    "source": "interactive",
+                    "streamingBehavior": "followUp",
+                    "images": [{"type": "image", "data": "QUFB", "mimeType": "image/png"}],
+                },
+                "prompt.submit",
+            ),
+            (
+                "tool_call",
+                base
+                | {"toolCallId": "tc-1", "parentToolCallId": "p-1", "toolName": "read", "input": {"path": "a.py"}},
+                "tool.before",
+            ),
+            (
+                "tool_result",
+                base
+                | {
+                    "toolCallId": "tc-2",
+                    "toolName": "bash",
+                    "input": {"command": "false"},
+                    "isError": True,
+                    "content": [
+                        {"type": "text", "text": "boom"},
+                        {"type": "image", "data": "QUFB", "mimeType": "image/png"},
+                    ],
+                    "details": {"exitCode": 2},
+                    "structuredContent": {"ok": False},
+                },
+                "tool.after",
+            ),
+            (
+                "session_before_compact",
+                base
+                | {
+                    "reason": "overflow",
+                    "customInstructions": "keep decisions",
+                    "willRetry": True,
+                    "preparation": {"tokensBefore": 12000, "firstKeptEntryId": "e-42"},
+                },
+                "compact.before",
+            ),
+        ]
+        for event_name, payload, expected_type in cases:
+            call = adapter.to_v1_request(event_name, payload, request_id=f"r-{event_name}", root=str(tmp_path))
+            assert call.request["type"] == expected_type
+            assert call.request["context"]["harness"] == "pi"
+            assert call.request["context"]["native_event"] == event_name
+            assert_v1_schema(call.request)
+
+        start_req = adapter.to_v1_request("session_start", base | {"reason": "new"}).request
+        assert start_req["source"] == "clear"
+        input_req = adapter.to_v1_request(
+            "input", base | {"text": "hi", "source": "interactive", "streamingBehavior": "followUp"}
+        ).request
+        assert input_req["prompt"] == "hi"
+        assert input_req["source"] == "user"
+        assert input_req["streaming_behavior"] == "follow_up"
+
+    def test_runtime_dispatch_pi_events_round_trip(self, tmp_path: Path) -> None:
+        reset()
+
+        @on(Event.SessionStart)
+        def on_start(evt: SessionStartEvent) -> HookResult:
+            return evt.warn(f"started:{evt.source}")
+
+        @on(Event.UserPromptSubmit)
+        def on_prompt(evt: UserPromptSubmitEvent) -> HookResult | None:
+            if evt.user_prompt == "secret":
+                return evt.block("no secrets")
+            if evt.user_prompt == "fix me":
+                return HookResult(action=Action.rewrite, updated_input={"prompt": "fixed prompt"}, note="normalized")
+            return evt.warn("prompt-note")
+
+        @on(Event.PreToolUse, mandatory=True)
+        def on_tool(evt: PreToolUseEvent) -> HookResult | None:
+            if evt.tool_name == "Bash" and evt.command.raw == "rm -rf /":
+                return evt.block("blocked dangerous rm")
+            if evt.tool_name == "Read" and evt._tool_input.get("file_path") == "old.py":
+                return evt.rewrite({"file_path": "new.py"}, note="redirected read")
+            if evt.tool_name == "Edit" and evt.old == "bad":
+                return evt.rewrite(
+                    {"file_path": "app.py", "old_string": "bad", "new_string": "good"}, note="fixed edit"
+                )
+            return None
+
+        @on(Event.PostToolUseFailure)
+        def on_fail(evt: PostToolUseFailureEvent) -> HookResult:
+            return evt.warn(f"saw-fail:{evt.error}")
+
+        @on(Event.PostToolUse)
+        def on_after(evt: PostToolUseEvent) -> HookResult:
+            return evt.warn(f"saw-after:{evt.tool_response}")
+
+        @on(Event.PreCompact)
+        def on_compact(evt: PreCompactEvent) -> HookResult:
+            return evt.block(f"cancel:{evt.trigger}")
+
+        registered = current_state()
+        snapshot = SimpleNamespace(state=registered, tools={}, discovery_stdout="", discovery_stderr="")
+        registry = SimpleNamespace(get=lambda *, stale_after=None: snapshot)
+        runtime = ProductRuntime(registry_factory=lambda _: registry, install_writer=False)
+        try:
+            start_out, _ = runtime.dispatch(pi_event_request(tmp_path, "session_start", {"reason": "new"}))
+            start_body = json.loads(start_out.stdout)
+            assert_v1_schema(start_body)
+            assert start_body["additional_context"] == "started:clear"
+
+            assert runtime.guarded(pi_event_request(tmp_path, "tool_call", {"toolName": "bash", "input": {}})) is True
+
+            block_req = pi_event_request(
+                tmp_path, "tool_call", {"toolCallId": "c1", "toolName": "bash", "input": {"command": "rm -rf /"}}
+            )
+            block_out, _ = runtime.dispatch(block_req)
+            block_body = json.loads(block_out.stdout)
+            assert_v1_schema(block_body)
+            assert block_body["action"] == "block"
+            assert block_body["reason"] == "blocked dangerous rm"
+
+            read_req = pi_event_request(
+                tmp_path, "tool_call", {"toolCallId": "c2", "toolName": "read", "input": {"path": "old.py"}}
+            )
+            read_out, _ = runtime.dispatch(read_req)
+            read_body = json.loads(read_out.stdout)
+            assert_v1_schema(read_body)
+            assert read_body["action"] == "rewrite"
+            assert read_body["updated_input"] == {"path": "new.py"}
+            assert read_body["additional_context"] == "redirected read"
+
+            edit_req = pi_event_request(
+                tmp_path,
+                "tool_call",
+                {
+                    "toolCallId": "c3",
+                    "toolName": "edit",
+                    "input": {"path": "app.py", "edits": [{"oldText": "bad", "newText": "meh"}]},
+                },
+            )
+            edit_out, _ = runtime.dispatch(edit_req)
+            edit_body = json.loads(edit_out.stdout)
+            assert_v1_schema(edit_body)
+            assert edit_body["action"] == "rewrite"
+            assert edit_body["updated_input"] == {"path": "app.py", "edits": [{"oldText": "bad", "newText": "good"}]}
+
+            fail_req = pi_event_request(
+                tmp_path,
+                "tool_result",
+                {
+                    "toolCallId": "c4",
+                    "toolName": "bash",
+                    "input": {"command": "false"},
+                    "isError": True,
+                    "content": [{"type": "text", "text": "kaboom"}],
+                    "details": {"exitCode": 7},
+                },
+            )
+            fail_out, _ = runtime.dispatch(fail_req)
+            fail_body = json.loads(fail_out.stdout)
+            assert_v1_schema(fail_body)
+            assert fail_body["additional_context"] == "saw-fail:Exit code 7\nkaboom"
+
+            ok_req = pi_event_request(
+                tmp_path,
+                "tool_result",
+                {
+                    "toolCallId": "c5",
+                    "toolName": "read",
+                    "input": {"path": "a.py"},
+                    "isError": False,
+                    "content": [{"type": "text", "text": "line1"}],
+                },
+            )
+            ok_out, _ = runtime.dispatch(ok_req)
+            ok_body = json.loads(ok_out.stdout)
+            assert_v1_schema(ok_body)
+            assert ok_body["additional_context"] == "saw-after:line1"
+
+            p_block_req = pi_event_request(tmp_path, "input", {"text": "secret", "source": "interactive"})
+            p_block, _ = runtime.dispatch(p_block_req)
+            p_block_body = json.loads(p_block.stdout)
+            assert_v1_schema(p_block_body)
+            assert p_block_body["action"] == "block"
+            assert p_block_body["reason"] == "no secrets"
+
+            p_tx_req = pi_event_request(tmp_path, "input", {"text": "fix me", "source": "interactive"})
+            p_tx, _ = runtime.dispatch(p_tx_req)
+            p_tx_body = json.loads(p_tx.stdout)
+            assert_v1_schema(p_tx_body)
+            assert p_tx_body["action"] == "transform"
+            assert p_tx_body["transformed_prompt"] == "fixed prompt"
+            assert p_tx_body["additional_context"] == "normalized"
+
+            compact_req = pi_event_request(
+                tmp_path,
+                "session_before_compact",
+                {"reason": "threshold", "willRetry": False, "preparation": {"tokensBefore": 5000}},
+            )
+            compact_out, _ = runtime.dispatch(compact_req)
+            compact_body = json.loads(compact_out.stdout)
+            assert_v1_schema(compact_body)
+            assert compact_body["action"] == "cancel"
+            assert compact_body["reason"] == "cancel:threshold"
+
+            end_out, _ = runtime.dispatch(pi_event_request(tmp_path, "session_shutdown", {"reason": "quit"}))
+            end_body = json.loads(end_out.stdout)
+            assert_v1_schema(end_body)
+            assert end_body["type"] == "session.end.ok"
+        finally:
+            runtime.close()

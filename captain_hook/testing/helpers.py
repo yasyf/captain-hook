@@ -8,7 +8,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -49,8 +48,6 @@ from captain_hook.util import reqenv
 if TYPE_CHECKING:
     from spawnllm import Decision
 
-    from captain_hook.harness.registry import V1FrontendCall
-    from captain_hook.protocol.v1 import HarnessName
     from captain_hook.tickets import Ticket
 
 STUB_FIELD_VALUES: dict[str, Any] = {
@@ -921,13 +918,13 @@ def validate_cursor_envelope(event: Event, result: HookResult, envelope: Any, ho
 
 
 def validate_v1_response_envelope(
-    event: Event, result: HookResult, response: Mapping[str, Any], hook_name: str
+    event: Event, result: HookResult, response: Mapping[str, Any], hook_name: str, *, ask_capable: bool = False
 ) -> None:
     assert response.get("v") == 1, f"[{hook_name}] Protocol v1 response missing v=1: {response!r}"
     assert "hookSpecificOutput" not in response, f"[{hook_name}] Protocol v1 response leaked Claude hookSpecificOutput"
     json.dumps(response)
     if event is Event.PreToolUse and result.action is Action.block:
-        expected_action = "ask" if result.confirm else "block"
+        expected_action = "ask" if result.confirm and ask_capable else "block"
         assert response.get("action") == expected_action, (
             f"[{hook_name}] Protocol v1 tool.before block must set action={expected_action!r}: {response!r}"
         )
@@ -943,185 +940,6 @@ def validate_v1_response_envelope(
         assert response.get("action") == "cancel", (
             f"[{hook_name}] Protocol v1 compact.before block must set action='cancel': {response!r}"
         )
-
-
-def dsl_event_to_v1_request(
-    event: Event, raw: Mapping[str, Any], *, harness: HarnessName = "pi"
-) -> V1FrontendCall:
-    from captain_hook.harness.registry import V1FrontendCall
-    from captain_hook.protocol.v1 import HARNESS_TO_PROVIDER, PROTOCOL_VERSION
-
-    raw_sid = raw.get("session_id")
-    ephemeral_session = not (isinstance(raw_sid, str) and bool(raw_sid))
-    session_id = "fixture" if ephemeral_session else cast(str, raw_sid)
-    raw_cwd = raw.get("cwd")
-    ephemeral_cwd = not (isinstance(raw_cwd, str) and bool(raw_cwd))
-    effective_cwd = str(reqenv.cwd()) if ephemeral_cwd else cast(str, raw_cwd)
-    context: dict[str, Any] = {
-        "harness": harness,
-        "session_id": session_id,
-        "cwd": effective_cwd,
-        "root": effective_cwd,
-        "timestamp_ms": int(time.time() * 1000),
-    }
-    if isinstance(tp := raw.get("transcript_path"), str) and tp:
-        context["transcript_path"] = tp
-    if isinstance(pm := raw.get("permission_mode"), str) and pm:
-        context["permission_mode"] = pm
-    if isinstance(aid := raw.get("agent_id"), str) and aid:
-        context["agent_id"] = aid
-    if isinstance(at := raw.get("agent_type"), str) and at:
-        context["agent_type"] = at
-    if (ov := reqenv.current()) is not None and ov.env:
-        context["env"] = dict(ov.env)
-    agent_transcript_path = (
-        atp if isinstance(atp := raw.get("agent_transcript_path"), str) and atp else None
-    )
-
-    omitted: set[str] = set()
-    req: dict[str, Any] = {"v": PROTOCOL_VERSION, "id": f"{harness}-{next(FIXTURE_FILE_COUNTER)}", "context": context}
-    match event:
-        case Event.SessionStart:
-            req["type"] = "session.start"
-            if isinstance(raw_source := raw.get("source"), str) and raw_source:
-                req["source"] = raw_source
-            else:
-                req["source"] = "startup"
-                omitted.add("source")
-            if (prev := raw.get("previous_session_file")) is not None:
-                req["previous_session_file"] = prev
-        case Event.SessionEnd:
-            req["type"] = "session.end"
-            if isinstance(raw_reason := raw.get("reason"), str) and raw_reason:
-                req["reason"] = raw_reason
-            else:
-                req["reason"] = "other"
-                omitted.add("reason")
-            if (target := raw.get("target_session_file")) is not None:
-                req["target_session_file"] = target
-        case Event.UserPromptSubmit:
-            req["type"] = "prompt.submit"
-            if isinstance(raw_prompt := raw.get("prompt"), str):
-                req["prompt"] = raw_prompt
-            else:
-                req["prompt"] = ""
-                omitted.add("prompt")
-            for field_name in ("source", "images", "streaming_behavior", "is_meta", "origin_server"):
-                if (val := raw.get(field_name)) is not None:
-                    req[field_name] = val
-        case Event.PreToolUse:
-            req["type"] = "tool.before"
-            req["tool_name"] = str(raw.get("tool_name") or "")
-            req["tool_input"] = dict(raw["tool_input"]) if isinstance(raw.get("tool_input"), Mapping) else {}
-            if isinstance(tid := raw.get("tool_use_id"), str) and tid:
-                req["tool_call_id"] = tid
-            if "parent_tool_call_id" in raw:
-                req["parent_tool_call_id"] = raw["parent_tool_call_id"]
-            if isinstance(native := raw.get("native_tool_name"), str) and native:
-                req["native_tool_name"] = native
-            req["ask_capable"] = True
-            req["rewrite_capable"] = True
-        case Event.PostToolUse | Event.PostToolUseFailure:
-            req["type"] = "tool.after"
-            req["tool_name"] = str(raw.get("tool_name") or "")
-            req["tool_input"] = dict(raw["tool_input"]) if isinstance(raw.get("tool_input"), Mapping) else {}
-            if isinstance(tid := raw.get("tool_use_id"), str) and tid:
-                req["tool_call_id"] = tid
-            if "parent_tool_call_id" in raw:
-                req["parent_tool_call_id"] = raw["parent_tool_call_id"]
-            if isinstance(native := raw.get("native_tool_name"), str) and native:
-                req["native_tool_name"] = native
-            if event is Event.PostToolUseFailure:
-                req["is_error"] = True
-                if isinstance(raw_error := raw.get("error"), str):
-                    req["error"] = raw_error
-                else:
-                    req["error"] = ""
-                    omitted.add("error")
-                req["is_interrupt"] = bool(raw.get("is_interrupt", False))
-            else:
-                req["is_error"] = False
-                if raw.get("tool_response_redacted"):
-                    req["tool_response_redacted"] = True
-                elif "tool_response" in raw:
-                    req["tool_response"] = raw["tool_response"]
-        case Event.Stop:
-            req["type"] = "turn.stop"
-            req["stop_hook_active"] = bool(raw.get("stop_hook_active", False))
-            for field_name in ("outcome", "last_assistant_message", "turn_id", "background_tasks", "session_crons"):
-                if (val := raw.get(field_name)) is not None:
-                    req[field_name] = val
-        case Event.PreCompact:
-            req["type"] = "compact.before"
-            if isinstance(raw_trigger := raw.get("trigger"), str) and raw_trigger:
-                req["trigger"] = raw_trigger
-            else:
-                req["trigger"] = "auto"
-                omitted.add("trigger")
-            for field_name in ("custom_instructions", "will_retry", "tokens_before", "first_kept_entry_id"):
-                if (val := raw.get(field_name)) is not None:
-                    req[field_name] = val
-        case Event.PermissionRequest:
-            req["type"] = "permission.request"
-            req["tool_name"] = str(raw.get("tool_name") or "")
-            req["tool_input"] = dict(raw["tool_input"]) if isinstance(raw.get("tool_input"), Mapping) else {}
-            if isinstance(tid := raw.get("tool_use_id"), str) and tid:
-                req["tool_call_id"] = tid
-            if isinstance(suggestions := raw.get("permission_suggestions"), list):
-                req["permission_suggestions"] = suggestions
-            if isinstance(prompt_msg := raw.get("prompt_message"), str):
-                req["prompt_message"] = prompt_msg
-        case Event.SubagentStart:
-            req["type"] = "subagent.start"
-            raw_tool_input = raw.get("tool_input")
-            stype = raw.get("agent_type") or (
-                raw_tool_input.get("subagent_type") if isinstance(raw_tool_input, Mapping) else ""
-            )
-            req["subagent_type"] = str(stype or "")
-            if isinstance(aid := raw.get("agent_id"), str) and aid:
-                req["subagent_id"] = aid
-            for field_name in ("prompt", "model"):
-                if (val := raw.get(field_name)) is not None:
-                    req[field_name] = val
-        case Event.SubagentStop:
-            req["type"] = "subagent.stop"
-            req["stop_hook_active"] = bool(raw.get("stop_hook_active", False))
-            if isinstance(aid := raw.get("agent_id"), str) and aid:
-                req["subagent_id"] = aid
-            raw_tool_input = raw.get("tool_input")
-            stype = raw.get("agent_type") or (
-                raw_tool_input.get("subagent_type") if isinstance(raw_tool_input, Mapping) else ""
-            )
-            if isinstance(stype, str) and stype:
-                req["subagent_type"] = stype
-            if agent_transcript_path:
-                req["subagent_transcript_path"] = agent_transcript_path
-            for field_name in ("outcome", "last_assistant_message", "background_tasks", "session_crons"):
-                if (val := raw.get(field_name)) is not None:
-                    req[field_name] = val
-        case Event.Notification:
-            req["type"] = "notification"
-            if isinstance(raw_message := raw.get("message"), str):
-                req["message"] = raw_message
-            else:
-                req["message"] = ""
-                omitted.add("message")
-            for field_name in ("notification_type", "title"):
-                if (val := raw.get(field_name)) is not None:
-                    req[field_name] = val
-        case _:
-            raise ValueError(f"event {event.name!r} has no Protocol v1 representation")
-    return V1FrontendCall(
-        provider=HARNESS_TO_PROVIDER[harness],
-        event=event,
-        source_event=cast(str, req["type"]),
-        request=req,
-        ephemeral_session=ephemeral_session,
-        ephemeral_cwd=ephemeral_cwd,
-        ask_capable=True,
-        agent_transcript_path=agent_transcript_path,
-        omitted_fields=frozenset(omitted),
-    )
 
 
 def _clone_event_with_raw(evt: Any, event_kind: Event, raw: dict[str, Any]) -> Any:
@@ -1168,17 +986,18 @@ def run_inline_tests(*, provider: reqenv.Provider = "claude") -> list[tuple[str,
                             active_provider = reqenv.provider() or provider
                             v1_call = None
                             normalized = None
-                            adapter = None if active_provider == "pi" else adapter_for(active_provider)
+                            adapter = adapter_for(active_provider)
                             if evt.event in V1_SUPPORTED_EVENTS:
-                                if active_provider == "pi":
-                                    v1_call = dsl_event_to_v1_request(evt.event, evt._raw, harness="pi")
+                                if active_provider in ("cursor", "cursor_cloud"):
+                                    wire_event, wire_raw = to_cursor_wire(evt.event, evt._raw)
                                 else:
-                                    assert adapter is not None
-                                    if active_provider in ("cursor", "cursor_cloud"):
-                                        wire_event, wire_raw = to_cursor_wire(evt.event, evt._raw)
-                                    else:
-                                        wire_event, wire_raw = evt.event.name, dict(evt._raw)
-                                    v1_call = adapter.to_v1_request(wire_event, wire_raw)
+                                    wire_event, wire_raw = evt.event.name, dict(evt._raw)
+                                ov = reqenv.current()
+                                v1_call = adapter.to_v1_request(
+                                    wire_event,
+                                    wire_raw,
+                                    env=ov.env if active_provider == "pi" and ov is not None and ov.env else None,
+                                )
                                 v1_event = resolve_v1_event(v1_call.request)
                                 canonical_raw = v1_request_to_dsl_raw(v1_call)
                                 normalized = v1_call.as_normalized(canonical_raw)
@@ -1203,17 +1022,20 @@ def run_inline_tests(*, provider: reqenv.Provider = "claude") -> list[tuple[str,
                                                 ask_capable=v1_call.ask_capable,
                                                 session_env=v1_call.session_env,
                                             )
+                                            native_env = adapter.from_v1_response(v1_resp, v1_call)
                                             if active_provider == "pi":
+                                                assert isinstance(native_env, Mapping)
                                                 validate_v1_response_envelope(
-                                                    evt.event, hook_result, v1_resp, entry.name
+                                                    evt.event,
+                                                    hook_result,
+                                                    native_env,
+                                                    entry.name,
+                                                    ask_capable=v1_call.ask_capable,
                                                 )
-                                            else:
-                                                assert adapter is not None
-                                                native_env = adapter.from_v1_response(v1_resp, v1_call)
-                                                if active_provider in ("cursor", "cursor_cloud"):
-                                                    validate_cursor_envelope(
-                                                        evt.event, hook_result, native_env, entry.name
-                                                    )
+                                            elif active_provider in ("cursor", "cursor_cloud"):
+                                                validate_cursor_envelope(
+                                                    evt.event, hook_result, native_env, entry.name
+                                                )
                                 else:
                                     hook_result = (
                                         execute_hook(entry, evt)

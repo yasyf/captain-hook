@@ -132,12 +132,14 @@ def _registry() -> dict[Provider, HarnessAdapter]:
         from captain_hook.harness.codex import CodexAdapter
         from captain_hook.harness.cursor.cloud import CursorCloudAdapter
         from captain_hook.harness.cursor.ide import CursorIdeAdapter
+        from captain_hook.harness.pi import PiAdapter
 
         _ADAPTERS = {
             "claude": ClaudeCodeAdapter(),
             "codex": CodexAdapter(),
             "cursor": CursorIdeAdapter(),
             "cursor_cloud": CursorCloudAdapter(),
+            "pi": PiAdapter(),
         }
     return _ADAPTERS
 
@@ -156,14 +158,17 @@ def detect_provider(event_name: str | None = None, raw: Mapping[str, Any] | None
         assert explicit is not None
         return explicit
     detected = reqenv.provider()
-    if detected in ("codex", "cursor", "cursor_cloud"):
+    if detected in ("codex", "cursor", "cursor_cloud", "pi"):
         return detected
     from captain_hook.harness.cursor.common import is_cursor_event
+    from captain_hook.harness.pi import PI_EVENT_MAP
 
     if (event_name is not None and is_cursor_event(event_name)) or (
         isinstance(raw, Mapping) and "cursor_version" in raw
     ):
         return "cursor"
+    if event_name is not None and event_name in PI_EVENT_MAP:
+        return "pi"
     return "claude"
 
 
@@ -180,8 +185,7 @@ def current_provider() -> Provider | None:
 
 
 def current_adapter() -> HarnessAdapter:
-    provider = current_provider()
-    return adapter_for("claude" if provider is None or provider == "pi" else provider)
+    return adapter_for(current_provider() or "claude")
 
 
 @contextmanager
@@ -198,8 +202,9 @@ def resolve_event_name(event_name: str) -> Event:
         return Event[event_name]
     except KeyError:
         from captain_hook.harness.cursor.common import CURSOR_EVENT_MAP
+        from captain_hook.harness.pi import PI_EVENT_MAP
 
-        if (mapped := CURSOR_EVENT_MAP.get(event_name)) is not None:
+        if (mapped := CURSOR_EVENT_MAP.get(event_name) or PI_EVENT_MAP.get(event_name)) is not None:
             return mapped
         raise
 
