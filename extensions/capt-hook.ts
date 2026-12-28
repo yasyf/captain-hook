@@ -8,8 +8,10 @@ const PROTO_V = 3;
 const HDR_LEN = 32;
 const TIMEOUT_MS = 2_000;
 const DRAIN = new Error("daemon draining");
+const EDIT_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit"]);
 const SCOPED_ENV_RE =
   /^((XDG_(CACHE|STATE)_HOME|CEREBRAS_API_KEY|AI_AGENT)$|(CAPT_HOOK|CAPTAIN_HOOK|HOOKS|PI)_)/;
+const permissionMode = () => process.env.PI_CC_PERMISSION_MODE?.trim() || undefined;
 
 type WireResp = {
   rejected?: boolean;
@@ -181,6 +183,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
     ctx: ExtensionContext,
   ): Promise<V1Reply | null> => {
     const file = ctx.sessionManager.getSessionFile();
+    const mode = permissionMode();
     const deadlineMs = Date.now() + TIMEOUT_MS;
     const reqBuf = Buffer.from(
       JSON.stringify({
@@ -194,6 +197,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
           session_id: ctx.sessionManager.getSessionId(),
           cwd: ctx.cwd,
           ...(file ? { transcript_path: file } : {}),
+          ...(mode ? { permission_mode: mode } : {}),
         }),
         client_pid: process.pid,
         client_ppid: process.ppid,
@@ -205,13 +209,10 @@ export default function captHookExtension(pi: ExtensionAPI): void {
       TIMEOUT_MS,
     ).unref();
     try {
-      let resp: WireResp;
-      try {
-        resp = await sendOnce(reqBuf, deadlineMs);
-      } catch (err) {
+      const resp = await sendOnce(reqBuf, deadlineMs).catch((err) => {
         if (err !== DRAIN) throw err;
-        resp = await sendOnce(reqBuf, deadlineMs);
-      }
+        return sendOnce(reqBuf, deadlineMs);
+      });
       const errMsg = (resp.rejected && (resp.reason || resp.code || "rejected")) || resp.err;
       if (errMsg) throw new Error(errMsg);
       const body = resp.payload?.Body
@@ -260,8 +261,19 @@ export default function captHookExtension(pi: ExtensionAPI): void {
   pi.on("tool_call", async (event, ctx) => {
     const reply = await dispatch("tool_call", event, ctx);
     if (!reply) return;
-    if (reply.action === "block") {
-      return { block: true, reason: reply.reason || "Blocked by capt-hook" };
+    const reason = reply.reason || "Blocked by capt-hook";
+    if (reply.action === "block") return { block: true, reason };
+    if (reply.action === "ask") {
+      const mode = permissionMode();
+      const bypass =
+        mode === "bypassPermissions" ||
+        (mode === "acceptEdits" && EDIT_TOOLS.has(event.toolName.toLowerCase()));
+      if (
+        mode === "dontAsk" ||
+        (!bypass && ctx.hasUI && ctx.mode !== "rpc" && !(await ctx.ui.confirm("capt-hook", reason)))
+      ) {
+        return { block: true, reason };
+      }
     }
     if (reply.action === "rewrite" && reply.updated_input) {
       const inp = event.input as Record<string, unknown>;

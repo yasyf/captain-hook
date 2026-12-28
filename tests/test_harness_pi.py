@@ -15,11 +15,13 @@ from referencing import Registry, Resource
 from captain_hook import (
     BashCall,
     Commits,
+    Confirm,
     EditedSource,
     Event,
     FreshSession,
     Harness,
     HookResult,
+    InPlanMode,
     Not,
     PostToolUseEvent,
     PostToolUseFailureEvent,
@@ -1414,3 +1416,43 @@ class TestPiAdapterDispatch:
             assert end_body["type"] == "session.end.ok"
         finally:
             runtime.close()
+
+    def test_pi_adapter_sets_ask_capable_and_forwards_permission_mode(self, tmp_path: Path) -> None:
+        adapter = adapter_for("pi")
+        base = {
+            "session_id": "pi-s1",
+            "cwd": str(tmp_path),
+            "permission_mode": "plan",
+        }
+        tool_call = adapter.to_v1_request(
+            "tool_call",
+            base | {"toolCallId": "tc-ask", "toolName": "bash", "input": {"command": "ls"}},
+            request_id="r-ask",
+            root=str(tmp_path),
+        )
+        assert tool_call.ask_capable is True
+        assert tool_call.request["ask_capable"] is True
+        assert tool_call.request["context"]["permission_mode"] == "plan"
+        assert_v1_schema(tool_call.request)
+
+        evt = PreToolUseEvent(_raw=v1_request_to_dsl_raw(tool_call), ctx=build_context())
+        assert evt.permission_mode == "plan"
+        assert check_condition(InPlanMode(), evt) is True
+
+        v1_ask = format_v1_response(
+            "tool.before",
+            tool_call.request["id"],
+            HookResult(action=Action.block, message="confirm bash", confirm=Confirm(rule="confirm rule")),
+            ask_capable=tool_call.ask_capable,
+        )
+        out = adapter.from_v1_response(v1_ask, tool_call)
+        assert isinstance(out, dict)
+        assert_v1_schema(out)
+        assert out["action"] == "ask"
+        assert out["reason"] == "confirm bash"
+        assert adapter.denies(out) is False
+
+        start_call = adapter.to_v1_request("session_start", base | {"reason": "startup"}, root=str(tmp_path))
+        assert start_call.ask_capable is False
+        assert start_call.request["context"]["permission_mode"] == "plan"
+        assert_v1_schema(start_call.request)

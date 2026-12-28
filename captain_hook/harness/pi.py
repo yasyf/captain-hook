@@ -93,6 +93,9 @@ class PiAdapter(ClaudeCodeAdapter):
         req["context"]["native_event"] = event_name
         if orig_tool:
             req["native_tool_name"] = orig_tool
+        ask_capable = req["type"] == "tool.before"
+        if ask_capable:
+            req["ask_capable"] = True
         omitted = call.omitted_fields
         if req["type"] == "tool.after":
             if isinstance(blocks := raw.get("content"), list):
@@ -120,6 +123,7 @@ class PiAdapter(ClaudeCodeAdapter):
             source_event=event_name,
             original_tool_name=orig_tool,
             original_tool_input=orig_inp,
+            ask_capable=ask_capable,
             omitted_fields=omitted,
         )
 
