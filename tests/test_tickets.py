@@ -878,11 +878,11 @@ class TestDecide:
         or_miss = declared(Rule("either", Or(Decide("permit"), UserSaid("never"))), quiet_empty=True).decide(ctx)
         assert or_miss == Deny(ASK, expected.replace("judged:", "either:"))
 
-        or_hit = declared(Rule("either", Or(Decide("permit"), UserSaid("post it"))), quiet_empty=True).decide(ctx)
-        assert isinstance(or_hit, Allow) and or_hit.ticket.rule == "either"
-
         default = declared(Rule("judged", Decide("permit")), Rule("said", UserSaid("never"))).decide(ctx)
         assert default == Deny(ASK, "judged: nothing found; said: nothing found")
+
+        or_hit = declared(Rule("either", Or(Decide("permit"), UserSaid("post it"))), quiet_empty=True).decide(ctx)
+        assert isinstance(or_hit, Allow) and or_hit.ticket.rule == "either"
 
     def test_jev_split_between_two_permitting_items_allows_on_the_likelier(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
