@@ -938,11 +938,11 @@ def test_dispatch_v1_reads_non_claude_source_without_claude_tail_error(tmp_path,
     sync_seen = []
     async_seen = []
 
-    @on(Event.PreToolUse)
+    @on(Event.PostToolUse)
     def sync_guard(evt):
         sync_seen.append((evt.ctx.t.has_edit_to("src/a.py", subagents=False), evt.ctx.t.tail_bytes))
 
-    @on(Event.PreToolUse, async_=True)
+    @on(Event.PostToolUse, async_=True)
     def async_orders(evt):
         async_seen.append(len(evt.ctx.t.events))
 
@@ -966,7 +966,7 @@ def test_dispatch_v1_reads_non_claude_source_without_claude_tail_error(tmp_path,
         resp, background = runtime.dispatch_v1(
             {
                 "v": 1,
-                "type": "tool.before",
+                "type": "tool.after",
                 "id": f"v1-{harness}",
                 "context": {
                     "harness": harness,
@@ -979,9 +979,11 @@ def test_dispatch_v1_reads_non_claude_source_without_claude_tail_error(tmp_path,
                 },
                 "tool_name": "Bash",
                 "tool_input": {"command": "pwd"},
+                "is_error": False,
+                "tool_response": "/tmp/demo\n",
             }
         )
-        assert resp["type"] == "tool.before.ok", resp
+        assert resp["type"] == "tool.after.ok", resp
         assert resp["action"] == "allow", resp
         assert sync_seen == [(True, None)]
         assert background is not None
