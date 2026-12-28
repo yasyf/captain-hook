@@ -369,6 +369,29 @@ jobs:
           uv sync --locked --extra dev
           uv run --no-sync pytest --collect-only -q
 
+  # Imports the hook packs of published yasyf plugins, at their latest releases, against this tree.
+  published-packs:
+    needs: tested
+    if: ${{ !cancelled() && github.event.action != 'closed' && (needs.tested.result != 'success' || needs.tested.outputs.full == 'true') }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v8.2.0
+        with:
+          python-version: "3.13"
+          cache-dependency-glob: uv.lock
+
+      - name: Load published plugin packs
+        run: |
+          uv sync --locked --extra dev
+          uv run --no-sync pytest -n 0 tests/published_packs.py
+
   test:
     needs: tested
     if: ${{ !cancelled() && github.event.action != 'closed' && (needs.tested.result != 'success' || needs.tested.outputs.full == 'true') }}
