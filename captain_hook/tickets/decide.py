@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 UNPERMITTED = "none"
 SURE = 0.8
+JEV_UNSETTLED = "Jev found no single user approval that permits exactly this action."
 DETAIL_SHOWN = 600
 QUOTED_RUN = 20
 
@@ -44,6 +45,10 @@ class Verdict(BaseModel):
     allow: bool
     relied_on: list[str] = Field(default_factory=list[str])
     refusal: str = ""
+
+    @property
+    def explained(self) -> str:
+        return self.refusal or self.reason
 
 
 class Undecided(Exception):
