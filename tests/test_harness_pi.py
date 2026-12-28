@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any, Literal
 
 import pytest
+from cc_transcript.query import Session
 
 from captain_hook import (
     BashCall,
@@ -29,12 +30,14 @@ from captain_hook import (
     UsedTool,
     UserPromptSubmitEvent,
     UserSaid,
+    Waiting,
     on,
 )
 from captain_hook.app import current_state, reset
+from captain_hook.cli import reconcile_pack_tools
 from captain_hook.conditions import AllEditsUnder, check_condition
 from captain_hook.dispatch import denies
-from captain_hook.harness.pi_transcript import is_pi_transcript_path, load_pi_transcript, normalize_pi_tool
+from captain_hook.harness.pi_transcript import PiSession, is_pi_transcript_path, load_pi_transcript, normalize_pi_tool
 from captain_hook.harness.registry import NormalizedEvent, adapter_for, use_dispatch
 from captain_hook.loader import discover_pack
 from captain_hook.protocol.v1 import (
@@ -44,7 +47,7 @@ from captain_hook.protocol.v1 import (
     v1_request_to_dsl_raw,
     v1_response_denies,
 )
-from captain_hook.testing.helpers import run_inline_tests
+from captain_hook.testing.helpers import build_context, run_inline_tests
 from captain_hook.types import Action
 from captain_hook.util import paths, reqenv
 from captain_hook.worker.runtime import ProductRuntime
@@ -585,6 +588,400 @@ class TestPiTranscriptConditions:
         assert len(session.turns) == 3
         assert any(f.path == "PLAN.md" for f in session.predicate_inputs.files("Read"))
         assert any("STEERED_OK" in str(cmd) for cmd in session.predicate_inputs.command_lines)
+
+
+def write_pi_entries(path: Path, cwd: str, entries: list[dict[str, Any]], *, session_id: str = "pi-wait-1") -> Path:
+    header = {"type": "session", "version": 3, "id": session_id, "timestamp": "2026-12-16T12:00:00.000Z", "cwd": cwd}
+    path.write_text("\n".join(json.dumps(item) for item in [header, *entries]) + "\n", encoding="utf-8")
+    return path
+
+
+def pi_msg(
+    entry_id: str,
+    parent_id: str | None,
+    message: dict[str, Any],
+    *,
+    ts: str = "2026-12-16T12:00:01.000Z",
+) -> dict[str, Any]:
+    return {"type": "message", "id": entry_id, "parentId": parent_id, "timestamp": ts, "message": message}
+
+
+def pi_user(entry_id: str, parent_id: str | None, text: str) -> dict[str, Any]:
+    return pi_msg(entry_id, parent_id, {"role": "user", "content": [{"type": "text", "text": text}]})
+
+
+def pi_tool_call(
+    entry_id: str,
+    parent_id: str | None,
+    call_id: str,
+    name: str,
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    return pi_msg(
+        entry_id,
+        parent_id,
+        {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [{"type": "toolCall", "id": call_id, "name": name, "arguments": arguments}],
+        },
+    )
+
+
+def pi_tool_result(
+    entry_id: str,
+    parent_id: str | None,
+    call_id: str,
+    text: str = "ok",
+    *,
+    is_error: bool = False,
+    details: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    msg: dict[str, Any] = {
+        "role": "toolResult",
+        "toolCallId": call_id,
+        "content": [{"type": "text", "text": text}],
+        "isError": is_error,
+    }
+    if details is not None:
+        msg["details"] = details
+    return pi_msg(entry_id, parent_id, msg)
+
+
+class TestPiWaitingCondition:
+    def test_load_pi_transcript_returns_pi_session(self, tmp_path: Path) -> None:
+        path = write_pi_entries(
+            tmp_path / "session.jsonl",
+            str(tmp_path),
+            [
+                pi_user("u-1", None, "run build"),
+                pi_tool_call("a-1", "u-1", "tc-1", "bash", {"command": "ls"}),
+                pi_tool_result("r-1", "a-1", "tc-1"),
+            ],
+        )
+        full = load_pi_transcript(path)
+        tailed = load_pi_transcript(path, tail=2)
+        assert isinstance(full, PiSession)
+        assert isinstance(full, Session)
+        assert isinstance(tailed, PiSession)
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments", "expected"),
+        [
+            pytest.param("bash", {"command": "sleep 60", "run_in_background": True}, True, id="bash_background"),
+            pytest.param("bash", {"command": "ls"}, False, id="bash_sync"),
+            pytest.param("Execute", {"command": "make", "run_in_background": True}, True, id="execute_background"),
+            pytest.param("exec_command", {"cmd": "make", "run_in_background": True}, True, id="exec_cmd_background"),
+            pytest.param("Agent", {"prompt": "x", "run_in_background": True}, True, id="agent_background"),
+            pytest.param("Agent", {"prompt": "x"}, True, id="bare_agent"),
+            pytest.param("Agent", {"subagent_type": "explore", "prompt": "x"}, False, id="typed_agent"),
+            pytest.param("Task", {"prompt": "x", "run_in_background": True}, True, id="task_background"),
+            pytest.param("Task", {"name": "w", "prompt": "x"}, True, id="bare_task"),
+            pytest.param("Task", {"subagent_type": "general-purpose", "prompt": "x"}, False, id="typed_task"),
+            pytest.param("Monitor", {"name": "build"}, True, id="monitor"),
+            pytest.param("TeamCreate", {"members": []}, True, id="team_create"),
+            pytest.param("ScheduleWakeup", {"delaySeconds": 600}, True, id="schedule_wakeup"),
+            pytest.param("SendMessage", {"to": "agent-1", "message": "go"}, True, id="send_message"),
+            pytest.param("mcp__pool__SendMessage", {"to": "agent-1", "message": "go"}, True, id="mcp_send_message"),
+            pytest.param("read", {"path": "src/app.py"}, False, id="read_sync"),
+            pytest.param(
+                "AskUserQuestion", {"questions": [{"question": "Ship?"}]}, False, id="pending_ask_user_question"
+            ),
+            pytest.param("ExitPlanMode", {"plan": "# Plan"}, False, id="pending_exit_plan_mode"),
+            pytest.param("ExitSpecMode", {"plan": "# Plan"}, False, id="pending_exit_spec_mode"),
+        ],
+    )
+    def test_single_tool_waiting(self, tmp_path: Path, tool: str, arguments: dict[str, Any], expected: bool) -> None:
+        path = write_pi_entries(
+            tmp_path / "session.jsonl",
+            str(tmp_path),
+            [pi_user("u-1", None, "work"), pi_tool_call("a-1", "u-1", "tc-1", tool, arguments)],
+        )
+        evt = StopEvent(_raw={}, ctx=build_context(transcript=load_pi_transcript(path)))
+        assert check_condition(Waiting(), evt) is expected
+
+    @pytest.mark.parametrize(
+        ("entries", "expected"),
+        [
+            pytest.param([], False, id="empty_pi_session"),
+            pytest.param(
+                [
+                    pi_user("u-1", None, "start build"),
+                    pi_tool_call("a-1", "u-1", "tc-1", "bash", {"command": "make", "run_in_background": True}),
+                    pi_msg(
+                        "a-2",
+                        "a-1",
+                        {
+                            "role": "assistant",
+                            "model": "claude-sonnet-4-6",
+                            "content": [{"type": "text", "text": "Waiting."}],
+                        },
+                    ),
+                    {
+                        "type": "custom_message",
+                        "id": "cm-1",
+                        "parentId": "a-2",
+                        "timestamp": "2026-12-16T12:00:02.000Z",
+                        "content": "hook note",
+                    },
+                    {
+                        "type": "compaction",
+                        "id": "cmp-1",
+                        "parentId": "cm-1",
+                        "timestamp": "2026-12-16T12:00:03.000Z",
+                        "summary": "summary",
+                        "tokensBefore": 1000,
+                    },
+                ],
+                True,
+                id="trailing_text_custom_message_and_compaction_keep_waiting",
+            ),
+            pytest.param(
+                [
+                    pi_user("u-1", None, "start build"),
+                    pi_tool_call("a-1", "u-1", "tc-1", "Monitor", {"name": "build"}),
+                    pi_user("u-2", "a-1", "now check status"),
+                    pi_tool_call("a-2", "u-2", "tc-2", "read", {"path": "src/app.py"}),
+                ],
+                False,
+                id="waiting_tool_in_prior_turn_not_waiting",
+            ),
+            pytest.param(
+                [
+                    pi_user("u-1", None, "start"),
+                    pi_tool_call("dead-a", "u-1", "tc-dead", "Monitor", {"name": "abandoned"}),
+                    pi_tool_call("a-1", "u-1", "tc-live", "read", {"path": "src/app.py"}),
+                ],
+                False,
+                id="abandoned_branch_waiting_tool_ignored",
+            ),
+            pytest.param(
+                [
+                    pi_user("u-1", None, "start"),
+                    pi_tool_call("a-1", "u-1", "tc-1", "Monitor", {"name": "build"}),
+                    pi_tool_result("r-1", "a-1", "tc-1", "failed", is_error=True),
+                ],
+                False,
+                id="errored_waiting_tool_not_waiting",
+            ),
+            pytest.param(
+                [
+                    pi_user("u-1", None, "run workflow"),
+                    pi_tool_call("a-1", "u-1", "tc-wf", "Workflow", {"script": "return 1"}),
+                    pi_tool_result("r-1", "a-1", "tc-wf", "boom", is_error=True),
+                ],
+                False,
+                id="errored_workflow_not_waiting",
+            ),
+            pytest.param(
+                [
+                    pi_user("u-1", None, "spawn"),
+                    pi_tool_call("a-1", "u-1", "tc-async", "Agent", {"subagent_type": "explore", "prompt": "x"}),
+                    pi_tool_result("r-1", "a-1", "tc-async", "launched", details={"isAsync": True}),
+                    pi_user("u-2", "r-1", "while that runs, check docs"),
+                ],
+                True,
+                id="async_agent_orphaned_across_turn_still_waiting",
+            ),
+            pytest.param(
+                [
+                    pi_user("u-1", None, "spawn"),
+                    pi_tool_call("a-1", "u-1", "tc-async", "Agent", {"subagent_type": "explore", "prompt": "x"}),
+                    pi_tool_result("r-1", "a-1", "tc-async", "launched", details={"isAsync": True}),
+                    pi_user(
+                        "u-2",
+                        "r-1",
+                        "<task-notification><tool-use-id>tc-async</tool-use-id></task-notification>",
+                    ),
+                ],
+                False,
+                id="async_agent_notified_in_user_message_not_waiting",
+            ),
+            pytest.param(
+                [
+                    pi_user("u-1", None, "spawn"),
+                    pi_tool_call("a-1", "u-1", "tc-async", "Agent", {"subagent_type": "explore", "prompt": "x"}),
+                    pi_tool_result("r-1", "a-1", "tc-async", "launched", details={"isAsync": True}),
+                    {
+                        "type": "custom_message",
+                        "id": "cm-1",
+                        "parentId": "r-1",
+                        "timestamp": "2026-12-16T12:00:02.000Z",
+                        "content": "<task-notification><tool-use-id>tc-async</tool-use-id></task-notification>",
+                    },
+                ],
+                False,
+                id="async_agent_notified_in_custom_message_not_waiting",
+            ),
+            pytest.param(
+                [
+                    pi_user("u-1", None, "run workflow"),
+                    pi_tool_call("a-1", "u-1", "tc-wf", "Workflow", {"script": "return 1"}),
+                    pi_user("u-2", "a-1", "also update changelog"),
+                ],
+                True,
+                id="workflow_orphaned_across_turn_still_waiting",
+            ),
+            pytest.param(
+                [
+                    pi_user("u-1", None, "run workflow"),
+                    pi_tool_call("a-1", "u-1", "tc-wf", "Workflow", {"script": "return 1"}),
+                    pi_user(
+                        "u-2",
+                        "a-1",
+                        "<task-notification><tool-use-id>tc-wf</tool-use-id></task-notification>",
+                    ),
+                ],
+                False,
+                id="workflow_notified_not_waiting",
+            ),
+            pytest.param(
+                [
+                    pi_user("u-1", None, "run workflow"),
+                    pi_tool_call("a-1", "u-1", "tc-wf", "Workflow", {"script": "return 1"}),
+                    pi_user(
+                        "u-2",
+                        "a-1",
+                        "<task-notification><tool-use-id>tc-other</tool-use-id></task-notification>",
+                    ),
+                ],
+                True,
+                id="workflow_unrelated_notification_still_waiting",
+            ),
+        ],
+    )
+    def test_waiting_cases_across_pi_structure(
+        self, tmp_path: Path, entries: list[dict[str, Any]], expected: bool
+    ) -> None:
+        path = write_pi_entries(tmp_path / "session.jsonl", str(tmp_path), entries)
+        evt = StopEvent(_raw={}, ctx=build_context(transcript=load_pi_transcript(path)))
+        assert check_condition(Waiting(), evt) is expected
+
+    def test_registered_pack_waiting_tool(self, tmp_path: Path) -> None:
+        path = write_pi_entries(
+            tmp_path / "session.jsonl",
+            str(tmp_path),
+            [
+                pi_user("u-1", None, "watch"),
+                pi_tool_call("a-1", "u-1", "tc-1", "mcp__review__review_wait", {"name": "build"}),
+            ],
+        )
+        evt = StopEvent(_raw={}, ctx=build_context(transcript=load_pi_transcript(path)))
+        assert check_condition(Waiting(), evt) is False
+        reconcile_pack_tools({"review_wait": ("Monitor", None)})
+        try:
+            assert check_condition(Waiting(), evt) is True
+        finally:
+            reconcile_pack_tools({})
+
+    def test_stop_payload_background_work_shortcuts_clean_pi_transcript(self, tmp_path: Path) -> None:
+        path = write_pi_entries(
+            tmp_path / "session.jsonl",
+            str(tmp_path),
+            [pi_user("u-1", None, "check"), pi_tool_call("a-1", "u-1", "tc-1", "read", {"path": "a.py"})],
+        )
+        ctx = build_context(transcript=load_pi_transcript(path))
+        assert check_condition(Waiting(), StopEvent(_raw={}, ctx=ctx)) is False
+        assert (
+            check_condition(
+                Waiting(),
+                StopEvent(_raw={"background_tasks": [{"id": "t1", "type": "shell", "status": "running"}]}, ctx=ctx),
+            )
+            is True
+        )
+        assert (
+            check_condition(
+                Waiting(),
+                StopEvent(_raw={"session_crons": [{"id": "c1", "schedule": "* * * * *"}]}, ctx=ctx),
+            )
+            is True
+        )
+
+    def test_v1_turn_stop_dispatch_with_waiting_guard(self, tmp_path: Path) -> None:
+        idle_path = write_pi_entries(
+            tmp_path / "idle.jsonl",
+            str(tmp_path),
+            [
+                pi_user("u-0", None, "first"),
+                pi_tool_call("a-0", "u-0", "tc-0", "read", {"path": "a.py"}),
+                pi_tool_result("r-0", "a-0", "tc-0"),
+                pi_user("u-1", "r-0", "done"),
+                pi_tool_call("a-1", "u-1", "tc-1", "read", {"path": "b.py"}),
+            ],
+            session_id="pi-idle-1",
+        )
+        waiting_path = write_pi_entries(
+            tmp_path / "waiting.jsonl",
+            str(tmp_path),
+            [
+                pi_user("u-0", None, "first"),
+                pi_tool_call("a-0", "u-0", "tc-0", "read", {"path": "a.py"}),
+                pi_tool_result("r-0", "a-0", "tc-0"),
+                pi_user("u-1", "r-0", "build"),
+                pi_tool_call("a-1", "u-1", "tc-1", "bash", {"command": "sleep 60", "run_in_background": True}),
+            ],
+            session_id="pi-waiting-1",
+        )
+
+        reset()
+
+        @on(Event.Stop, skip_if=[Waiting()])
+        def stop_gate(evt: StopEvent) -> HookResult:
+            return evt.block("STOP_GATE_FIRED")
+
+        @on(Event.Stop, skip_if=[Waiting()], transcript_events=2)
+        def tailed_stop_gate(evt: StopEvent) -> HookResult:
+            return evt.block("TAILED_STOP_GATE_FIRED")
+
+        registered = current_state()
+        snapshot = SimpleNamespace(state=registered, tools={}, discovery_stdout="", discovery_stderr="")
+        registry = SimpleNamespace(get=lambda *, stale_after=None: snapshot)
+        runtime = ProductRuntime(registry_factory=lambda _: registry, install_writer=False)
+        try:
+            idle_resp, idle_bg = runtime.dispatch_v1(
+                {
+                    "v": 1,
+                    "type": "turn.stop",
+                    "id": "pi-stop-idle",
+                    "stop_hook_active": False,
+                    "context": {
+                        "harness": "pi",
+                        "session_id": "pi-idle-1",
+                        "transcript_path": str(idle_path),
+                        "cwd": str(tmp_path),
+                        "root": str(tmp_path),
+                        "timestamp_ms": int(time.time() * 1000),
+                        "env": {"PI_PROJECT_DIR": str(tmp_path)},
+                    },
+                }
+            )
+            if idle_bg is not None:
+                idle_bg()
+            assert idle_resp["action"] == "continue"
+            assert "STOP_GATE_FIRED" in idle_resp["reason"]
+
+            wait_resp, wait_bg = runtime.dispatch_v1(
+                {
+                    "v": 1,
+                    "type": "turn.stop",
+                    "id": "pi-stop-waiting",
+                    "stop_hook_active": False,
+                    "context": {
+                        "harness": "pi",
+                        "session_id": "pi-waiting-1",
+                        "transcript_path": str(waiting_path),
+                        "cwd": str(tmp_path),
+                        "root": str(tmp_path),
+                        "timestamp_ms": int(time.time() * 1000),
+                        "env": {"PI_PROJECT_DIR": str(tmp_path)},
+                    },
+                }
+            )
+            if wait_bg is not None:
+                wait_bg()
+            assert wait_resp["action"] == "allow"
+        finally:
+            runtime.close()
 
 
 class TestRealPacksEveryFrontend:
