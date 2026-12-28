@@ -33,6 +33,7 @@ GENERAL_HOOKS = {
     "deletions",
     "detours",
     "docs",
+    "gists",
     "tickets",
     "hook_files",
     "models",
