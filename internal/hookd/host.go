@@ -29,8 +29,10 @@ const (
 	opHelperNext      = "captain.helper.next.v1"
 )
 
-// hostSchema is the stable v1 application protocol shared across runtime releases.
-const hostSchema daemonkit.Schema = "captain-hook.host.v1"
+const (
+	hostSchema       daemonkit.Schema = "captain-hook.host.v2"
+	legacyHostSchema daemonkit.Schema = "captain-hook.host.v1"
+)
 
 // Build is stamped from the release tag into the wheel and signed helper.
 var Build = "0.0.0"
