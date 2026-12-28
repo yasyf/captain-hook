@@ -29,6 +29,7 @@ from captain_hook import (
     nudge,
     rewrite_command_occurrences,
 )
+from captain_hook.builtin_packs.general.hooks._lib import in_ccu_worker
 from captain_hook.cmd import COMMAND_VALUE_FLAGS
 from captain_hook.command_schemas import FIND
 
@@ -494,14 +495,18 @@ def deletes_per_hit(arguments: Arguments) -> bool:
     return False
 
 
+def outside_worker_roots(arguments: Arguments) -> bool:
+    return PathsMatch("roots", BROAD_FIND_ROOT)(arguments) or (
+        in_ccu_worker() and not all(root.in_repo or root.is_scratch for root in arguments.paths("roots"))
+    )
+
+
 hook(
     Event.PreToolUse,
-    only_if=[
-        Tool("Bash"),
-        CommandMatches(FIND, only_if=(PathsMatch("roots", BROAD_FIND_ROOT), deletes_per_hit)),
-    ],
+    only_if=[Tool("Bash"), CommandMatches(FIND, only_if=(deletes_per_hit, outside_worker_roots))],
     message=(
-        "A `find` that deletes from /, a home directory, or the worktree pool can wipe other sessions' work. "
+        "A `find` that deletes from /, a home directory, the worktree pool, or (in a ccu worker) outside every "
+        "git/jj repo can wipe other sessions' work. "
         "Run it from the directory you mean to clean, or `rm` the named paths."
     ),
     block=True,

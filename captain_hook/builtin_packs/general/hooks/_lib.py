@@ -1,8 +1,9 @@
-"""Shared test fixtures for the general pack's hook modules; the ``_`` prefix keeps the loader from registering it."""
+"""Shared fixtures for the general pack's hook modules; the ``_`` prefix keeps the loader from registering it."""
 
 from __future__ import annotations
 
 from captain_hook import T
+from captain_hook.util import reqenv
 
 SCRATCH_WORKFLOW_WRITE_FIXTURE = [
     T.assistant(
@@ -13,3 +14,7 @@ SCRATCH_WORKFLOW_WRITE_FIXTURE = [
         )
     ),
 ]
+
+
+def in_ccu_worker() -> bool:
+    return bool(reqenv.getenv("HOOKS_CCU_RUN"))
