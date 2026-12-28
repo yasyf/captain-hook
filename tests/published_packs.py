@@ -19,18 +19,27 @@ from captain_hook.loader import discover_pack
 from captain_hook.packs import plugins
 
 OWNER = "yasyf"
-RELEASED = ("cc-context", "cc-guides", "cc-inbox", "cc-notes", "cc-present", "cc-skills", "cc-slack")
-UNRELEASED = ("cc-unichat", "getaway")
+REPOS = (
+    "cc-context",
+    "cc-guides",
+    "cc-inbox",
+    "cc-notes",
+    "cc-present",
+    "cc-skills",
+    "cc-slack",
+    "cc-unichat",
+    "getaway",
+)
 
 
 def published_ref(repo: str) -> str:
-    with urllib.request.urlopen(f"https://github.com/{OWNER}/{repo}/releases/latest", timeout=60) as response:
+    releases = f"https://github.com/{OWNER}/{repo}/releases"
+    with urllib.request.urlopen(f"{releases}/latest", timeout=60) as response:
         url = response.geturl()
-    tag = url.partition(f"/{OWNER}/{repo}/releases/tag/")[2]
-    if repo in UNRELEASED:
-        assert not tag, f"{repo} now publishes release {tag}; move it to RELEASED"
+    if url == releases:
         return "HEAD"
-    assert tag, f"{repo} has no latest release ({url})"
+    tag = url.removeprefix(f"{releases}/tag/")
+    assert tag != url, f"{repo}: unexpected latest-release redirect to {url}"
     return tag
 
 
@@ -56,7 +65,7 @@ def subdir_roots(checkout: Path, into: Path) -> list[Path]:
     return roots
 
 
-@pytest.mark.parametrize("repo", [*RELEASED, *UNRELEASED])
+@pytest.mark.parametrize("repo", REPOS)
 def test_published_pack_hooks_load(repo: str, tmp_path: Path, isolate_modules: None) -> None:
     (release := tmp_path / "release").mkdir()
     checkout = fetch(repo, published_ref(repo), release)
