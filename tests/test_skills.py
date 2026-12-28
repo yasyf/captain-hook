@@ -80,7 +80,11 @@ def test_authoring_hooks_owns_the_drafting_references() -> None:
         "fix-mode.md",
         "extend-mode.md",
     }
-    assert tree_files(SKILLS_DIR / "bootstrapping-hooks") == {"SKILL.md"}
+    assert tree_files(SKILLS_DIR / "bootstrapping-hooks") == {
+        "SKILL.md",
+        "references/survey-and-propose.md",
+        "references/write-and-verify.md",
+    }
 
 
 class TestMaybeLaunchBootstrap:
