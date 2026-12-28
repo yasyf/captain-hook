@@ -15,6 +15,7 @@ from referencing import Registry, Resource
 
 from captain_hook import Event, HookResult, PreToolUseEvent, on
 from captain_hook.app import current_state, reset
+from captain_hook.cli import CliState
 from captain_hook.daemon.registry import _roster_stamp
 from captain_hook.harness.codex import CodexAdapter
 from captain_hook.harness.cursor.ide import CursorIdeAdapter
@@ -982,9 +983,7 @@ class TestNeutralPackDiscovery:
             json.dumps({"enabledPlugins": {"claude-only@claude": True, "claude-disabled@claude": False}}),
             encoding="utf-8",
         )
-        (pi_cfg / "settings.json").write_text(
-            json.dumps({"packages": [str(pi_only), str(claude_only)]}), encoding="utf-8"
-        )
+        (pi_cfg / "settings.json").write_text(json.dumps({"packages": [str(pi_only)]}), encoding="utf-8")
 
         base_env = {
             "CLAUDE_CONFIG_DIR": str(claude_cfg),
@@ -997,10 +996,7 @@ class TestNeutralPackDiscovery:
         )
         with reqenv.use_request(pi_req):
             pi_found = plugins.enabled_plugins(proj)
-            assert [(p.id, Path(p.root).resolve()) for p in pi_found] == [
-                ("claude-only@claude", claude_only.resolve()),
-                ("pi-only@pi", pi_only.resolve()),
-            ]
+            assert [(p.id, Path(p.root).resolve()) for p in pi_found] == [("pi-only@pi", pi_only.resolve())]
 
         claude_req = reqenv.RequestOverrides(
             env=base_env | {"CAPT_HOOK_PROVIDER": "claude"}, cwd=str(proj), client_ppid=0, session_id="claude-iso"
@@ -1089,9 +1085,8 @@ class TestNeutralPackDiscovery:
         p1_out = p1.get("additional_context", "")
         assert "from-claude-pack" in c1_out and "from-pi-pack" not in c1_out
         assert "from-claude-pack" in c2_out and "from-pi-pack" not in c2_out
-        assert "from-pi-pack" in p1_out and "from-claude-pack" in p1_out
+        assert "from-pi-pack" in p1_out and "from-claude-pack" not in p1_out
         assert "from-disabled-claude-pack" not in p1_out
-        assert p1_out.count("from-claude-pack") == 1
 
     def test_agent_plugin_dirs_walks_to_pi_ancestor_and_v1_uses_client_pid(self, tmp_path: Path) -> None:
         ext_pack = write_pi_pack(tmp_path / "inline-pi-pack", name="inline-pi-pack")
@@ -1183,11 +1178,110 @@ class TestNeutralPackDiscovery:
         (claude_cfg / "plugins" / "installed_plugins.json").write_text(
             json.dumps({"version": 2, "plugins": {}}), encoding="utf-8"
         )
-        after_claude_roster_pi = _roster_stamp(proj, "pi")
         after_claude_roster_claude = _roster_stamp(proj, "claude")
-        assert after_claude_roster_pi != after_user
+        assert _roster_stamp(proj, "pi") == after_user
         assert after_claude_roster_claude != before_claude
 
         (claude_cfg / "settings.json").write_text(json.dumps({"enabledPlugins": {}}), encoding="utf-8")
-        assert _roster_stamp(proj, "pi") != after_claude_roster_pi
+        assert _roster_stamp(proj, "pi") == after_user
         assert _roster_stamp(proj, "claude") != after_claude_roster_claude
+
+    def test_pi_session_without_claude_packs_never_sees_claude_advice_or_plugins(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        proj = tmp_path / "proj"
+        (proj / ".claude" / "hooks").mkdir(parents=True)
+        (proj / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+        (proj / ".claude" / "hooks" / "pi_f1_repo_rule.py").write_text(
+            "from captain_hook import Event, HookResult, PreToolUseEvent, on\n"
+            "@on(Event.PreToolUse)\n"
+            "def repo_warn(evt: PreToolUseEvent) -> HookResult:\n"
+            "    return evt.warn('from-claude-repo-hook')\n",
+            encoding="utf-8",
+        )
+        claude_cfg = tmp_path / "claude-cfg"
+        (claude_cfg / "plugins").mkdir(parents=True)
+        pi_cfg = tmp_path / "pi-cfg"
+        pi_cfg.mkdir()
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_cfg))
+        monkeypatch.setenv("PI_CODING_AGENT_DIR", str(pi_cfg))
+
+        claude_pack = write_pi_pack(
+            tmp_path / "claude-only",
+            name="claude-only",
+            hook_message="from-claude-plugin",
+            with_claude_manifest=True,
+        )
+        (claude_cfg / "plugins" / "installed_plugins.json").write_text(
+            json.dumps(
+                {"version": 2, "plugins": {"claude-only@claude": [{"scope": "user", "installPath": str(claude_pack)}]}}
+            ),
+            encoding="utf-8",
+        )
+        (claude_cfg / "settings.json").write_text(
+            json.dumps({"enabledPlugins": {"claude-only@claude": True}}),
+            encoding="utf-8",
+        )
+        (pi_cfg / "settings.json").write_text(json.dumps({"packages": []}), encoding="utf-8")
+
+        base_env = {
+            "CLAUDE_CONFIG_DIR": str(claude_cfg),
+            "PI_CODING_AGENT_DIR": str(pi_cfg),
+            "CAPTAIN_HOOK_STATE_DIR": str(tmp_path / "state"),
+            "HOME": str(tmp_path),
+        }
+        pi_req = reqenv.RequestOverrides(
+            env=base_env | {"CAPT_HOOK_PROVIDER": "pi"}, cwd=str(proj), client_ppid=0, session_id="pi-f1"
+        )
+        with reqenv.use_request(pi_req):
+            packs = CliState(root=proj, plugin_dirs=()).discover()
+            pi_hooks = list(current_state().hooks)
+            assert [pack.pack_id for pack in packs] == ["builtin:general"]
+            assert all(h.spec.mandatory for h in pi_hooks if h.pack_name == "general")
+            assert not any("models.py" in str(h.source_file) for h in pi_hooks)
+            assert not any("plans.py" in str(h.source_file) for h in pi_hooks)
+            assert not any(h.pack_name == "claude-only@claude" for h in pi_hooks)
+            assert not any("pi_f1_repo_rule.py" in str(h.source_file) for h in pi_hooks)
+
+        claude_req = reqenv.RequestOverrides(
+            env=base_env | {"CAPT_HOOK_PROVIDER": "claude"}, cwd=str(proj), client_ppid=0, session_id="claude-f1"
+        )
+        with reqenv.use_request(claude_req):
+            CliState(root=proj, plugin_dirs=()).discover()
+            claude_hooks = list(current_state().hooks)
+            assert any("models.py" in str(h.source_file) for h in claude_hooks)
+            assert any(h.pack_name == "claude-only@claude" for h in claude_hooks)
+            assert any("pi_f1_repo_rule.py" in str(h.source_file) for h in claude_hooks)
+
+        large_source = "def list_users(page: int) -> list[int]:\n    return list(range(page))\n" * 12
+        runtime = ProductRuntime(install_writer=False)
+        try:
+            with (
+                mock.patch("captain_hook.heartbeat.record_heartbeat"),
+                mock.patch("captain_hook.dispatch.record_fire"),
+                mock.patch("captain_hook.cli.after_reply"),
+                mock.patch("captain_hook.worker.runtime.proc.agent_plugin_dirs", return_value=()),
+                mock.patch("captain_hook.worker.runtime._run_detached"),
+            ):
+                pi_resp, _ = runtime.dispatch_v1(
+                    {
+                        "v": 1,
+                        "type": "tool.before",
+                        "id": "pi-f1-write",
+                        "context": {
+                            "harness": "pi",
+                            "session_id": "pi-f1",
+                            "cwd": str(proj),
+                            "root": str(proj),
+                            "timestamp_ms": 1000,
+                            "env": base_env | {"CAPT_HOOK_PROVIDER": "pi"},
+                        },
+                        "tool_name": "Write",
+                        "tool_input": {"file_path": str(proj / "src" / "api" / "users.py"), "content": large_source},
+                    }
+                )
+        finally:
+            runtime.close()
+
+        assert pi_resp["action"] == "allow"
+        assert "additional_context" not in pi_resp

@@ -252,8 +252,11 @@ def _roster_entry(path: Path) -> RosterEntry:
 
 def _roster_stamp(root: Path, scope: str | None = None) -> RosterStamp:
     resolved = plugins.plugin_scope() if scope is None else scope
-    claude_paths = (plugins.installed_plugins_path(), *plugins.settings_stack(root))
-    paths = (*claude_paths, *plugins.pi_settings_stack(root)) if resolved == "pi" else claude_paths
+    paths = (
+        plugins.pi_settings_stack(root)
+        if resolved == "pi"
+        else (plugins.installed_plugins_path(), *plugins.settings_stack(root))
+    )
     return tuple((path, _roster_entry(path)) for path in paths)
 
 
@@ -269,18 +272,23 @@ class Fingerprint:
 
     @classmethod
     def compute(cls, cli_state: CliState, *, fresh: bool = False) -> Fingerprint:
-        since = time.monotonic() if fresh else ANY_AGE
-        return cls.with_languages(cli_state, _language_markers(cli_state.root, since=since), fresh=fresh)
+        languages = (
+            ()
+            if plugins.plugin_scope() == "pi"
+            else _language_markers(cli_state.root, since=time.monotonic() if fresh else ANY_AGE)
+        )
+        return cls.with_languages(cli_state, languages, fresh=fresh)
 
     @classmethod
     def with_languages(cls, cli_state: CliState, languages: tuple[str, ...], *, fresh: bool) -> Fingerprint:
         root = cli_state.root
         scope = plugins.plugin_scope()
         inline_dirs = () if cli_state.packs is not None else cli_state.resolved_plugin_dirs()
+        hooks_tree = () if scope == "pi" and cli_state.hooks is None else _hooks_tree(cli_state.hooks_dir, fresh=fresh)
         inputs = (
             scope,
-            languages,
-            _hooks_tree(cli_state.hooks_dir, fresh=fresh),
+            () if scope == "pi" else languages,
+            hooks_tree,
             _stat_entry(root / ".gitignore"),
             _plugin_inputs(root, scope, fresh=fresh),
             _inline_plugin_inputs(inline_dirs, fresh=fresh),
@@ -380,15 +388,16 @@ class Registry:
         reconcile_pack_tools(snapshot.tools)
 
     def _build(self, requested: float) -> RegistrySnapshot:
-        # Retry a discovery whose stable inputs moved under it (a torn mid-rewrite read); serve the latest.
         for attempt in range(BUILD_RETRIES):
-            languages = _language_markers(self._cli_state.root, since=time.monotonic() if attempt else requested)
+            languages = (
+                ()
+                if plugins.plugin_scope() == "pi"
+                else _language_markers(self._cli_state.root, since=time.monotonic() if attempt else requested)
+            )
             before = Fingerprint.with_languages(self._cli_state, languages, fresh=True)
             latest = self._discover_once(before, languages)
             if Fingerprint.with_languages(self._cli_state, languages, fresh=True) == before:
                 return latest
-        # Every retry churned: serve the freshest attempt but mark it non-cacheable so a possibly-torn
-        # snapshot cannot poison the next request.
         return replace(latest, cacheable=False)
 
     def _discover_once(self, fingerprint: Fingerprint, languages: tuple[str, ...]) -> RegistrySnapshot:

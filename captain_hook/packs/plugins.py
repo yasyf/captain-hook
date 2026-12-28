@@ -3,7 +3,7 @@
 A pack-shipping plugin or pi package carries its pack at the fixed path ``capt-hook/{pack.toml, hooks/}``
 under its root; the dispatcher loads every enabled plugin or package whose root ships one. Discovery is
 scoped per harness: Claude Code sessions read ``installed_plugins.json`` and the Claude settings stack,
-while pi sessions read those enabled Claude plugins plus pi's user and project ``settings.json`` files.
+while pi sessions read pi's user and project ``settings.json`` files.
 
 Pack load is all-or-nothing: a plugin advertising ``capt-hook/`` with a missing descriptor or hooks
 dir raises rather than silently dropping guards. One plugin id may be installed at several scopes; the
@@ -291,17 +291,7 @@ def plugin_scope() -> Literal["claude", "pi"]:
 
 
 def enabled_plugins(root: Path) -> tuple[EnabledPlugin, ...]:
-    claude = claude_enabled_plugins(root)
-    if plugin_scope() != "pi":
-        return claude
-    seen_ids = {plugin.id for plugin in claude}
-    seen_roots = {Path(plugin.root).resolve() for plugin in claude}
-    extra = (
-        plugin
-        for plugin in pi_enabled_plugins(root)
-        if plugin.id not in seen_ids and Path(plugin.root).resolve() not in seen_roots
-    )
-    return tuple(sorted((*claude, *extra), key=lambda plugin: plugin.id))
+    return pi_enabled_plugins(root) if plugin_scope() == "pi" else claude_enabled_plugins(root)
 
 
 def plugin_pack_root(plugin: EnabledPlugin) -> Path:
