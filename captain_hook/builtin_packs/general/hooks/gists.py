@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from captain_hook import (
@@ -8,6 +9,7 @@ from captain_hook import (
     Block,
     CommandMatches,
     CommandSchema,
+    CustomCondition,
     Event,
     Headless,
     Input,
@@ -16,9 +18,10 @@ from captain_hook import (
     Tool,
     hook,
 )
+from captain_hook.util import proc
 
 if TYPE_CHECKING:
-    from captain_hook import Arguments
+    from captain_hook import Arguments, BaseHookEvent
 
 WORKER = {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}
 
@@ -64,17 +67,31 @@ def curl_creates_gist(arguments: Arguments) -> bool:
     )
 
 
+class PiWorker(CustomCondition):
+    def check(self, evt: BaseHookEvent) -> bool:
+        from captain_hook.harness.registry import current_provider
+
+        return (
+            current_provider() == "pi"
+            and (pi := proc.agent_ancestor()) is not None
+            and (
+                not {"-p", "--print"}.isdisjoint(pi.tokens)
+                or any(pair in (("--mode", "rpc"), ("--mode", "json")) for pair in pairwise(pi.tokens))
+            )
+        )
+
+
 hook(
     Event.PreToolUse,
     only_if=[
         Tool("Bash"),
-        Headless(),
         Or(
             Runs("gh", "gist", "create"),
             Runs("gh", "gist", "new"),
             CommandMatches(CommandSchema("gh", subcommand=("api",)), only_if=(gh_creates_gist,)),
             CommandMatches(CommandSchema("curl"), only_if=(curl_creates_gist,)),
         ),
+        Or(Headless(), PiWorker()),
     ],
     message=(
         "Worker runs never publish gists, since a secret gist is public to anyone with its URL, and PRs "
