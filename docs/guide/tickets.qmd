@@ -276,8 +276,8 @@ system.
 3. A rule whose condition raises `Undecided` finds nothing, and the next rule runs.
    One whose judge raises `FailedOpen` also lets the next rule run; when no rule holds,
    an unchecked once ticket allows the action and records why.
-4. When no rule holds, deny with `deny` as the message and a detail such as
-   `verbatim: nothing found; answered: nothing found`.
+4. When no rule holds, deny with `deny` as the message and any judge refusals or
+   undecided reasons as `detail` (empty when every rule found nothing).
 
 `Tickets.check(evt, action=None)` builds the context and runs `decide`, failing
 closed. A store, source, or judge error denies with the detail

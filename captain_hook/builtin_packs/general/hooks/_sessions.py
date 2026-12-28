@@ -2102,13 +2102,17 @@ def refusal(message: str, hook: str, refused: Deny) -> Ungranted:
     return Ungranted(message, f"{hook}: {refused.detail}" if refused.detail else "")
 
 
+def noted(ungranted: Ungranted, hook: str, refused: Deny) -> str:
+    return " ".join(part for part in (ungranted.detail, refused.detail and f"{hook}: {refused.detail}") if part)
+
+
 def owner_lift(evt: BaseHookEvent, tickets: Tickets, action: Proposal, ungranted: Ungranted) -> Ungranted | None:
     """``None`` when the owner named *action*'s target in their own words, for the spawning root only, once."""
     if (named := OWNER_NAMED.get(tickets.kind)) is None or not spawning_root(evt):
         return ungranted
     if isinstance(verdict := named.check(evt, action), Allow):
         return None
-    return Ungranted(ungranted.message, f"{ungranted.detail} {named.hook}: {verdict.detail}".strip())
+    return Ungranted(ungranted.message, noted(ungranted, named.hook, verdict))
 
 
 def lift(
@@ -2153,7 +2157,7 @@ def kill_lift(evt: BaseHookEvent, row: ProcessRow, message: str) -> Ungranted | 
         if (ungranted := lift(evt, tickets, action, message, owner=False)) is None:
             return None
         refusals.append(ungranted)
-    ungranted = refusals[0] if refusals else Ungranted(message)
+    ungranted = next((item for item in refusals if item.detail), refusals[0]) if refusals else Ungranted(message)
     if (untapped := tap_lift(evt, row, ungranted)) is None:
         return None
     named = Proposal(
@@ -2191,7 +2195,7 @@ def asked_lift(
         summary=f"kill -{signal} {row.pid}",
     )
     if not isinstance(verdict := KILL_ASKED.check(evt, action), Allow):
-        return Ungranted(message, f"{ungranted.detail} {KILL_ASKED.hook}: {verdict.detail}".strip())
+        return Ungranted(message, noted(ungranted, KILL_ASKED.hook, verdict))
     if (
         isinstance(now := read_ownership(), Ownership)
         and now.table.rows.get(row.pid) == row

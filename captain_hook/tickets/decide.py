@@ -203,6 +203,7 @@ class Decide(CustomTicketCondition):
         verdict = self.verdict(ctx, items)
         if not verdict.allow:
             logger.bind(kind=ctx.kind, reason=verdict.reason).info("the judge refused")
+            ctx.refusals.append(verdict.reason)
             return None
         return cited(items, verdict.relied_on) or None
 

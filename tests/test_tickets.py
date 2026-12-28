@@ -228,10 +228,10 @@ class TestRules:
         allow = tickets.decide(context(said=["post it"], rulings=[ruling("Post freely in C1.")]))
         assert isinstance(allow, Allow) and allow.ticket.rule == "ruled"
 
-    def test_no_rule_holding_denies_and_names_each(self) -> None:
+    def test_no_rule_holding_denies_with_empty_detail(self) -> None:
         tickets = declared(Rule("ruled", UserRuled("channel")), Rule("said", UserSaid("post it")))
         deny = tickets.decide(context(said=["hold off"]))
-        assert deny == Deny(ASK, "ruled: nothing found; said: nothing found")
+        assert deny == Deny(ASK, "")
 
     def test_a_rule_the_judge_cannot_settle_passes_to_the_next(self, tmp_path: Path) -> None:
         tickets = declared(Rule("judged", Decide("permit")), Rule("said", UserSaid("post it")))
@@ -856,6 +856,32 @@ class TestDecide:
         )
         assert found(judge, ctx) is None
 
+    def test_a_judge_refusal_reports_its_reason_and_keeps_or_fallthrough(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        said = Evidence(id="words:1a2b3c4d5e6f", source="prompt", quote="post it")
+        ctx = Context.fake("test.write", PLACE, said=[said], tree=TREE)
+        object.__setattr__(ctx, "evt", event(tmp_path))
+        answer = LabelAnswer("none", {"none": 0.9, "words:1a2b3c4d5e6f": 0.1}, 0.9)
+        monkeypatch.setattr(
+            spawnllm, "decide_sync", MagicMock(return_value=Decision({"permits": answer}, "jev-1.13.0", 120, 95.0))
+        )
+        refused = declared(Rule("judged", Decide("permit")), Rule("said", UserSaid("never"))).decide(ctx)
+        expected = "judged: the judge refused (jev-1.13.0 is sure no single item permits exactly this action)"
+        assert refused == Deny(ASK, expected)
+        assert 0 < len(refused.detail.encode("utf-8")) <= 160
+
+        or_miss = declared(Rule("either", Or(Decide("permit"), UserSaid("never")))).decide(ctx)
+        assert or_miss == Deny(ASK, expected.replace("judged:", "either:"))
+
+        undecided = declared(Rule("judged", Decide("permit")), Rule("said", UserSaid("never"))).decide(
+            context(said=["hold off"])
+        )
+        assert undecided == Deny(ASK, "judged: the judge gave no verdict (the context carries no event to judge)")
+
+        or_hit = declared(Rule("either", Or(Decide("permit"), UserSaid("post it")))).decide(ctx)
+        assert isinstance(or_hit, Allow) and or_hit.ticket.rule == "either"
+
     def test_jev_split_between_two_permitting_items_allows_on_the_likelier(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -969,12 +995,10 @@ class TestLift:
             action=Action.warn, message=f"needs_ticket: allowed by ticket `{ticket.id}` (seed)."
         )
 
-    def test_a_hook_with_tickets_keeps_its_block_and_tells_the_user_why(self, tmp_path: Path) -> None:
+    def test_a_hook_with_tickets_keeps_its_block_and_omits_empty_search_notice(self, tmp_path: Path) -> None:
         tickets = declared(Rule("said", UserSaid("post it")), action=proposal)
         result = execute_hook(entry(tickets), event(tmp_path))
-        assert result == HookResult(
-            action=Action.block, message=ASK, system_message="needs_ticket: said: nothing found"
-        )
+        assert result == HookResult(action=Action.block, message=ASK, system_message=None)
 
     def test_a_failing_check_keeps_the_block(self, tmp_path: Path) -> None:
         broken = declared(action=lambda evt: Proposal(place={}))

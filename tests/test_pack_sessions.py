@@ -2462,6 +2462,10 @@ def owner_allows(text: str) -> dict[str, LabelAnswer]:
     return jev_allows(said_evidence(text, OWNER_AT, "prompt").id)
 
 
+REFUSAL_NOTICE_MAX_BYTES = 160
+UNDECIDED_NOTICE_MAX_BYTES = 200
+
+
 class TestOwnerNamedLifts:
     def test_the_root_restarts_a_service_the_owner_named(self, general_pack: None, tmp_path: Path) -> None:
         said = said_evidence(SERVE_WEDGED, OWNER_AT, "prompt").id
@@ -2497,7 +2501,12 @@ class TestOwnerNamedLifts:
         kick = bash(SERVE_KICK, transcript=owner_turn(f"{SERVE_WEDGED}?"), decide=JEV_REFUSES)
         envelope = envelope_of(kick, tmp_path)
         assert envelope is not None and "may host sessions" in (reason(envelope) or "")
-        assert "sessions.launchctl.owner: user-named: nothing found" in envelope["systemMessage"]
+        notice = envelope["systemMessage"]
+        assert notice == (
+            "sessions.launchctl.owner: user-named: the judge refused "
+            "(stubbed is sure no single item permits exactly this action)"
+        )
+        assert 0 < len(notice.encode("utf-8")) <= REFUSAL_NOTICE_MAX_BYTES
 
 
 ORCA_SERVER = 3853
@@ -2755,6 +2764,65 @@ class TestOwnerAskedLeftovers:
         row = MAC.rows[pid]
         assert refusal in (decide_input(self.kill(row, row), tmp_path) or "")
         assert minted("sessions.kill.asked") == []
+
+
+@pytest.mark.parametrize(
+    ("command", "transcript"),
+    [
+        pytest.param("kill 7777", owner_turn("carry on"), id="kill-empty"),
+        pytest.param(
+            "kill 7777",
+            [*inline_ps(LEFTOVER), inline_queued(CLEANUP_REPLY, CLEANUP_AT - timedelta(hours=2))],
+            id="kill-asked-empty",
+        ),
+        pytest.param(SERVE_KICK, owner_turn("carry on"), id="launchctl-empty"),
+    ],
+)
+def test_empty_ruling_searches_emit_no_system_message(
+    general_pack: None,
+    fake_table: dict[str, ProcessTable | None],
+    tmp_path: Path,
+    command: str,
+    transcript: list[dict[str, Any]],
+) -> None:
+    envelope = envelope_of(bash(command, transcript=transcript), tmp_path)
+    assert envelope is not None and (reason(envelope) or "").startswith("BLOCKED:")
+    assert "systemMessage" not in envelope
+
+
+def test_kill_judge_refusal_and_undecided_reach_the_user(
+    general_pack: None, fake_table: dict[str, ProcessTable | None], tmp_path: Path
+) -> None:
+    owner_refusal = envelope_of(
+        bash("kill 7777", transcript=owner_turn("what is pid 7777 doing?"), decide=JEV_REFUSES), tmp_path
+    )
+    assert owner_refusal is not None and (reason(owner_refusal) or "").startswith("BLOCKED: pid 7777")
+    owner_notice = owner_refusal["systemMessage"]
+    assert owner_notice == (
+        "sessions.kill.owner: user-named: the judge refused "
+        "(stubbed is sure no single item permits exactly this action)"
+    )
+    assert 0 < len(owner_notice.encode("utf-8")) <= REFUSAL_NOTICE_MAX_BYTES
+
+    asked = [*inline_ps(LEFTOVER), inline_queued(CLEANUP_REPLY, CLEANUP_AT)]
+    asked_refusal = envelope_of(bash("kill 7777", transcript=asked, decide=JEV_REFUSES), tmp_path)
+    assert asked_refusal is not None and (reason(asked_refusal) or "").startswith("BLOCKED: pid 7777")
+    asked_notice = asked_refusal["systemMessage"]
+    assert asked_notice == (
+        "sessions.kill.asked: owner-asked: the judge refused "
+        "(stubbed is sure no single item permits exactly this action)"
+    )
+    assert 0 < len(asked_notice.encode("utf-8")) <= REFUSAL_NOTICE_MAX_BYTES
+
+    unsure = {"permits": LabelAnswer("none", {"none": 0.5, "words:0": 0.5}, 0.5)}
+    asked_undecided = envelope_of(bash("kill 7777", transcript=asked, decide=unsure), tmp_path)
+    assert asked_undecided is not None and (reason(asked_undecided) or "").startswith("BLOCKED: pid 7777")
+    undecided_notice = asked_undecided["systemMessage"]
+    assert undecided_notice == (
+        "sessions.kill.asked: owner-asked: the judge gave no verdict "
+        "(stubbed was not sure whether the 1 item(s) it read permit this action)"
+    )
+    assert 0 < len(undecided_notice.encode("utf-8")) <= UNDECIDED_NOTICE_MAX_BYTES
 
 
 def finished(inp: Input, response: dict[str, Any], tmp_path: Path) -> None:

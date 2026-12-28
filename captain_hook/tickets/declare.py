@@ -161,6 +161,7 @@ class Tickets:
         passed: list[str] = []
         failed_open: list[str] = []
         for rule in self.rules:
+            refused_from = len(ctx.refusals)
             try:
                 with decision_stage(ctx.kind, f"rule:{rule.name}"):
                     evidence = found(rule.when, ctx)
@@ -176,7 +177,9 @@ class Tickets:
                 failed_open.append(f"{rule.name}: {cause}")
                 continue
             if evidence is None:
-                passed.append(f"{rule.name}: nothing found")
+                if reasons := ctx.refusals[refused_from:]:
+                    why = "; ".join(reason for reason in dict.fromkeys(reasons) if reason)
+                    passed.append(f"{rule.name}: the judge refused" + (f" ({why})" if why else ""))
                 continue
             with decision_stage(self.kind, "mint") if self.kind == "slack.write" else nullcontext():
                 ticket = self.mint(ctx, rule.name, evidence)
