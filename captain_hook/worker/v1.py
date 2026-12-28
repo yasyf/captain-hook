@@ -35,7 +35,7 @@ from captain_hook.protocol.v1 import (
     write_ndjson_frame,
 )
 from captain_hook.worker.runtime import ProductRuntime
-from captain_hook.worker.service import MAX_PENDING_CLEANUPS, admitted_snapshot_clients
+from captain_hook.worker.service import MAX_PENDING_CLEANUPS, admitted_snapshot_clients, schedule_cleanup
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -382,19 +382,6 @@ class V1WorkerServer:
             for future in pending:
                 future.result()
 
-    def _schedule_cleanup(self, cleanup: Callable[[], None]) -> None:
-        if not self._cleanup_slots.acquire(blocking=False):
-            cleanup()
-            return
-
-        def run() -> None:
-            try:
-                cleanup()
-            finally:
-                self._cleanup_slots.release()
-
-        self._cleanup_pool.submit(run)
-
     def _run_event(self, conn: _ConnectionState, msg: dict[str, Any], received: float) -> None:
         req_id = cast(str, msg["id"])
         event_name = resolve_v1_event(msg).name or str(msg["type"])
@@ -419,14 +406,14 @@ class V1WorkerServer:
                 max_bytes=MAX_CONTROL_FRAME_BYTES,
             )
             if close_pending is not None:
-                self._schedule_cleanup(close_pending)
+                schedule_cleanup(self._cleanup_slots, self._cleanup_pool, close_pending)
             return
         finally:
             self._adjust_in_flight(-1)
         if background is not None:
             self._background_pool.submit(self._run_background, background, close_pending)
         elif close_pending is not None:
-            self._schedule_cleanup(close_pending)
+            schedule_cleanup(self._cleanup_slots, self._cleanup_pool, close_pending)
 
     @staticmethod
     def _run_background(background: Background, cleanup: Callable[[], None] | None) -> None:

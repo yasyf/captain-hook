@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, get_type_hints, overload
 from loguru import logger
 
 from captain_hook.app import on
+from captain_hook.style.scope import read_source
 from captain_hook.types import (
     Action,
     Event,
@@ -35,15 +36,6 @@ def detect_ast_mode(check: StringCheck | AstCheck) -> bool:
     hints = get_type_hints(check)
     first_param = next(iter(hints.values()), None)
     return first_param is ast.AST or (isinstance(first_param, type) and issubclass(first_param, ast.AST))
-
-
-def read_source(evt: BaseHookEvent) -> str | None:
-    if evt.file and evt.file.path.exists():
-        try:
-            return evt.file.read_text()
-        except (OSError, UnicodeDecodeError):
-            pass
-    return evt.content
 
 
 @overload

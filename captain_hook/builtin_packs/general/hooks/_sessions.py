@@ -125,39 +125,7 @@ VARIANT_LIMIT = 64
 NEGATIVE_TARGET = re.compile(r"-\d+")
 DO_SHELL_SCRIPT = re.compile(r'(?i)\bdo\s+shell\s+script\b\s*(?:"((?:[^"\\]|\\.)*)")?')
 APPLESCRIPT_ESCAPE = re.compile(r"\\(.)")
-PROCESS_CLASSES = {
-    "claude": "an agent session",
-    "codex": "an agent session",
-    "login": "a terminal host",
-    "sshd": "a terminal host",
-    "tmux": "a terminal multiplexer",
-    "screen": "a terminal multiplexer",
-    "zellij": "a terminal multiplexer",
-    "launchd": "the system service manager",
-    "loginwindow": "the login session",
-    "WindowServer": "the display server",
-    "capt-hookd": "the Captain Hook host",
-    "codex-ask": "the codex-ask channel",
-    "orca-serve-supervisor": "the Orca serve supervisor",
-    "ghostty": "a terminal emulator",
-    "kitty": "a terminal emulator",
-    "wezterm-gui": "a terminal emulator",
-    "Alacritty": "a terminal emulator",
-    "iTerm2": "a terminal emulator",
-    "Terminal": "a terminal emulator",
-}
-COMMAND_MARKERS = {
-    "daemon-entry.js": "the Orca PTY daemon",
-    "Orca Helper": "an Orca helper",
-    "Orca.app/": "the Orca app",
-    "Captain Hook.app/": "the Captain Hook host",
-    "/iTerm.app/": "a terminal emulator",
-    "/Terminal.app/": "a terminal emulator",
-    "/Ghostty.app/": "a terminal emulator",
-    "/kitty.app/": "a terminal emulator",
-    "/WezTerm.app/": "a terminal emulator",
-    "/Alacritty.app/": "a terminal emulator",
-}
+PROCESS_CLASSES = {k: v for k, v in proc.PROCESS_CLASSES.items() if k != "pi"}
 AGENT_SHIM_PREFIXES = ("cc-", "orca-")
 SESSION_HOST_APPS = frozenset(
     {
@@ -602,7 +570,7 @@ def process_class(row: ProcessRow) -> str | None:
         return None
     if (label := PROCESS_CLASSES.get(row.argv0)) is not None:
         return label
-    return next((label for marker, label in COMMAND_MARKERS.items() if marker in row.command), None)
+    return next((label for marker, label in proc.COMMAND_MARKERS.items() if marker in row.command), None)
 
 
 def is_agent(row: ProcessRow) -> bool:

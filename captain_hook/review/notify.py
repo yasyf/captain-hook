@@ -26,7 +26,6 @@ if TYPE_CHECKING:
 
     from captain_hook.review.store import ReviewStore, SpawnHealth
 
-NOTIFY_STATUSES = frozenset({CandidateStatus.PR_OPEN, CandidateStatus.ACCEPTED})
 FAILURE_STREAK_THRESHOLD = 3
 NOTIFIED_FAILING_KEY = "notified_failing_since"
 

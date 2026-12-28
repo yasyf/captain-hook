@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 import threading
 from collections import OrderedDict
@@ -13,6 +12,8 @@ import orjson
 from cc_transcript.parser import parse_events_from_bytes
 from cc_transcript.query import Session
 from cc_transcript.tools import expand_tool_names, matches_names
+
+from captain_hook.util.payload import parse_json_payload
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -43,19 +44,6 @@ PI_SYSTEM_SKILL_RE = re.compile(
 PI_INDEX_MAX_ENTRIES = 32
 PI_INDEX_LOCK = threading.Lock()
 PI_INDEXES: OrderedDict[Path, PiTranscriptIndex] = OrderedDict()
-
-
-def parse_json_payload(value: Any) -> Any:
-    if not isinstance(value, str):
-        return value
-    stripped = value.strip()
-    if not stripped or stripped[0] not in "{[":
-        return value
-    try:
-        parsed = json.loads(stripped)
-    except (json.JSONDecodeError, ValueError):
-        return value
-    return parsed if isinstance(parsed, dict | list) else value
 
 
 def extract_pi_content_text(content: Any) -> str:
@@ -192,18 +180,6 @@ def is_pi_header(obj: object) -> bool:
         and isinstance(obj.get("version"), int)
         and isinstance(obj.get("id"), str)
     )
-
-
-def is_pi_transcript_bytes(raw: bytes) -> bool:
-    for line in raw.splitlines():
-        if not line.strip():
-            continue
-        try:
-            obj = orjson.loads(line)
-        except orjson.JSONDecodeError:
-            return False
-        return is_pi_header(obj)
-    return False
 
 
 def is_pi_transcript_path(path: Path) -> bool:
