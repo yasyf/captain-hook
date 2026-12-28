@@ -136,7 +136,7 @@ def shared_generation(path: Path) -> LanguageGeneration | None:
 
 
 def _language_markers(root: Path, *, since: float) -> tuple[str, ...]:
-    if manager.contains_home(root):
+    if plugins.plugin_scope() == "pi" or manager.contains_home(root):
         return ()
     stamp = (_stat_entry(root), _stat_entry(root / ".gitignore"))
     if (hit := shared_generation(path := marker_path(root))) is not None and hit.current(
@@ -272,23 +272,18 @@ class Fingerprint:
 
     @classmethod
     def compute(cls, cli_state: CliState, *, fresh: bool = False) -> Fingerprint:
-        languages = (
-            ()
-            if plugins.plugin_scope() == "pi"
-            else _language_markers(cli_state.root, since=time.monotonic() if fresh else ANY_AGE)
-        )
-        return cls.with_languages(cli_state, languages, fresh=fresh)
+        since = time.monotonic() if fresh else ANY_AGE
+        return cls.with_languages(cli_state, _language_markers(cli_state.root, since=since), fresh=fresh)
 
     @classmethod
     def with_languages(cls, cli_state: CliState, languages: tuple[str, ...], *, fresh: bool) -> Fingerprint:
         root = cli_state.root
         scope = plugins.plugin_scope()
         inline_dirs = () if cli_state.packs is not None else cli_state.resolved_plugin_dirs()
-        hooks_tree = () if scope == "pi" and cli_state.hooks is None else _hooks_tree(cli_state.hooks_dir, fresh=fresh)
         inputs = (
             scope,
-            () if scope == "pi" else languages,
-            hooks_tree,
+            languages,
+            _hooks_tree(cli_state.hooks_dir, fresh=fresh),
             _stat_entry(root / ".gitignore"),
             _plugin_inputs(root, scope, fresh=fresh),
             _inline_plugin_inputs(inline_dirs, fresh=fresh),
@@ -389,11 +384,7 @@ class Registry:
 
     def _build(self, requested: float) -> RegistrySnapshot:
         for attempt in range(BUILD_RETRIES):
-            languages = (
-                ()
-                if plugins.plugin_scope() == "pi"
-                else _language_markers(self._cli_state.root, since=time.monotonic() if attempt else requested)
-            )
+            languages = _language_markers(self._cli_state.root, since=time.monotonic() if attempt else requested)
             before = Fingerprint.with_languages(self._cli_state, languages, fresh=True)
             latest = self._discover_once(before, languages)
             if Fingerprint.with_languages(self._cli_state, languages, fresh=True) == before:

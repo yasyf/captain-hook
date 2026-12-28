@@ -16,7 +16,7 @@ from referencing import Registry, Resource
 from captain_hook import Event, HookResult, PreToolUseEvent, on
 from captain_hook.app import current_state, reset
 from captain_hook.cli import CliState
-from captain_hook.daemon.registry import _roster_stamp
+from captain_hook.daemon.registry import Fingerprint, _roster_stamp
 from captain_hook.harness.codex import CodexAdapter
 from captain_hook.harness.cursor.ide import CursorIdeAdapter
 from captain_hook.loader import discover_pack
@@ -589,9 +589,7 @@ class TestClaudeAndPiPackParity:
 
             c_notif, _ = run_claude(runtime, tmp_path, "Notification", {"message": "ping"})
             p_notif = run_pi(runtime, tmp_path, "notification", {"message": "ping"})
-            assert c_notif == {
-                "hookSpecificOutput": {"hookEventName": "Notification", "additionalContext": "noted"}
-            }
+            assert c_notif == {"hookSpecificOutput": {"hookEventName": "Notification", "additionalContext": "noted"}}
             assert p_notif["system_message"] == "noted"
         finally:
             runtime.close()
@@ -1115,9 +1113,7 @@ class TestNeutralPackDiscovery:
         with (
             mock.patch.object(proc, "process_rows", side_effect=lambda pids: {p: rows[p] for p in pids if p in rows}),
             reqenv.use_request(
-                reqenv.RequestOverrides(
-                    env=dict(os.environ), cwd=str(tmp_path), client_ppid=501, session_id="pi-walk"
-                )
+                reqenv.RequestOverrides(env=dict(os.environ), cwd=str(tmp_path), client_ppid=501, session_id="pi-walk")
             ),
         ):
             assert proc.agent_ancestor() == pi_row
@@ -1151,9 +1147,7 @@ class TestNeutralPackDiscovery:
         assert seen_walk_starts == [500]
         assert seen_plugin_dirs == [(ext_pack.resolve(),)]
 
-    def test_roster_stamp_tracks_pi_settings_changes(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_roster_stamp_tracks_pi_settings_changes(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         proj = tmp_path / "proj"
         (proj / ".pi").mkdir(parents=True)
         pi_cfg = tmp_path / "pi-cfg"
@@ -1186,17 +1180,20 @@ class TestNeutralPackDiscovery:
         assert _roster_stamp(proj, "pi") == after_user
         assert _roster_stamp(proj, "claude") != after_claude_roster_claude
 
-    def test_pi_session_without_claude_packs_never_sees_claude_advice_or_plugins(
+    def test_pi_session_loads_repo_hooks_and_blocks_without_claude_plugins(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         proj = tmp_path / "proj"
         (proj / ".claude" / "hooks").mkdir(parents=True)
         (proj / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
-        (proj / ".claude" / "hooks" / "pi_f1_repo_rule.py").write_text(
-            "from captain_hook import Event, HookResult, PreToolUseEvent, on\n"
+        repo_hook = proj / ".claude" / "hooks" / "pi_repo_guard.py"
+        repo_hook.write_text(
+            "from captain_hook import BashCall, Event, HookResult, PreToolUseEvent, on\n"
             "@on(Event.PreToolUse)\n"
-            "def repo_warn(evt: PreToolUseEvent) -> HookResult:\n"
-            "    return evt.warn('from-claude-repo-hook')\n",
+            "def block_forbidden(evt: PreToolUseEvent) -> HookResult | None:\n"
+            "    if isinstance(evt.input, BashCall) and evt.command.raw == 'forbidden-cmd':\n"
+            "        return evt.block('blocked-by-repo-hook')\n"
+            "    return None\n",
             encoding="utf-8",
         )
         claude_cfg = tmp_path / "claude-cfg"
@@ -1230,18 +1227,19 @@ class TestNeutralPackDiscovery:
             "CAPTAIN_HOOK_STATE_DIR": str(tmp_path / "state"),
             "HOME": str(tmp_path),
         }
-        pi_req = reqenv.RequestOverrides(
-            env=base_env | {"CAPT_HOOK_PROVIDER": "pi"}, cwd=str(proj), client_ppid=0, session_id="pi-f1"
-        )
+        pi_env = base_env | {"CAPT_HOOK_PROVIDER": "pi"}
+        pi_req = reqenv.RequestOverrides(env=pi_env, cwd=str(proj), client_ppid=0, session_id="pi-f1")
         with reqenv.use_request(pi_req):
-            packs = CliState(root=proj, plugin_dirs=()).discover()
+            cli_state = CliState(root=proj, plugin_dirs=())
+            fp_before = Fingerprint.compute(cli_state, fresh=True)
+            packs = cli_state.discover()
             pi_hooks = list(current_state().hooks)
             assert [pack.pack_id for pack in packs] == ["builtin:general"]
             assert all(h.spec.mandatory for h in pi_hooks if h.pack_name == "general")
             assert not any("models.py" in str(h.source_file) for h in pi_hooks)
             assert not any("plans.py" in str(h.source_file) for h in pi_hooks)
             assert not any(h.pack_name == "claude-only@claude" for h in pi_hooks)
-            assert not any("pi_f1_repo_rule.py" in str(h.source_file) for h in pi_hooks)
+            assert any("pi_repo_guard.py" in str(h.source_file) for h in pi_hooks)
 
         claude_req = reqenv.RequestOverrides(
             env=base_env | {"CAPT_HOOK_PROVIDER": "claude"}, cwd=str(proj), client_ppid=0, session_id="claude-f1"
@@ -1251,9 +1249,10 @@ class TestNeutralPackDiscovery:
             claude_hooks = list(current_state().hooks)
             assert any("models.py" in str(h.source_file) for h in claude_hooks)
             assert any(h.pack_name == "claude-only@claude" for h in claude_hooks)
-            assert any("pi_f1_repo_rule.py" in str(h.source_file) for h in claude_hooks)
+            assert any("pi_repo_guard.py" in str(h.source_file) for h in claude_hooks)
 
         large_source = "def list_users(page: int) -> list[int]:\n    return list(range(page))\n" * 12
+        deadline_ms = int(time.time() * 1000) + 2_000
         runtime = ProductRuntime(install_writer=False)
         try:
             with (
@@ -1274,14 +1273,43 @@ class TestNeutralPackDiscovery:
                             "cwd": str(proj),
                             "root": str(proj),
                             "timestamp_ms": 1000,
-                            "env": base_env | {"CAPT_HOOK_PROVIDER": "pi"},
+                            "deadline_unix_ms": deadline_ms,
+                            "env": pi_env,
                         },
                         "tool_name": "Write",
                         "tool_input": {"file_path": str(proj / "src" / "api" / "users.py"), "content": large_source},
                     }
+                )
+                blocked_out, _ = runtime.dispatch(
+                    EventRequest(
+                        id=1,
+                        event="tool_call",
+                        root=str(proj),
+                        cwd=str(proj),
+                        env=pi_env,
+                        payload_raw=json.dumps(
+                            {
+                                "session_id": "pi-f1",
+                                "cwd": str(proj),
+                                "toolCallId": "tc-repo",
+                                "toolName": "bash",
+                                "input": {"command": "forbidden-cmd"},
+                            }
+                        ),
+                        client_pid=0,
+                        client_ppid=0,
+                        deadline_unix_ms=deadline_ms,
+                    )
                 )
         finally:
             runtime.close()
 
         assert pi_resp["action"] == "allow"
         assert "additional_context" not in pi_resp
+        blocked_body = json.loads(blocked_out.stdout)
+        assert blocked_body["action"] == "block"
+        assert blocked_body["reason"] == "blocked-by-repo-hook"
+
+        (proj / ".claude" / "hooks" / "pi_extra.py").write_text("", encoding="utf-8")
+        with reqenv.use_request(pi_req):
+            assert Fingerprint.compute(CliState(root=proj, plugin_dirs=()), fresh=True) != fp_before

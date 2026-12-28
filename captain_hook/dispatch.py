@@ -82,7 +82,11 @@ SHORT_EVENT_MARGIN_SECONDS = 0.25
 
 
 def sync_deadline_margin(event: Event) -> float:
-    return SHORT_EVENT_MARGIN_SECONDS if event in (Event.SessionEnd, Event.Notification) else SYNC_DEADLINE_MARGIN_SECONDS
+    if event in (Event.SessionEnd, Event.Notification) or reqenv.provider() == "pi":
+        return SHORT_EVENT_MARGIN_SECONDS
+    return SYNC_DEADLINE_MARGIN_SECONDS
+
+
 MANDATORY_HOOK_THREADS = 8
 MANDATORY_COLLECT_SLACK_SECONDS = 0.25
 ASYNC_HOOK_TIMEOUT_SECONDS = 180.0
@@ -854,9 +858,7 @@ def dispatch_hooks_verdict(
         unstarted: list[Future[HookResult | None]] = [Future() for _ in closed]
         for future in unstarted:
             future.cancel()
-        return fold_results(
-            *in_registration_order(entries + closed, futures + unstarted), margin
-        )
+        return fold_results(*in_registration_order(entries + closed, futures + unstarted), margin)
     matching, events = measured_call("prepare", "", prepare_hook_events, evt, async_=False, mandatory=False)
     if not matching:
         return fold_results(entries, futures, margin)
@@ -870,9 +872,7 @@ def dispatch_hooks_verdict(
     fanout = Fanout(len(groups))
     try:
         started = start_hooks(matching, groups, events, session_dir, margin, fanout, blocked)
-        return fold_results(
-            *in_registration_order(entries + matching, futures + started), margin
-        )
+        return fold_results(*in_registration_order(entries + matching, futures + started), margin)
     finally:
         fanout.close()
 

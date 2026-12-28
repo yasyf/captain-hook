@@ -1108,7 +1108,12 @@ class TestRealPacksEveryFrontend:
             for row in results
             if any(
                 name in row[0]
-                for name in ("float_deferred_notices", "redirect_failed_cc_notes", "float_note_context", "check_note_staleness")
+                for name in (
+                    "float_deferred_notices",
+                    "redirect_failed_cc_notes",
+                    "float_note_context",
+                    "check_note_staleness",
+                )
             )
         ]
         assert len(post_results) >= 10
@@ -1149,9 +1154,7 @@ def assert_v1_schema(msg: dict[str, Any]) -> None:
     jsonschema.Draft202012Validator(schemas[msg["type"]], registry=registry).validate(msg)
 
 
-def pi_event_request(
-    tmp_path: Path, event: str, payload: dict[str, Any], *, req_id: str = "pi-req-1"
-) -> EventRequest:
+def pi_event_request(tmp_path: Path, event: str, payload: dict[str, Any], *, req_id: int = 1) -> EventRequest:
     return EventRequest(
         id=req_id,
         event=event,
@@ -1159,6 +1162,9 @@ def pi_event_request(
         cwd=str(tmp_path),
         env={"CAPT_HOOK_PROVIDER": "pi", "PI_PROJECT_DIR": str(tmp_path)},
         payload_raw=json.dumps({"session_id": "pi-s1", "cwd": str(tmp_path)} | payload),
+        client_pid=0,
+        client_ppid=0,
+        deadline_unix_ms=int(time.time() * 1000) + 2_000,
     )
 
 
@@ -1210,8 +1216,7 @@ class TestPiAdapterDispatch:
             ),
             (
                 "tool_call",
-                base
-                | {"toolCallId": "tc-1", "parentToolCallId": "p-1", "toolName": "read", "input": {"path": "a.py"}},
+                base | {"toolCallId": "tc-1", "parentToolCallId": "p-1", "toolName": "read", "input": {"path": "a.py"}},
                 "tool.before",
             ),
             (
