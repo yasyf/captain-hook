@@ -71,6 +71,14 @@ class PiAdapter(ClaudeCodeAdapter):
                     norm["prompt"] = raw["text"]
                 if norm.get("source") == "interactive":
                     norm["source"] = "user"
+                if norm.get("streaming_behavior") == "followUp":
+                    norm["streaming_behavior"] = "follow_up"
+                if isinstance(imgs := raw.get("images"), list):
+                    norm["images"] = [
+                        {"media_type": m} | ({"data": d} if isinstance(d := i.get("data"), str) else {})
+                        for i in cast(list[dict[str, Any]], imgs)
+                        if isinstance(i, Mapping) and isinstance(m := i.get("mimeType") or i.get("media_type"), str)
+                    ]
             case Event.PreToolUse | Event.PostToolUse | Event.PostToolUseFailure:
                 orig_tool = str(norm.get("tool_name") or "")
                 raw_inp = raw.get("input", raw.get("tool_input"))

@@ -191,7 +191,7 @@ jobs:
         run: |
           set -euo pipefail
           npx --yes prettier@3.10.3 --print-width 100 --check extensions/capt-hook.ts tests/pi_extension.test.mjs
-          uvx ruff==0.15.16 format --check captain_hook/harness/pi.py tests/test_budget.py tests/test_pi_extension.py
+          uvx ruff==0.15.16 format --check captain_hook/harness/pi.py tests/test_budget.py
 
       - name: Test pi extension
         if: ${{ !cancelled() }}

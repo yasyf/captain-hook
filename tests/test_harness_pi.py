@@ -1257,9 +1257,12 @@ class TestPiAdapterDispatch:
 
         start_req = adapter.to_v1_request("session_start", base | {"reason": "new"}).request
         assert start_req["source"] == "clear"
-        input_req = adapter.to_v1_request("input", base | {"text": "hi", "source": "interactive"}).request
+        input_req = adapter.to_v1_request(
+            "input", base | {"text": "hi", "source": "interactive", "streamingBehavior": "followUp"}
+        ).request
         assert input_req["prompt"] == "hi"
         assert input_req["source"] == "user"
+        assert input_req["streaming_behavior"] == "follow_up"
 
     def test_runtime_dispatch_pi_events_round_trip(self, tmp_path: Path) -> None:
         reset()

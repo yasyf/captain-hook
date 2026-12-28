@@ -157,6 +157,7 @@ class CliState:
             _state.hooks[:] = [h for h in _state.hooks if h.pack_name not in manager.GUARD_PACKS or h.spec.mandatory]
         register_pack_tools(packs)
         before = len(_state.hooks)
+        # Resource provisioning is one shared SessionStart hook; register it once with the union.
         if resources := list(dict.fromkeys(r for pack_ in resource_packs for r in pack_.descriptor.resources)):
             register_resource_provisioning(resources)
         # The PR announcer's gating all lives in collect_announcements, so it registers unconditionally.
