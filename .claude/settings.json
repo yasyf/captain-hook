@@ -71,11 +71,18 @@
         "repo": "yasyf/cc-guides"
       },
       "autoUpdate": true
+    },
+    "slop-cop": {
+      "source": {
+        "source": "github",
+        "repo": "yasyf/slop-cop"
+      },
+      "autoUpdate": true
     }
   },
   "enabledPlugins": {
     "codex@skills": true,
-    "slop-cop@skills": true,
+    "slop-cop@slop-cop": true,
     "llm-prompts@skills": true,
     "writing-docs@skills": true,
     "cc-context@cc-context": true,
