@@ -217,7 +217,8 @@ def test_every_call_path_runs_the_selected_api_judge_child(
     assert "--sandbox" not in argv
     assert argv[argv.index("--model") + 1] == "gpt-6-luna"
     assert "model_reasoning_effort=low" in argv
-    assert {"--ignore-user-config", "features.hooks=false", "features.mcp_servers=false"} <= set(argv)
+    assert {"--ignore-user-config", "features.hooks=false", "notify=[]"} <= set(argv)
+    assert {argv[i + 1] for i, arg in enumerate(argv) if arg == "--disable"} == {"plugins", "apps"}
     assert (entry["codex_key"], entry["openai_key"], entry["anthropic_key"]) == (SENTINEL, False, None)
     assert SENTINEL not in os.environ.values()
 
