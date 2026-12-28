@@ -94,38 +94,30 @@ export default function captHookExtension(pi: ExtensionAPI): void {
 
   const reset = (err?: Error): void => {
     const prev = sock;
+    const wasReady = !connectP;
     sock = connectP = null;
     if (prev) {
-      if (!err) prev.end(encodePacket(8, Buffer.alloc(0)));
-      else prev.destroy();
+      if (!err && wasReady) prev.end(encodePacket(8, Buffer.alloc(0)));
+      else prev.destroy(err);
     }
     for (const [, reject] of pending.values()) reject(err ?? new Error("daemon closed"));
     pending.clear();
   };
 
-  const ensureConnected = (deadlineMs: number): Promise<Socket> => {
-    if (sock) return Promise.resolve(sock);
+  const ensureConnected = (): Promise<Socket> => {
     if (connectP) return connectP;
+    if (sock) return Promise.resolve(sock);
     const sockPath = findSocketPath();
     if (!sockPath) return Promise.reject(new Error("capt-hookd socket not found"));
-    const p = new Promise<Socket>((resolve, reject) => {
+    return (connectP = new Promise<Socket>((resolve, reject) => {
       const s = createConnection(sockPath);
+      sock = s;
       let session: Buffer | null = null;
       let buf = Buffer.alloc(0);
       const fail = (err: Error) => {
-        clearTimeout(hsTimer);
-        if (sock === s) {
-          reset(err);
-        } else {
-          if (connectP === p) connectP = null;
-          s.destroy();
-          reject(err);
-        }
+        if (sock === s) reset(err);
+        reject(err);
       };
-      const hsTimer = setTimeout(
-        () => fail(new Error(`handshake timeout after ${TIMEOUT_MS}ms`)),
-        Math.max(1, deadlineMs - Date.now()),
-      ).unref();
       s.once("connect", () =>
         s.write(encodePacket(1, { protocol: PROTO_V, schema: "captain-hook.host.v1" })),
       );
@@ -143,9 +135,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
               const ack = JSON.parse(frame.payload.toString()) as WireResp;
               if (ack.rejected || !ack.session) throw new Error(ack.reason || "handshake rejected");
               session = Buffer.from(ack.session, "base64");
-              sock = s;
-              connectP = null;
-              clearTimeout(hsTimer);
+              if (sock === s) connectP = null;
               if (!pending.size) s.unref();
               resolve(s);
             } else if (frame.kind === 8) {
@@ -162,23 +152,14 @@ export default function captHookExtension(pi: ExtensionAPI): void {
       });
       s.on("error", fail);
       s.on("close", () => fail(new Error("daemon socket closed")));
-    });
-    return (connectP = p);
+    }));
   };
 
   const sendOnce = async (reqBuf: Buffer, deadlineMs: number): Promise<WireResp> => {
-    const s = await ensureConnected(deadlineMs);
-    const left = deadlineMs - Date.now();
-    if (left <= 0) throw new Error(`capt-hookd timeout after ${TIMEOUT_MS}ms`);
+    const s = await ensureConnected();
     const id = ++nextId;
-    let timer: NodeJS.Timeout | undefined;
     try {
       const resp = await new Promise<WireResp>((resolve, reject) => {
-        timer = setTimeout(() => {
-          const err = new Error(`capt-hookd timeout after ${TIMEOUT_MS}ms`);
-          if (sock === s) reset(err);
-          else reject(err);
-        }, left).unref();
         pending.set(id, [resolve, reject]);
         s.ref();
         s.write(encodePacket(3, reqBuf, id, BigInt(deadlineMs), "captain.event.v1"));
@@ -189,14 +170,9 @@ export default function captHookExtension(pi: ExtensionAPI): void {
       }
       return resp;
     } finally {
-      clearTimeout(timer);
       pending.delete(id);
       if (!pending.size && sock === s) s.unref();
     }
-  };
-
-  const notify = (ctx: ExtensionContext, msg: string, level: "info" | "warning") => {
-    if (ctx.hasUI) ctx.ui.notify(msg, level);
   };
 
   const dispatch = async (
@@ -224,6 +200,10 @@ export default function captHookExtension(pi: ExtensionAPI): void {
         deadline_unix_ms: deadlineMs,
       }),
     );
+    const timer = setTimeout(
+      () => reset(new Error(`capt-hookd timeout after ${TIMEOUT_MS}ms`)),
+      TIMEOUT_MS,
+    ).unref();
     try {
       let resp: WireResp;
       try {
@@ -238,13 +218,15 @@ export default function captHookExtension(pi: ExtensionAPI): void {
         ? (JSON.parse(Buffer.from(resp.payload.Body, "base64").toString()) as { stdout?: string })
         : null;
       const reply = body?.stdout?.trim() ? (JSON.parse(body.stdout) as V1Reply) : null;
-      if (reply?.system_message) notify(ctx, reply.system_message, "info");
+      if (reply?.system_message) ctx.ui.notify(reply.system_message, "info");
       return reply;
     } catch (err) {
       const msg = `capt-hook unavailable: ${err instanceof Error ? err.message : String(err)}`;
       process.stderr.write(`${msg}\n`);
-      notify(ctx, msg, "warning");
+      ctx.ui.notify(msg, "warning");
       return null;
+    } finally {
+      clearTimeout(timer);
     }
   };
 
@@ -260,16 +242,12 @@ export default function captHookExtension(pi: ExtensionAPI): void {
     const reply = await dispatch("input", event, ctx);
     if (!reply) return;
     if (reply.action === "block") {
-      notify(ctx, reply.reason || "Blocked by capt-hook", "warning");
+      ctx.ui.notify(reply.reason || "Blocked by capt-hook", "warning");
       return { action: "handled" as const };
     }
     if (reply.additional_context) pendingMessages.push(reply.additional_context);
     if (reply.action === "transform" && typeof reply.transformed_prompt === "string") {
-      return {
-        action: "transform" as const,
-        text: reply.transformed_prompt,
-        ...(event.images ? { images: event.images } : {}),
-      };
+      return { action: "transform" as const, text: reply.transformed_prompt };
     }
   });
 
@@ -319,7 +297,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
     const reply = await dispatch("session_before_compact", { ...rest, preparation }, ctx);
     if (reply?.additional_context) pendingMessages.push(reply.additional_context);
     if (reply?.action === "cancel") {
-      if (reply.reason) notify(ctx, reply.reason, "warning");
+      if (reply.reason) ctx.ui.notify(reply.reason, "warning");
       return { cancel: true };
     }
   });

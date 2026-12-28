@@ -42,14 +42,15 @@
     "images": {
       "type": "array",
       "items": {
-        "$ref": "common.schema.json#/$defs/ImageAttachment"
+        "type": "object"
       }
     },
     "streaming_behavior": {
       "type": "string",
       "enum": [
         "steer",
-        "follow_up"
+        "follow_up",
+        "followUp"
       ]
     },
     "is_meta": {

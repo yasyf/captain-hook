@@ -110,9 +110,7 @@ class HarnessAdapter(Protocol):
 
     def attach_notices(self, event: Event, envelope: Envelope | None, notices: Sequence[str]) -> Envelope | None: ...
 
-    def attribute_envelope(
-        self, event: Event, raw: dict[str, Any], envelope: Envelope | None
-    ) -> Envelope | None: ...
+    def attribute_envelope(self, event: Event, raw: dict[str, Any], envelope: Envelope | None) -> Envelope | None: ...
 
     def denies(self, envelope: Envelope | None) -> bool: ...
 
@@ -161,14 +159,11 @@ def detect_provider(event_name: str | None = None, raw: Mapping[str, Any] | None
     if detected in ("codex", "cursor", "cursor_cloud", "pi"):
         return detected
     from captain_hook.harness.cursor.common import is_cursor_event
-    from captain_hook.harness.pi import PI_EVENT_MAP
 
     if (event_name is not None and is_cursor_event(event_name)) or (
         isinstance(raw, Mapping) and "cursor_version" in raw
     ):
         return "cursor"
-    if event_name is not None and event_name in PI_EVENT_MAP:
-        return "pi"
     return "claude"
 
 

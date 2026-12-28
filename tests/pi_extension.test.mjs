@@ -18,7 +18,6 @@ function makeHarness(overrides = {}) {
   captHookExtension(pi);
   const ctx = {
     cwd: overrides.cwd ?? "/workspace/demo",
-    hasUI: overrides.hasUI ?? true,
     sessionManager: {
       getSessionId: () => overrides.sessionId ?? "pi-sess-1",
       getSessionFile: () => overrides.sessionFile ?? "/sessions/pi-sess-1.jsonl",
@@ -207,44 +206,26 @@ describe("pi capt-hook extension", () => {
     });
   });
 
-  it("fails open and warns on stderr at session_start and each failed reconnect with or without UI", async () => {
+  it("fails open and warns on stderr and UI at session_start and each failed reconnect", async () => {
     await withEnv({ CAPT_HOOKD_SOCKET: "" }, async () => {
-      const headless = makeHarness({ hasUI: false });
-      const { lines: headlessLines } = await captureStderr(async () => {
-        await headless.handlers.get("session_start")(
-          { type: "session_start", reason: "startup" },
-          headless.ctx,
-        );
-        const first = await headless.handlers.get("tool_call")(
+      const { handlers, notifications, ctx } = makeHarness();
+      const { lines } = await captureStderr(async () => {
+        await handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx);
+        const first = await handlers.get("tool_call")(
           { type: "tool_call", toolCallId: "t1", toolName: "bash", input: { command: "ls" } },
-          headless.ctx,
+          ctx,
         );
-        const second = await headless.handlers.get("tool_call")(
+        const second = await handlers.get("tool_call")(
           { type: "tool_call", toolCallId: "t2", toolName: "bash", input: { command: "pwd" } },
-          headless.ctx,
+          ctx,
         );
         assert.equal(first, undefined);
         assert.equal(second, undefined);
       });
-      assert.equal(headless.notifications.length, 0);
-      assert.equal(headlessLines.length, 3);
-      for (const line of headlessLines) assert.match(line, /^capt-hook unavailable: .+\n$/);
-
-      const withUi = makeHarness({ hasUI: true });
-      const { lines: uiLines } = await captureStderr(async () => {
-        await withUi.handlers.get("session_start")(
-          { type: "session_start", reason: "startup" },
-          withUi.ctx,
-        );
-        const res = await withUi.handlers.get("tool_call")(
-          { type: "tool_call", toolCallId: "t3", toolName: "bash", input: { command: "ls" } },
-          withUi.ctx,
-        );
-        assert.equal(res, undefined);
-      });
-      assert.equal(uiLines.length, 2);
-      assert.equal(withUi.notifications.length, 2);
-      for (const [msg, level] of withUi.notifications) {
+      assert.equal(lines.length, 3);
+      for (const line of lines) assert.match(line, /^capt-hook unavailable: .+\n$/);
+      assert.equal(notifications.length, 3);
+      for (const [msg, level] of notifications) {
         assert.equal(level, "warning");
         assert.match(msg, /^capt-hook unavailable:/);
       }
@@ -255,7 +236,7 @@ describe("pi capt-hook extension", () => {
     const hungHandshake = await startMockDaemon(() => {}, { hangHandshake: true });
     try {
       await withEnv({ CAPT_HOOKD_SOCKET: hungHandshake.sockPath }, async () => {
-        const { handlers, notifications, ctx } = makeHarness({ hasUI: true });
+        const { handlers, notifications, ctx } = makeHarness();
         const started = Date.now();
         const { lines } = await captureStderr(() =>
           handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx),
@@ -263,7 +244,7 @@ describe("pi capt-hook extension", () => {
         const elapsed = Date.now() - started;
         assert.ok(elapsed >= 1_800 && elapsed < 4_000, `handshake bound missed: ${elapsed}ms`);
         assert.equal(lines.length, 1);
-        assert.match(lines[0], /capt-hook unavailable: handshake timeout/);
+        assert.match(lines[0], /capt-hook unavailable: capt-hookd timeout after 2000ms/);
         assert.equal(notifications.length, 1);
         assert.equal(notifications[0][1], "warning");
       });
@@ -289,7 +270,7 @@ describe("pi capt-hook extension", () => {
     });
     try {
       await withEnv({ CAPT_HOOKD_SOCKET: hungEvent.sockPath }, async () => {
-        const { handlers, notifications, ctx } = makeHarness({ hasUI: false });
+        const { handlers, notifications, ctx } = makeHarness();
         const started = Date.now();
         const { result, lines } = await captureStderr(() =>
           handlers.get("tool_call")(
@@ -302,7 +283,8 @@ describe("pi capt-hook extension", () => {
         assert.ok(elapsed >= 1_800 && elapsed < 4_000, `event timeout bound missed: ${elapsed}ms`);
         assert.equal(lines.length, 1);
         assert.match(lines[0], /capt-hook unavailable: capt-hookd timeout after 2000ms/);
-        assert.equal(notifications.length, 0);
+        assert.equal(notifications.length, 1);
+        assert.equal(notifications[0][1], "warning");
 
         const next = await handlers.get("tool_call")(
           { type: "tool_call", toolCallId: "h2", toolName: "bash", input: { command: "ls" } },
@@ -369,7 +351,7 @@ describe("pi capt-hook extension", () => {
     }
   });
 
-  it("handles input block, transform with images, and queued context", async () => {
+  it("handles input block, transform, and queued context", async () => {
     const daemon = await startMockDaemon(({ parsed, reply }) => {
       if (parsed.text === "forbidden") {
         reply(
@@ -409,7 +391,7 @@ describe("pi capt-hook extension", () => {
           { type: "input", text: "raw", images, source: "interactive" },
           ctx,
         );
-        assert.deepEqual(transformed, { action: "transform", text: "clean prompt", images });
+        assert.deepEqual(transformed, { action: "transform", text: "clean prompt" });
         const msg = await handlers.get("before_agent_start")();
         assert.deepEqual(msg, {
           message: { customType: "capt-hook", content: "prompt note", display: false },
