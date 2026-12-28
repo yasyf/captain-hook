@@ -334,10 +334,8 @@ export default function captHookExtension(pi: ExtensionAPI): void {
       const bypass =
         mode === "bypassPermissions" ||
         (mode === "acceptEdits" && EDIT_TOOLS.has(event.toolName.toLowerCase()));
-      if (
-        mode === "dontAsk" ||
-        (!bypass && ctx.hasUI && ctx.mode !== "rpc" && !(await ctx.ui.confirm("capt-hook", reason)))
-      ) {
+      const canAsk = mode !== "dontAsk" && ctx.hasUI && ctx.mode !== "rpc";
+      if (!bypass && (!canAsk || !(await ctx.ui.confirm("capt-hook", reason)))) {
         return { block: true, reason };
       }
     }

@@ -1105,8 +1105,8 @@ class TestNeutralPackDiscovery:
             pgid=500,
             uid=501,
             started=started,
-            command="node helper.js",
-            argv=("node", "helper.js"),
+            command="python3 -m captain_hook.worker.v1",
+            argv=("python3", "-m", "captain_hook.worker.v1"),
         )
         rows = {500: pi_row, 501: worker_row}
 

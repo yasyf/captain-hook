@@ -205,6 +205,23 @@ class ProductRuntime:
         except KeyError:
             return False
 
+    def guarded_v1(self, msg: Mapping[str, Any]) -> bool:
+        """Whether a Protocol v1 request takes the reserved mandatory lane."""
+        ctx = msg.get("context")
+        if isinstance(ctx, Mapping) and ctx.get("mandatory") is True:
+            return True
+        if not isinstance(ctx, Mapping):
+            return False
+        root = str(ctx.get("root") or ctx.get("cwd") or "")
+        scope = "pi" if ctx.get("harness") == "pi" else "claude"
+        guarded = self._guarded_events.get((root, scope), frozenset())
+        if not guarded:
+            return False
+        try:
+            return resolve_v1_event(msg).name in guarded
+        except KeyError:
+            return False
+
     def dispatch_v1(
         self,
         msg: Mapping[str, Any],

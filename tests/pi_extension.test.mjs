@@ -720,22 +720,18 @@ describe("pi capt-hook extension", () => {
     }
   });
 
-  it("allows headless ask decisions when PI_CC_PERMISSION_MODE is unset", async () => {
-    const daemon = await startMockDaemon(({ req, reply }) => {
-      if (req.event === "tool_call") {
-        reply(
-          encodeEventReply({
-            v: 1,
-            type: "tool.before.ok",
-            id: "pi",
-            action: "ask",
-            reason: "confirm bash",
-            additional_context: "ask-note",
-          }),
-        );
-      } else {
-        reply(encodeEventReply({ v: 1, type: "tool.after.ok", id: "pi", action: "allow" }));
-      }
+  it("denies headless ask decisions when PI_CC_PERMISSION_MODE is unset", async () => {
+    const daemon = await startMockDaemon(({ reply }) => {
+      reply(
+        encodeEventReply({
+          v: 1,
+          type: "tool.before.ok",
+          id: "pi",
+          action: "ask",
+          reason: "confirm bash",
+          additional_context: "ask-note",
+        }),
+      );
     });
     try {
       await withEnv(
@@ -752,25 +748,8 @@ describe("pi capt-hook extension", () => {
               },
               ctx,
             );
-            assert.equal(res, undefined);
+            assert.deepEqual(res, { block: true, reason: "confirm bash" });
             assert.deepEqual(confirms, []);
-            const post = await handlers.get("tool_result")(
-              {
-                type: "tool_result",
-                toolCallId: "ask-hl",
-                toolName: "bash",
-                input: { command: "ls" },
-                content: [{ type: "text", text: "ok" }],
-                isError: false,
-              },
-              ctx,
-            );
-            assert.deepEqual(post, {
-              content: [
-                { type: "text", text: "ok" },
-                { type: "text", text: "ask-note" },
-              ],
-            });
           }
           assert.equal("permission_mode" in daemon.state.requests[0].parsed, false);
         },
@@ -869,34 +848,39 @@ describe("pi capt-hook extension", () => {
         );
       }
     });
+    const headlessModes = [{ hasUI: false }, { hasUI: true, mode: "rpc" }];
     try {
       await withEnv(
         { CAPT_HOOKD_SOCKET: daemon.sockPath, PI_CC_PERMISSION_MODE: "bypassPermissions" },
         async () => {
-          const { handlers, confirms, ctx } = makeHarness({
-            hasUI: true,
-            mode: "tui",
-            confirm: () => false,
-          });
-          const askRes = await handlers.get("tool_call")(
-            { type: "tool_call", toolCallId: "m1", toolName: "bash", input: { command: "ls" } },
-            ctx,
-          );
-          assert.equal(askRes, undefined);
-          assert.deepEqual(confirms, []);
-          assert.equal(daemon.state.requests[0].parsed.permission_mode, "bypassPermissions");
-          assert.equal(daemon.state.requests[0].req.env.PI_CC_PERMISSION_MODE, "bypassPermissions");
+          for (const opts of [
+            ...headlessModes,
+            { hasUI: true, mode: "tui", confirm: () => false },
+          ]) {
+            const { handlers, confirms, ctx } = makeHarness(opts);
+            const askRes = await handlers.get("tool_call")(
+              { type: "tool_call", toolCallId: "m1", toolName: "bash", input: { command: "ls" } },
+              ctx,
+            );
+            assert.equal(askRes, undefined);
+            assert.deepEqual(confirms, []);
+            assert.equal(daemon.state.requests.at(-1).parsed.permission_mode, "bypassPermissions");
+            assert.equal(
+              daemon.state.requests.at(-1).req.env.PI_CC_PERMISSION_MODE,
+              "bypassPermissions",
+            );
 
-          const blockRes = await handlers.get("tool_call")(
-            {
-              type: "tool_call",
-              toolCallId: "m2",
-              toolName: "bash",
-              input: { command: "hard-block" },
-            },
-            ctx,
-          );
-          assert.deepEqual(blockRes, { block: true, reason: "denied" });
+            const blockRes = await handlers.get("tool_call")(
+              {
+                type: "tool_call",
+                toolCallId: "m2",
+                toolName: "bash",
+                input: { command: "hard-block" },
+              },
+              ctx,
+            );
+            assert.deepEqual(blockRes, { block: true, reason: "denied" });
+          }
         },
       );
 
@@ -904,7 +888,7 @@ describe("pi capt-hook extension", () => {
         { CAPT_HOOKD_SOCKET: daemon.sockPath, PI_CC_PERMISSION_MODE: "dontAsk" },
         async () => {
           for (const opts of [
-            { hasUI: false },
+            ...headlessModes,
             { hasUI: true, mode: "tui", confirm: () => true },
           ]) {
             const { handlers, confirms, ctx } = makeHarness(opts);
@@ -921,60 +905,123 @@ describe("pi capt-hook extension", () => {
       await withEnv(
         { CAPT_HOOKD_SOCKET: daemon.sockPath, PI_CC_PERMISSION_MODE: "acceptEdits" },
         async () => {
-          const ui = makeHarness({ hasUI: true, mode: "tui", confirm: () => false });
+          for (const opts of headlessModes) {
+            const headless = makeHarness(opts);
+            for (const toolName of ["edit", "write", "MultiEdit", "NotebookEdit"]) {
+              const res = await headless.handlers.get("tool_call")(
+                {
+                  type: "tool_call",
+                  toolCallId: `ae-hl-${toolName}`,
+                  toolName,
+                  input: { path: "a.py" },
+                },
+                headless.ctx,
+              );
+              assert.equal(res, undefined);
+            }
+            const bashHl = await headless.handlers.get("tool_call")(
+              {
+                type: "tool_call",
+                toolCallId: "ae-bash-hl",
+                toolName: "bash",
+                input: { command: "ls" },
+              },
+              headless.ctx,
+            );
+            assert.deepEqual(bashHl, { block: true, reason: "confirm action" });
+            assert.deepEqual(headless.confirms, []);
+          }
+
+          const uiDeclined = makeHarness({ hasUI: true, mode: "tui", confirm: () => false });
           for (const toolName of ["edit", "write", "MultiEdit", "NotebookEdit"]) {
-            const res = await ui.handlers.get("tool_call")(
+            const res = await uiDeclined.handlers.get("tool_call")(
               {
                 type: "tool_call",
                 toolCallId: `ae-${toolName}`,
                 toolName,
                 input: { path: "a.py" },
               },
-              ui.ctx,
+              uiDeclined.ctx,
             );
             assert.equal(res, undefined);
           }
-          assert.deepEqual(ui.confirms, []);
+          assert.deepEqual(uiDeclined.confirms, []);
 
-          const bashUi = await ui.handlers.get("tool_call")(
+          const bashDeclined = await uiDeclined.handlers.get("tool_call")(
             {
               type: "tool_call",
-              toolCallId: "ae-bash",
+              toolCallId: "ae-bash-no",
               toolName: "bash",
               input: { command: "ls" },
             },
-            ui.ctx,
+            uiDeclined.ctx,
           );
-          assert.deepEqual(bashUi, { block: true, reason: "confirm action" });
-          assert.deepEqual(ui.confirms, [["capt-hook", "confirm action"]]);
+          assert.deepEqual(bashDeclined, { block: true, reason: "confirm action" });
+          assert.deepEqual(uiDeclined.confirms, [["capt-hook", "confirm action"]]);
 
-          const headless = makeHarness({ hasUI: false });
-          const bashHl = await headless.handlers.get("tool_call")(
+          const uiApproved = makeHarness({ hasUI: true, mode: "tui", confirm: () => true });
+          const bashApproved = await uiApproved.handlers.get("tool_call")(
             {
               type: "tool_call",
-              toolCallId: "ae-bash-hl",
+              toolCallId: "ae-bash-yes",
               toolName: "bash",
               input: { command: "ls" },
             },
-            headless.ctx,
+            uiApproved.ctx,
           );
-          assert.equal(bashHl, undefined);
-          assert.deepEqual(headless.confirms, []);
+          assert.equal(bashApproved, undefined);
+          assert.deepEqual(uiApproved.confirms, [["capt-hook", "confirm action"]]);
         },
       );
 
-      await withEnv(
-        { CAPT_HOOKD_SOCKET: daemon.sockPath, PI_CC_PERMISSION_MODE: "plan" },
-        async () => {
-          const { handlers, ctx } = makeHarness({ hasUI: false });
-          const res = await handlers.get("tool_call")(
-            { type: "tool_call", toolCallId: "m-plan", toolName: "bash", input: { command: "ls" } },
-            ctx,
-          );
-          assert.equal(res, undefined);
-          assert.equal(daemon.state.requests.at(-1).parsed.permission_mode, "plan");
-        },
-      );
+      for (const mode of ["default", "plan"]) {
+        await withEnv(
+          { CAPT_HOOKD_SOCKET: daemon.sockPath, PI_CC_PERMISSION_MODE: mode },
+          async () => {
+            for (const opts of headlessModes) {
+              const { handlers, confirms, ctx } = makeHarness(opts);
+              const res = await handlers.get("tool_call")(
+                {
+                  type: "tool_call",
+                  toolCallId: `m-${mode}-hl`,
+                  toolName: "bash",
+                  input: { command: "ls" },
+                },
+                ctx,
+              );
+              assert.deepEqual(res, { block: true, reason: "confirm action" });
+              assert.deepEqual(confirms, []);
+              assert.equal(daemon.state.requests.at(-1).parsed.permission_mode, mode);
+            }
+
+            const declined = makeHarness({ hasUI: true, mode: "tui", confirm: () => false });
+            const blocked = await declined.handlers.get("tool_call")(
+              {
+                type: "tool_call",
+                toolCallId: `m-${mode}-no`,
+                toolName: "bash",
+                input: { command: "ls" },
+              },
+              declined.ctx,
+            );
+            assert.deepEqual(blocked, { block: true, reason: "confirm action" });
+            assert.deepEqual(declined.confirms, [["capt-hook", "confirm action"]]);
+
+            const approved = makeHarness({ hasUI: true, mode: "tui", confirm: () => true });
+            const allowed = await approved.handlers.get("tool_call")(
+              {
+                type: "tool_call",
+                toolCallId: `m-${mode}-yes`,
+                toolName: "bash",
+                input: { command: "ls" },
+              },
+              approved.ctx,
+            );
+            assert.equal(allowed, undefined);
+            assert.deepEqual(approved.confirms, [["capt-hook", "confirm action"]]);
+          },
+        );
+      }
     } finally {
       await daemon.close();
     }
