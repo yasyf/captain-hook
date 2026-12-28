@@ -359,7 +359,12 @@ def _prepare_event_dispatch(
         or (Path(parent) if in_lane and parent else None)
         or (Path(os.path.expanduser(pi_parent)) if pi_parent else None)
     )
-    root_session = bool(parent) and not in_lane and not raw.get("agent_id") and is_claude_session
+    root_session = (
+        bool(parent)
+        and not in_lane
+        and not raw.get("agent_id")
+        and (is_claude_session or (provider == "pi" and not pi_parent))
+    )
     if root_session and event is Event.SessionStart and raw.get("source") == "startup" and parent:
         record_unborn(session_dir, parent)
     unborn = threading.Event()
