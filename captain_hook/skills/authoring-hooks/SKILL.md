@@ -1,6 +1,6 @@
 ---
 name: authoring-hooks
-description: Drafts, fixes, or broadens one capt-hook (captain-hook) hook. Use when the user says "author a hook", "write a hook", "clean up this hook", "encode this correction as a hook", "fix this misfiring hook", "broaden this hook", or when bootstrapping-hooks or scanning-sessions delegates a hook.
+description: Use for "author a hook", "write a hook", "clean up this hook", "encode this correction as a hook", "fix this misfiring hook", "broaden this hook", or bootstrapping-hooks/scanning-sessions delegation. Drafts, fixes, or broadens one capt-hook hook.
 argument-hint: "[the correction to encode — verbatim user text + context]"
 allowed-tools: Read, Grep, Glob, Write, Edit, Bash(uvx capt-hook:*, uvx --isolated capt-hook:*, capt-hook:*, ls:*, git log:*)
 ---
