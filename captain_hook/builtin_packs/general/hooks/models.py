@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 
 from captain_hook import (
+    Action,
     Agent,
     Allow,
     And,
@@ -12,6 +13,7 @@ from captain_hook import (
     Event,
     FilePath,
     FromSubagent,
+    HookResult,
     Input,
     LambdaCondition,
     Not,
@@ -27,7 +29,7 @@ from captain_hook import (
     Warn,
     hook,
     llm_nudge,
-    set_tool_input,
+    on,
 )
 from captain_hook.builtin_packs.general.hooks._sessions import LANE_VAR
 from captain_hook.contexts import WORKFLOW_SCRIPT_CAP
@@ -36,6 +38,14 @@ from captain_hook.signals.nlp import nlp_scan
 from captain_hook.util import reqenv
 
 DELIVERABLE_NUDGE_RUBRIC = str(Prompt.load("fragments/deliverable_rubric", verdict_attr="fire"))
+MODEL_NOTICE_SCOPE = "models_notice"
+RECON_MODEL_NOTE = "Recon subagents run on sonnet, not the haiku default. Pinned `model='sonnet'` on this spawn."
+REVIEW_ROUTING_PROMPT = Prompt.load("models/review_routing_spawn_nudge")
+REVIEW_ROUTING_MESSAGE = (
+    "Code review, security audit, and bug diagnosis route to gpt-6.1-sol through codex, not a Claude subagent. "
+    "Spawn `subagent_type: 'codex:codex-wrapper'` with the self-contained question, or run `Skill(codex)` "
+    "from the main conversation."
+)
 REVIEW_ROUTING_PATTERN = (
     r"(?i)(\b(review|refut|adversari|audit|correctness|diagnos|root.?caus|secur|vuln|pentest)"
     r"|\bverif\w*[\s\S]{0,160}?\b(auth|crypt|secret|sanitiz|inject|input.?valid|token|session))"
@@ -129,6 +139,11 @@ def browser_calls(
 ) -> list[dict[str, object]]:
     """A same-turn run of ``n`` browser tool_use lines (Bash by default) for the delegation-nudge inline tests."""
     return [T.assistant(T.tool(tool, **{field: value})) for _ in range(n)]
+
+
+def model_notice_once(evt: BaseHookEvent, text: str) -> str | None:
+    """Return ``text`` on its first emission in ``evt``'s session, or ``None`` on repeats."""
+    return text if text and evt.ctx.s.once(text, scope=MODEL_NOTICE_SCOPE) else None
 
 
 def drives_as_a_lane(evt: BaseHookEvent) -> bool:
@@ -297,18 +312,24 @@ llm_nudge(
     },
 )
 
-set_tool_input(
-    "model",
-    "sonnet",
-    tool="Agent|Task",
-    only_if=[Agent("Explore|claude-code-guide")],
-    note="Recon subagents run on sonnet, not the haiku default. Pinned `model='sonnet'` on this spawn.",
+@on(
+    Event.PreToolUse,
+    only_if=[Tool("Agent|Task"), Agent("Explore|claude-code-guide")],
     tests={
         Input(agent_type="Explore"): Rewrite(model="sonnet"),
         Input(agent_type="Explore", model="haiku"): Allow(),
         Input(agent_type="general-purpose"): Allow(),
     },
 )
+def pin_recon_model(evt: BaseHookEvent) -> HookResult | None:
+    raw = evt.input.raw
+    if "model" in raw:
+        return None
+    return HookResult(
+        action=Action.rewrite,
+        updated_input={**raw, "model": "sonnet"},
+        note=model_notice_once(evt, RECON_MODEL_NOTE),
+    )
 
 llm_nudge(
     Prompt.load("models/implementation_spawn_nudge"),
@@ -434,16 +455,8 @@ llm_nudge(
     },
 )
 
-llm_nudge(
-    Prompt.load("models/review_routing_spawn_nudge"),
-    label="review_routing_spawn",
-    message=(
-        "Code review, security audit, and bug diagnosis route to gpt-6.1-sol through codex, not a Claude subagent. "
-        "Spawn `subagent_type: 'codex:codex-wrapper'` with the self-contained question, or run `Skill(codex)` "
-        "from the main conversation."
-    ),
-    contexts=[DelegatedSpawn()],
-    events=Event.PreToolUse,
+@on(
+    Event.PreToolUse,
     only_if=[
         Tool("Agent|Task"),
         ToolInput("prompt", REVIEW_ROUTING_PATTERN),
@@ -455,9 +468,7 @@ llm_nudge(
         ),
         Agent("Explore|claude-code-guide|codex-wrapper|codex:codex-wrapper"),
     ],
-    agent=False,
-    transcript=False,
-    lean_jev=True,
+    skip_planning_agents=True,
     tests={
         Input(prompt="Review the diff for correctness and concurrency issues"): Warn(pattern="gpt-6.1-sol"),
         Input(model="fable", prompt="Adversarially refute this finding: the retry loop is wrong"): Warn(
@@ -502,3 +513,24 @@ llm_nudge(
         ): Warn(pattern="codex-wrapper"),
     },
 )
+def review_routing_spawn(evt: BaseHookEvent) -> HookResult | None:
+    from captain_hook.primitives.llm import NUDGE_LLM_SECONDS, NudgeVerdict, llm_evaluate
+    from captain_hook.state import record_fire
+
+    verdict = llm_evaluate(
+        evt,
+        REVIEW_ROUTING_PROMPT,
+        NudgeVerdict,
+        hook="general.models:review_routing_spawn",
+        contexts=[DelegatedSpawn()],
+        agent=False,
+        transcript=False,
+        lean_jev=True,
+        llm_seconds=NUDGE_LLM_SECONDS,
+    )
+    if not isinstance(verdict, NudgeVerdict) or not verdict.fire:
+        return None
+    if (notice := model_notice_once(evt, REVIEW_ROUTING_MESSAGE)) is None:
+        return None
+    record_fire(evt)
+    return HookResult(action=Action.warn, message=notice)
