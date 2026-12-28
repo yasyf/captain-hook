@@ -20,6 +20,12 @@ from captain_hook.cli import maybe_launch_bootstrap, plugin_dir, register_market
 SKILLS_DIR = Path(captain_hook.__file__).parent / "skills"
 SKILL_DIRS = sorted(p for p in SKILLS_DIR.iterdir() if p.is_dir())
 EXPECTED_SKILLS = {"authoring-hooks", "bootstrapping-hooks", "scanning-sessions", "translating-styleguides"}
+ENTRY_BYTES = {
+    "authoring-hooks": 5277,
+    "bootstrapping-hooks": 4595,
+    "scanning-sessions": 6695,
+    "translating-styleguides": 3897,
+}
 MOVED_REFERENCES = {"capt-hook-api.md", "pattern-catalog.md", "testing-hooks.md"}
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
@@ -49,7 +55,10 @@ class TestSkillValidation:
     def test_description_within_limit(self, skill_dir: Path) -> None:
         meta, _ = parse_skill(skill_dir)
         assert isinstance(meta["description"], str)
-        assert 0 < len(meta["description"]) <= 1024
+        assert 0 < len(meta["description"].encode()) <= 300
+
+    def test_entry_within_ceiling(self, skill_dir: Path) -> None:
+        assert len((skill_dir / "SKILL.md").read_bytes()) <= ENTRY_BYTES[skill_dir.name]
 
     def test_body_under_500_lines(self, skill_dir: Path) -> None:
         _, body = parse_skill(skill_dir)
