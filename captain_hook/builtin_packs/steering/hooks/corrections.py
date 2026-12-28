@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from cc_transcript.models import (
@@ -13,19 +16,31 @@ from cc_transcript.models import (
     ToolUseBlock,
     UserEvent,
 )
+from cc_transcript.query import FileRef
 from cc_transcript.render import Budget, clip, render_tool_call
 from cc_transcript.tools import parse_tool_call
 
-from captain_hook import Allow, Event, Input, LambdaCondition, T, Warn, llm_nudge, prompt_origin
+from captain_hook import Allow, Event, FileFixture, Input, LambdaCondition, T, Warn, llm_nudge, prompt_origin
 from captain_hook.turn import typed_words
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
     from captain_hook import BaseHookEvent
 
 READ_ONLY_TOOLS = frozenset({"Read", "Grep", "Glob", "ToolSearch"})
 QUOTED_WORDS = re.compile(r"[\"“][^\"”]{12,}[\"”]")
+ARTIFACT_GLOBS = (
+    "**/CLAUDE.md",
+    "**/CLAUDE.local.md",
+    "**/AGENTS.md",
+    "**/SKILL.md",
+    "**/skills/*/references/*",
+    "**/.claude/hooks/*",
+    "**/hooks/hooks.json",
+)
+ARTIFACT_HINT = re.compile(r"CLAUDE|AGENTS|SKILL|skills/|hooks")
+PATH_TOKEN = re.compile(r"[^\s\x00\"'`;|&<>(){}\[\]=,]+")
 
 
 def newest_exchange(events: Sequence[object]) -> list[AssistantEvent | UserEvent | AttachmentEvent]:
@@ -87,6 +102,52 @@ def acted(event: AssistantEvent) -> list[str]:
     return lines
 
 
+def strings(value: object) -> Iterator[str]:
+    match value:
+        case str():
+            yield value
+        case Mapping():
+            for item in value.values():
+                yield from strings(item)
+        case list() | tuple():
+            for item in value:
+                yield from strings(item)
+        case _:
+            pass
+
+
+def changed_since(path: Path, since: float) -> bool:
+    try:
+        return path.stat().st_mtime >= since
+    except OSError:
+        return False
+
+
+def resolved(cwd: Path | None, token: str) -> Path:
+    path = Path(os.path.expanduser(token))
+    return cwd / path if cwd else path
+
+
+def changed_artifact(evt: BaseHookEvent) -> bool:
+    if not (exchange := newest_exchange(evt.ctx.t.current_turn.events)):
+        return False
+    since = exchange[0].meta.timestamp.timestamp()
+    named = {
+        resolved(evt.cwd, token)
+        for event in exchange
+        if isinstance(event, AssistantEvent)
+        for block in event.blocks
+        if isinstance(block, ToolUseBlock) and block.name not in READ_ONLY_TOOLS
+        for text in strings(block.input)
+        for token in PATH_TOKEN.findall(text)
+        if ARTIFACT_HINT.search(token)
+    }
+    return any(
+        path.is_absolute() and FileRef(str(path)).matches(*ARTIFACT_GLOBS) and changed_since(path, since)
+        for path in named
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class NewestExchange:
     """What the user last said, by hand or quoted by another agent, and all the agent did about it."""
@@ -114,6 +175,11 @@ RELAYED = (
     '"you keep posting cards asking to start work i already ordered. stop doing that" </cross-session-message>'
 )
 CARD_WITHDRAWN = "You're right. I withdrew the card and started the rebuild."
+RULE_SCRIPT = """python3 - <<'EOF'
+from pathlib import Path
+rules = Path("~/repo/CLAUDE.md").expanduser()
+rules.write_text(rules.read_text().replace("Ask first.", "Start."))
+EOF"""
 
 
 llm_nudge(
@@ -163,7 +229,7 @@ When unsure, do not fire: a needless interruption costs the user more than a mis
     lean_jev=True,
     once_per_turn=False,
     max_fires=None,
-    skip_if=[LambdaCondition(lambda evt: evt.stop_hook_active)],
+    skip_if=[LambdaCondition(lambda evt: evt.stop_hook_active), LambdaCondition(changed_artifact)],
     tests={
         Input(
             transcript=[T.assistant(CARD_POSTED), T.user(STOP_ASKING), T.assistant(CARD_WITHDRAWN)],
@@ -180,6 +246,23 @@ When unsure, do not fire: a needless interruption costs the user more than a mis
             ],
             llm={"fire": False},
         ): Allow(),
+        Input(
+            file=FileFixture(home=True, name="repo/CLAUDE.md", content="Ask first.\n"),
+            transcript=[
+                T.assistant(CARD_POSTED),
+                T.user(STOP_ASKING),
+                *T.tool_turn("Bash", command=RULE_SCRIPT),
+                T.assistant("I withdrew the card and changed the card rule."),
+            ],
+        ): Allow(),
+        Input(
+            transcript=[
+                T.assistant(CARD_POSTED),
+                T.user(STOP_ASKING),
+                *T.tool_turn("Bash", command="cat ~/repo/AGENTS.md"),
+                T.assistant(CARD_WITHDRAWN),
+            ],
+        ): Warn(pattern="the artifact that produced the behavior"),
         Input(
             transcript=[
                 T.assistant(CARD_POSTED),

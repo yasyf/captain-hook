@@ -43,7 +43,8 @@ Packs bundle hooks you install once and get everywhere. Exactly two providers ex
 - `steering` — judgment nudges: prefer first-principles fixes over band-aids, don't dismiss a real
   pre-existing issue, don't swap the requested fix for docs. When you correct how an agent or tool
   behaves and the turn ends on a one-off, it asks once for a change to the skill, prompt, hook, or
-  code that produced the behavior.
+  code that produced the behavior. A turn whose tool calls changed a `CLAUDE.md`, `AGENTS.md`, skill,
+  or hook file on disk, by any tool, is not asked.
 - `performance` — a subprocess resource monitor, plus one-time warnings on broad `find` and recursive
   `grep` roots, on `git cat-file -e`, and on a `git log` count limit written after `--`. One host
   ticker in `capt-hookd` samples the children of each registered session. When a child runs past `min_runtime_seconds` at sustained CPU or disk pressure, the monitor warns

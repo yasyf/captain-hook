@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 AGENT_ID_VARIABLE = "CCI_AGENT_ID"
 AGENT_ID_READERS = frozenset({"cci", "drive"})
+GROK_TOOL_NAMES = {"run_terminal_command": "Bash", "search_replace": "Edit", "write": "Write"}
 
 
 def format_permission_decision(result: HookResult) -> dict[str, Any] | None:
@@ -187,14 +188,15 @@ class ClaudeCodeAdapter:
                         req[key] = val
             case Event.PreToolUse:
                 req["type"] = "tool.before"
-                tool_name = str(raw.get("tool_name") or "")
+                native_tool_name = str(raw.get("tool_name") or "")
+                tool_name = GROK_TOOL_NAMES.get(native_tool_name, native_tool_name)
                 tool_input = dict(raw["tool_input"]) if isinstance(raw.get("tool_input"), Mapping) else {}
-                original_tool_name = tool_name
+                original_tool_name = native_tool_name
                 original_tool_input = dict(tool_input)
                 ask_capable = self.harness_name == "claude-code"
                 req["tool_name"] = tool_name
                 req["tool_input"] = tool_input
-                req["native_tool_name"] = tool_name
+                req["native_tool_name"] = native_tool_name
                 req["ask_capable"] = ask_capable
                 req["rewrite_capable"] = True
                 if isinstance(tid := raw.get("tool_use_id"), str) and tid:
@@ -205,13 +207,14 @@ class ClaudeCodeAdapter:
                     req["parent_tool_call_id"] = None
             case Event.PostToolUse | Event.PostToolUseFailure:
                 req["type"] = "tool.after"
-                tool_name = str(raw.get("tool_name") or "")
+                native_tool_name = str(raw.get("tool_name") or "")
+                tool_name = GROK_TOOL_NAMES.get(native_tool_name, native_tool_name)
                 tool_input = dict(raw["tool_input"]) if isinstance(raw.get("tool_input"), Mapping) else {}
-                original_tool_name = tool_name
+                original_tool_name = native_tool_name
                 original_tool_input = dict(tool_input)
                 req["tool_name"] = tool_name
                 req["tool_input"] = tool_input
-                req["native_tool_name"] = tool_name
+                req["native_tool_name"] = native_tool_name
                 if isinstance(tid := raw.get("tool_use_id"), str) and tid:
                     req["tool_call_id"] = tid
                 if "parent_tool_call_id" in raw:
