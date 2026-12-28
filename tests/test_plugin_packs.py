@@ -505,6 +505,13 @@ def test_a_session_naming_its_packs_loads_only_those_and_the_guards(tmp_path: Pa
     assert [p.pack_id for p in packs] == ["builtin:general", "plugin:chosen@mkt"]
     assert {h.pack_name for h in _state.hooks if h.pack_name} == {"general", "chosen@mkt"}
     assert all(h.spec.mandatory for h in _state.hooks if h.pack_name == "general")
+    assert {Path(h.source_file).name for h in _state.hooks if h.pack_name == "general"} == {
+        "commands.py",
+        "deletions.py",
+        "gists.py",
+        "sessions.py",
+        "stops.py",
+    }
     assert not any(h.pack_name is None and "repo" in str(h.spec) for h in _state.hooks)
 
 

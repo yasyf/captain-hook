@@ -156,6 +156,7 @@ ROOT_RM: Block = Block(pattern="filesystem root") if trash_binary() else Block(p
 @on(
     Event.PreToolUse,
     only_if=[Tool("Bash"), CommandMatches(CommandSchema("rm"))],
+    mandatory=True,
     tests={
         Input(command="rm foo.txt", cwd="/"): RECOVERABLE_RM,
         Input(command="rm -rf /", cwd="/"): ROOT_RM,
