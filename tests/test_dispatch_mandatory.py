@@ -154,7 +154,7 @@ def session_guards() -> list[str]:
 
 
 def completed_names(overrides: reqenv.RequestOverrides) -> set[str]:
-    return {key.split(".")[0] for key in overrides.mandatory_completed}
+    return {key.rpartition("#")[0].rpartition(".")[0] for key in overrides.mandatory_completed}
 
 
 @pytest.fixture
@@ -1181,7 +1181,7 @@ class TestGuardCompletion:
         monkeypatch.setattr("captain_hook.heartbeat.record_heartbeat", lambda *args: None)
         hooks = tmp_path / "hooks"
         shutil.copytree(PACKS_DIR / "general" / "hooks", hooks)
-        guard_modules = ("sessions.py", "stops.py")
+        guard_modules = ("commands.py", "deletions.py", "gists.py", "sessions.py", "stops.py")
         for guard_module in guard_modules:
             with (hooks / guard_module).open("a") as source:
                 source.write("\nraise ImportError('broken copy')\n")
