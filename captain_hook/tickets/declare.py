@@ -51,6 +51,8 @@ class Tickets:
         hook: The hook the declaration belongs to, for logs.
         own_session: Whether tickets live in the acting session's own tree, for a place that names the acting
             agent: that tree holds while the session joins and leaves an Orca coordinator's tree.
+        quiet_empty: Whether rules that found nothing are omitted from ``Deny.detail`` (judge refusals are
+            still named).
     """
 
     kind: str
@@ -64,6 +66,7 @@ class Tickets:
     machine: tuple[str, ...] = ()
     hook: str = "tickets"
     own_session: bool = False
+    quiet_empty: bool = False
 
     def __post_init__(self) -> None:
         DECLARED[self.kind] = self
@@ -177,9 +180,10 @@ class Tickets:
                 failed_open.append(f"{rule.name}: {cause}")
                 continue
             if evidence is None:
-                if reasons := ctx.refusals[refused_from:]:
-                    why = "; ".join(reason for reason in dict.fromkeys(reasons) if reason)
-                    passed.append(f"{rule.name}: the judge refused" + (f" ({why})" if why else ""))
+                if not self.quiet_empty:
+                    passed.append(f"{rule.name}: nothing found")
+                elif reasons := ctx.refusals[refused_from:]:
+                    passed.append(f"{rule.name}: the judge refused ({'; '.join(dict.fromkeys(reasons))})")
                 continue
             with decision_stage(self.kind, "mint") if self.kind == "slack.write" else nullcontext():
                 ticket = self.mint(ctx, rule.name, evidence)

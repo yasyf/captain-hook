@@ -1980,6 +1980,7 @@ TERMINAL_CLOSE = Tickets(
     "cc-notes answer before the closing session starts.",
     ttl=RETRY_WINDOW,
     hook="sessions",
+    quiet_empty=True,
 )
 WORKTREE_REMOVE = Tickets(
     "sessions.worktree-rm",
@@ -1989,6 +1990,7 @@ WORKTREE_REMOVE = Tickets(
     deny="Have the owner name the worktree selector in a cc-notes answer before the removing session starts.",
     ttl=RETRY_WINDOW,
     hook="sessions",
+    quiet_empty=True,
 )
 LAUNCHD_STOP = Tickets(
     "sessions.launchctl",
@@ -1999,6 +2001,7 @@ LAUNCHD_STOP = Tickets(
     "starts.",
     ttl=RETRY_WINDOW,
     hook="sessions",
+    quiet_empty=True,
 )
 TASK_STOP = Tickets(
     "sessions.task-stop",
@@ -2009,6 +2012,7 @@ TASK_STOP = Tickets(
     "this agent started, or have the owner name the task id in a cc-notes answer before the stopping session starts.",
     hook="sessions",
     own_session=True,
+    quiet_empty=True,
 )
 KILL_PROCESS = Tickets(
     "sessions.kill",
@@ -2019,6 +2023,7 @@ KILL_PROCESS = Tickets(
     f"{' and '.join(sorted(KILL_RULING_TAGS))} before the acting session starts.",
     ttl=RETRY_WINDOW,
     hook="sessions",
+    quiet_empty=True,
 )
 KILL_SESSION = Tickets(
     "sessions.kill-session",
@@ -2029,6 +2034,7 @@ KILL_SESSION = Tickets(
     f"tagged {' and '.join(sorted(KILL_RULING_TAGS))} before the acting session starts.",
     ttl=RETRY_WINDOW,
     hook="sessions",
+    quiet_empty=True,
 )
 
 
@@ -2044,6 +2050,7 @@ def owner_named(kind: str, key: str, target: str) -> Tickets:
         deny=f"Ask the owner to name the {target} and say to end it; their answer lifts this block once.",
         ttl=OWNER_NAMED_TTL,
         hook=f"{kind}.owner",
+        quiet_empty=True,
     )
 
 
@@ -2059,6 +2066,7 @@ KILL_TAPPED = Tickets(
     deny="Ask on a board card whose words name the pid or script and your lane; the owner's yes lifts one kill.",
     ttl=RETRY_WINDOW,
     hook="sessions.kill.tap",
+    quiet_empty=True,
 )
 KILL_ASKED = Tickets(
     "sessions.kill.asked",
@@ -2068,6 +2076,7 @@ KILL_ASKED = Tickets(
     deny="Ask the owner which leftover processes to end; their typed words lift one kill of each.",
     ttl=RETRY_WINDOW,
     hook="sessions.kill.asked",
+    quiet_empty=True,
 )
 OWNER_NAMED = {
     TERMINAL_CLOSE.kind: TERMINAL_CLOSE_NAMED,
@@ -2085,6 +2094,7 @@ SETTLED_CLOSE = Tickets(
     "recorded in cc-notes before the closing session.",
     ttl=None,
     hook="sessions",
+    quiet_empty=True,
 )
 
 

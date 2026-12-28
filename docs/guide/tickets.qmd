@@ -107,6 +107,7 @@ its check runs."
 | `machine` | Markers of a prompt a tool wrote for the user, which never counts as their words |
 | `hook` | The hook name used in logs and the user's system message |
 | `own_session` | Keep tickets in the acting session's own tree, for a place that names the acting agent; `False` by default |
+| `quiet_empty` | Omit rules that found nothing from `Deny.detail` while still naming judge refusals; `False` by default |
 
 ## Read a ticket record
 
@@ -276,8 +277,9 @@ system.
 3. A rule whose condition raises `Undecided` finds nothing, and the next rule runs.
    One whose judge raises `FailedOpen` also lets the next rule run; when no rule holds,
    an unchecked once ticket allows the action and records why.
-4. When no rule holds, deny with `deny` as the message and any judge refusals or
-   undecided reasons as `detail` (empty when every rule found nothing).
+4. When no rule holds, deny with `deny` as the message and a detail such as
+   `verbatim: nothing found; answered: nothing found` (with `quiet_empty=True`,
+   rules that found nothing are omitted and judge refusals are named instead).
 
 `Tickets.check(evt, action=None)` builds the context and runs `decide`, failing
 closed. A store, source, or judge error denies with the detail

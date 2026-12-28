@@ -2463,7 +2463,6 @@ def owner_allows(text: str) -> dict[str, LabelAnswer]:
 
 
 REFUSAL_NOTICE_MAX_BYTES = 160
-UNDECIDED_NOTICE_MAX_BYTES = 200
 
 
 class TestOwnerNamedLifts:
@@ -2790,7 +2789,7 @@ def test_empty_ruling_searches_emit_no_system_message(
     assert "systemMessage" not in envelope
 
 
-def test_kill_judge_refusal_and_undecided_reach_the_user(
+def test_kill_judge_refusals_reach_the_user(
     general_pack: None, fake_table: dict[str, ProcessTable | None], tmp_path: Path
 ) -> None:
     owner_refusal = envelope_of(
@@ -2813,16 +2812,6 @@ def test_kill_judge_refusal_and_undecided_reach_the_user(
         "(stubbed is sure no single item permits exactly this action)"
     )
     assert 0 < len(asked_notice.encode("utf-8")) <= REFUSAL_NOTICE_MAX_BYTES
-
-    unsure = {"permits": LabelAnswer("none", {"none": 0.5, "words:0": 0.5}, 0.5)}
-    asked_undecided = envelope_of(bash("kill 7777", transcript=asked, decide=unsure), tmp_path)
-    assert asked_undecided is not None and (reason(asked_undecided) or "").startswith("BLOCKED: pid 7777")
-    undecided_notice = asked_undecided["systemMessage"]
-    assert undecided_notice == (
-        "sessions.kill.asked: owner-asked: the judge gave no verdict "
-        "(stubbed was not sure whether the 1 item(s) it read permit this action)"
-    )
-    assert 0 < len(undecided_notice.encode("utf-8")) <= UNDECIDED_NOTICE_MAX_BYTES
 
 
 def finished(inp: Input, response: dict[str, Any], tmp_path: Path) -> None:
