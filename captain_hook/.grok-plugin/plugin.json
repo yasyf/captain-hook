@@ -1,0 +1,4 @@
+{
+  "name": "captain-hook",
+  "hooks": "./hooks/grok-hooks.json"
+}

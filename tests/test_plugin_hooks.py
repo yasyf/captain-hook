@@ -7,6 +7,7 @@ from typing import Any
 from captain_hook.types import CLAUDE_EVENTS, Event
 
 PLUGIN_PREFIX = '"${CLAUDE_PLUGIN_ROOT}/bin/hook"'
+GROK_UNSUPPORTED_EVENTS = {Event.PermissionRequest.name, Event.MessageDisplay.name}
 
 
 def load_plugin_hooks() -> dict[str, Any]:
@@ -53,3 +54,16 @@ class TestPluginHooksJson:
         hooks_dir = importlib.resources.files("captain_hook") / "hooks"
         for rel in modules:
             assert (hooks_dir / rel.removeprefix("./")).is_file()
+
+
+class TestGrokPluginHooks:
+    def test_grok_manifest_points_at_the_grok_hooks_file(self) -> None:
+        manifest = json.loads((importlib.resources.files("captain_hook") / ".grok-plugin" / "plugin.json").read_text())
+        assert manifest == {"name": "captain-hook", "hooks": "./hooks/grok-hooks.json"}
+
+    def test_grok_hooks_are_the_plugin_hooks_minus_grok_unsupported_events(self) -> None:
+        resource = importlib.resources.files("captain_hook") / "hooks" / "grok-hooks.json"
+        hooks = load_plugin_hooks()["hooks"]
+        assert json.loads(resource.read_text()) == {
+            "hooks": {name: groups for name, groups in hooks.items() if name not in GROK_UNSUPPORTED_EVENTS}
+        }

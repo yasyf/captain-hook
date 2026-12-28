@@ -43,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Grok CLI loads the plugin's hooks without load errors.** Grok CLI 2.0.25 reads the Claude Code
+  plugin and rejected its `PermissionRequest` and `MessageDisplay` hooks, which Grok does not support,
+  as two load errors on every hook load. The plugin now ships `.grok-plugin/plugin.json`, which only
+  Grok reads, pointing at `hooks/grok-hooks.json`: the same hooks without those two events. Claude Code
+  still reads `hooks/hooks.json` unchanged.
 - **A mandatory hook keeps its 15-second transcript window when a hook beside it finishes first.**
   Mandatory hooks of one event run on a thread pool and share one snapshot client, and
   `foreground_at_least` put back the deadline it saw on entry. A hook that finished first restored
