@@ -924,6 +924,93 @@ def test_codex_hook_with_an_event_window_reads_the_whole_root_transcript(tmp_pat
         fixture.close()
 
 
+def test_dispatch_v1_reads_grok_transcript_and_ticket_evidence_without_tail_error(tmp_path):
+    from types import SimpleNamespace
+
+    from captain_hook.app import current_state
+    from captain_hook.snapshots.client import CURRENT_CLIENT, HOOK_TAIL_BYTES
+    from captain_hook.testing.snapshots import FixtureOwner
+    from captain_hook.tickets.context import TranscriptSources
+    from captain_hook.worker.runtime import ProductRuntime
+    from captain_hook.worker.service import BACKGROUND_SNAPSHOT_CLIENT
+
+    session_id = "11111111-2222-3333-4444-555555555555"
+    grok = tmp_path / "agent-transcripts" / session_id / f"{session_id}.jsonl"
+    grok.parent.mkdir(parents=True)
+    rows = [
+        {"role": "user", "message": {"content": [{"type": "text", "text": "hello from grok"}]}},
+        {"role": "assistant", "message": {"content": [{"type": "text", "text": "reply from grok"}]}},
+    ]
+    grok.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    sync_seen = []
+    ticket_seen = []
+    async_seen = []
+
+    @on(Event.PostToolUse)
+    def sync_guard(evt):
+        sync_seen.append((evt.ctx.t.user_text, evt.ctx.t.assistant_text(), evt.ctx.t.tail_bytes))
+        ticket_seen.append([item.quote for item in TranscriptSources(evt, ("hello",)).said()])
+
+    @on(Event.PostToolUse, async_=True)
+    def async_orders(evt):
+        async_seen.append([(type(ev).__name__, ev.text) for ev in evt.ctx.t.events])
+
+    fixture = FixtureOwner()
+    acquire_tails = []
+    operations = []
+    exchange = fixture.client._exchange
+
+    def record(wrapper):
+        request = wrapper["request"]
+        operations.append(request["operation"])
+        if request["operation"] == "acquire":
+            acquire_tails.append(request.get("tail_bytes"))
+        return exchange(wrapper)
+
+    fixture.client._exchange = record
+    snapshot = SimpleNamespace(state=current_state(), tools={}, discovery_stdout="", discovery_stderr="")
+    registry = SimpleNamespace(get=lambda *, stale_after=None: snapshot)
+    runtime = ProductRuntime(registry_factory=lambda _: registry, install_writer=False)
+    fg_token = CURRENT_CLIENT.set(fixture.client)
+    bg_token = BACKGROUND_SNAPSHOT_CLIENT.set(fixture.client)
+    try:
+        resp, background = runtime.dispatch_v1(
+            {
+                "v": 1,
+                "type": "tool.after",
+                "id": "v1-grok",
+                "context": {
+                    "harness": "claude-code",
+                    "session_id": session_id,
+                    "cwd": str(tmp_path),
+                    "root": str(tmp_path),
+                    "timestamp_ms": int(time.time() * 1000),
+                    "transcript_path": str(grok),
+                },
+                "tool_name": "Bash",
+                "tool_input": {"command": "pwd"},
+                "is_error": False,
+                "tool_response": "/tmp/demo\n",
+            }
+        )
+        assert resp["type"] == "tool.after.ok", resp
+        assert resp["action"] == "allow", resp
+        assert sync_seen == [("hello from grok", "reply from grok", None)]
+        assert ticket_seen == [["hello from grok"]]
+        assert background is not None
+        background()
+        assert async_seen == [[("UserEvent", "hello from grok"), ("AssistantEvent", "reply from grok")]]
+        assert acquire_tails.count(HOOK_TAIL_BYTES) == 3
+        assert acquire_tails.count(None) >= 3
+        assert "acquire_views" not in operations
+    finally:
+        BACKGROUND_SNAPSHOT_CLIENT.reset(bg_token)
+        CURRENT_CLIENT.reset(fg_token)
+        runtime.close()
+        fixture.close()
+
+
 def test_unknown_hook_provider_is_rejected_before_dispatch(tmp_path):
     from captain_hook.util import reqenv
 
