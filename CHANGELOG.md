@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The steering pack asks for a lasting fix when a correction got a one-off.** At `Stop`, TypeSafe Jev
+  reads what the user said since the agent last ended its turn and everything the agent did about it.
+  When the user corrected how agents or tools behave and the agent only apologized, steered one lane,
+  withdrew a card, or filed a note, the hook asks it to change the skill, prompt, `AGENTS.md` section,
+  hook, or code that produced the behavior, or to hand that change to another agent. It asks once per
+  user message, never on a `Stop` that an earlier hook extended, and counts the user's words when they
+  arrive by Slack DM or quoted in another agent's message.
+
 ### Changed
 
 - **The tickets judge `Decide` runs on TypeSafe Jev alone and fails open when Jev is not sure.**

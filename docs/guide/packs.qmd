@@ -41,7 +41,9 @@ Packs bundle hooks you install once and get everywhere. Exactly two providers ex
 - `fixes` — workarounds for upstream Claude Code issues: auto-approving a teammate's permission
   dialogs and scratch-file writes when the session ran with `--dangerously-skip-permissions`.
 - `steering` — judgment nudges: prefer first-principles fixes over band-aids, don't dismiss a real
-  pre-existing issue, don't swap the requested fix for docs.
+  pre-existing issue, don't swap the requested fix for docs. When you correct how an agent or tool
+  behaves and the turn ends on a one-off, it asks once for a change to the skill, prompt, hook, or
+  code that produced the behavior.
 - `performance` — a subprocess resource monitor, plus one-time warnings on broad `find` and recursive
   `grep` roots, on `git cat-file -e`, and on a `git log` count limit written after `--`. One host
   ticker in `capt-hookd` samples the children of each registered session. When a child runs past `min_runtime_seconds` at sustained CPU or disk pressure, the monitor warns
@@ -127,7 +129,7 @@ uvx capt-hook pack list
   builtin:graphite                   builtin  1 hooks
   builtin:performance                builtin  3 hooks
   builtin:python                     builtin  3 hooks
-  builtin:steering                   builtin  3 hooks
+  builtin:steering                   builtin  4 hooks
   plugin:cc-context@cc-context       plugin   32 hooks
   # ...plus a row per pack your other enabled plugins ship
 ```
