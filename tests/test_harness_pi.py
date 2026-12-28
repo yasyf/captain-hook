@@ -34,6 +34,7 @@ from captain_hook import (
     on,
 )
 from captain_hook.app import current_state, reset
+from captain_hook.builtin_packs.general.hooks.plans import DirectsReplanning, NoPlanApproval
 from captain_hook.cli import reconcile_pack_tools
 from captain_hook.conditions import AllEditsUnder, check_condition
 from captain_hook.dispatch import denies
@@ -588,6 +589,16 @@ class TestPiTranscriptConditions:
         assert len(session.turns) == 3
         assert any(f.path == "PLAN.md" for f in session.predicate_inputs.files("Read"))
         assert any("STEERED_OK" in str(cmd) for cmd in session.predicate_inputs.command_lines)
+
+    def test_replanning_gate_stands_down_without_plan_mode(self, tmp_path: Path) -> None:
+        path = write_pi_entries(
+            tmp_path / "session.jsonl", str(tmp_path), [pi_user("u-1", None, "Stop all work until we agree on a plan.")]
+        )
+        raw = {"tool_name": "Edit", "tool_input": {"file_path": "/x/src/main.py"}}
+        evt = PreToolUseEvent(_raw=raw, ctx=build_context(transcript=load_pi_transcript(path)))
+        with reqenv.use_request(overrides({"CAPT_HOOK_PROVIDER": "pi"})):
+            assert check_condition(DirectsReplanning(), evt) is True
+            assert check_condition(NoPlanApproval(), evt) is True
 
 
 def write_pi_entries(path: Path, cwd: str, entries: list[dict[str, Any]], *, session_id: str = "pi-wait-1") -> Path:

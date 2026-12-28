@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from captain_hook import (
     Allow,
     BaseHookEvent,
@@ -22,6 +20,7 @@ from captain_hook import (
 )
 from captain_hook.signals.nlp import dep_related, find_lemma_matches, parse, scan_text, verb_candidates
 from captain_hook.turn import typed_words
+from captain_hook.util import reqenv
 
 ENTER_PLAN_MODE = Clause(
     noun=Phrase("mode", "planning"),
@@ -32,6 +31,7 @@ STOP_WORK = (
     Clause(noun=Phrase("work"), verb=Phrase("do"), negated=True),
     Clause(noun=Phrase("work"), verb=Phrase("stop", "halt", "pause")),
 )
+REPLAN = [T.user("Stop all work until we agree on a plan.")]
 ORCA_WORKER_BRIEF = (
     "Please carry out this task from my Orca coordinator by following the brief I pasted below.\n\n"
     '<pasted_content id="p1">\n'
@@ -80,12 +80,11 @@ class DirectsReplanning(CustomCondition):
         return directs_replanning(evt.ctx.turn.user_text)
 
 
-@dataclass(frozen=True, slots=True)
-class ToolDisallowed(CustomCondition):
-    name: str
-
+class NoPlanApproval(CustomCondition):
     def check(self, evt: BaseHookEvent) -> bool:
-        return self.name in evt.disallowed_tools
+        from captain_hook.harness.registry import current_provider
+
+        return reqenv.is_headless() or current_provider() == "pi" or "ExitPlanMode" in evt.disallowed_tools
 
 
 hook(
@@ -129,7 +128,7 @@ hook(
         FromSubagent(),
         InPlanMode(),
         UsedTool("ExitPlanMode"),
-        ToolDisallowed("ExitPlanMode"),
+        NoPlanApproval(),
         FilePath("**/plans/*.md", project_only=False),
     ],
     message=(
@@ -144,12 +143,8 @@ hook(
             content="x = 1",
             transcript=[T.user("Re-enter plan mode, don't do any more work.")],
         ): Warn(pattern="plan mode"),
-        Input(
-            tool="Write",
-            file="/x/src/main.py",
-            content="x = 1",
-            transcript=[T.user("Stop all work until we agree on a plan.")],
-        ): Warn(),
+        Input(tool="Write", file="/x/src/main.py", content="x = 1", transcript=REPLAN): Warn(),
+        Input(tool="Write", file="/x/a.py", env={"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}, transcript=REPLAN): Allow(),
         Input(
             tool="Edit",
             file="/x/src/main.py",
