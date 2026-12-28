@@ -33,8 +33,6 @@ PACKS_ENV = "CAPT_HOOK_PACKS"
 HOOK_COMMAND = re.compile(r'\b(?:capt-hookd?|hook)"? run\b')
 SCOPE_PRECEDENCE = ("local", "project", "user")
 GIT_SCHEMES = ("https://", "http://", "ssh://", "git://")
-PLUGIN_MANIFEST = Path(".claude-plugin") / "plugin.json"
-MANIFESTS = (PLUGIN_MANIFEST, Path("package.json"))
 MANAGED_SETTINGS_DIRS = (
     Path("/Library/Application Support/ClaudeCode"),
     Path("/etc/claude-code"),
@@ -237,7 +235,7 @@ def plugin_roots(directory: Path) -> tuple[Path, ...]:
         and isinstance(source := entry.get("source"), str)
         and source
         and (resolved := (directory / source).resolve()).is_dir()
-    ) or (directory,)
+    )
 
 
 def pi_enabled_plugins(root: Path) -> tuple[EnabledPlugin, ...]:
@@ -245,7 +243,8 @@ def pi_enabled_plugins(root: Path) -> tuple[EnabledPlugin, ...]:
     for settings_path, (scope, project_path) in zip(
         pi_settings_stack(root), (("user", None), ("project", str(root))), strict=True
     ):
-        if (data := read_json(settings_path)) is None:
+        data = read_json(settings_path)
+        if not isinstance(data, dict):
             continue
         candidates = (
             resolved
@@ -292,8 +291,11 @@ def plugin_repository(plugin: EnabledPlugin) -> str | None:
     manifest is fail-soft — a missing repository just leaves a misfire repo-local.
     """
     root = Path(plugin.root)
-    for manifest in MANIFESTS:
-        match read_json(root / manifest, {}).get("repository"):
+    if (data := read_json(root / ".claude-plugin" / "plugin.json")) is not None:
+        if isinstance(repo := data.get("repository"), str) and repo:
+            return repo
+    if (pkg := read_json(root / "package.json")) is not None:
+        match pkg.get("repository"):
             case str(repo) if repo:
                 return repo.removeprefix("git+")
             case {"url": str(url)} if url:
@@ -340,8 +342,8 @@ def plugin_id_name(plugin_id: str) -> str:
 
 
 def plugin_name(root: Path) -> str:
-    for manifest in MANIFESTS:
-        if isinstance(name := read_json(root / manifest, {}).get("name"), str) and name:
+    for manifest in (root / ".claude-plugin" / "plugin.json", root / "package.json"):
+        if (data := read_json(manifest)) is not None and isinstance(name := data.get("name"), str) and name:
             return name
     return root.name
 
@@ -379,7 +381,7 @@ def resolve_session_packs(root: Path, selection: tuple[str, ...]) -> list[manage
     for entry in selection:
         if (plugin := enabled.get(entry)) is None:
             directory = Path(entry)
-            has_manifest = (directory / PLUGIN_MANIFEST).is_file()
+            has_manifest = (directory / ".claude-plugin" / "plugin.json").is_file()
             has_pack = (directory / manager.PLUGIN_PACK_DIRNAME).is_dir()
             if not directory.is_absolute() or not (has_manifest or has_pack):
                 raise manager.PackError(

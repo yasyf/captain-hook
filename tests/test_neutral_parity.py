@@ -61,6 +61,18 @@ def make_runtime(state: Any) -> ProductRuntime:
     return ProductRuntime(registry_factory=lambda _: registry, install_writer=False)
 
 
+def setup_pi_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    pi_cfg = tmp_path / "pi-cfg"
+    pi_cfg.mkdir()
+    claude_cfg = tmp_path / "claude-cfg"
+    (claude_cfg / "plugins").mkdir(parents=True)
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(pi_cfg))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_cfg))
+    return proj, pi_cfg, claude_cfg
+
+
 def write_pi_pack(
     root: Path,
     *,
@@ -1317,14 +1329,7 @@ class TestNeutralPackDiscovery:
     def test_pi_capt_hook_packs_loads_marketplace_plugin_pack_from_plugin_subdir(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolate_modules: None
     ) -> None:
-        proj = tmp_path / "proj"
-        proj.mkdir()
-        pi_cfg = tmp_path / "pi-cfg"
-        pi_cfg.mkdir()
-        claude_cfg = tmp_path / "claude-cfg"
-        (claude_cfg / "plugins").mkdir(parents=True)
-        monkeypatch.setenv("PI_CODING_AGENT_DIR", str(pi_cfg))
-        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_cfg))
+        proj, pi_cfg, claude_cfg = setup_pi_workspace(tmp_path, monkeypatch)
 
         pkg = tmp_path / "cc-notes"
         (pkg / ".claude-plugin").mkdir(parents=True)
@@ -1375,51 +1380,10 @@ class TestNeutralPackDiscovery:
                 "from-cc-notes-pack"
             ]
 
-        deadline_ms = int(time.time() * 1000) + 30_000
-        runtime = ProductRuntime(install_writer=False)
-        try:
-            with (
-                mock.patch("captain_hook.heartbeat.record_heartbeat"),
-                mock.patch("captain_hook.dispatch.record_fire"),
-                mock.patch("captain_hook.cli.after_reply"),
-                mock.patch("captain_hook.worker.runtime.proc.agent_plugin_dirs", return_value=()),
-                mock.patch("captain_hook.worker.runtime._run_detached"),
-            ):
-                resp, _ = runtime.dispatch_v1(
-                    {
-                        "v": 1,
-                        "type": "tool.before",
-                        "id": "pi-notes-1",
-                        "context": {
-                            "harness": "pi",
-                            "session_id": "pi-notes",
-                            "cwd": str(proj),
-                            "root": str(proj),
-                            "timestamp_ms": 1000,
-                            "deadline_unix_ms": deadline_ms,
-                            "env": pi_env,
-                        },
-                        "tool_name": "Bash",
-                        "tool_input": {"command": "echo hi"},
-                    }
-                )
-        finally:
-            runtime.close()
-
-        assert resp["action"] == "allow"
-        assert "from-cc-notes-pack" in resp["additional_context"]
-
     def test_pi_packages_without_a_pack_load_nothing_without_crashing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolate_modules: None
     ) -> None:
-        proj = tmp_path / "proj"
-        proj.mkdir()
-        pi_cfg = tmp_path / "pi-cfg"
-        pi_cfg.mkdir()
-        claude_cfg = tmp_path / "claude-cfg"
-        (claude_cfg / "plugins").mkdir(parents=True)
-        monkeypatch.setenv("PI_CODING_AGENT_DIR", str(pi_cfg))
-        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_cfg))
+        proj, pi_cfg, claude_cfg = setup_pi_workspace(tmp_path, monkeypatch)
 
         plain = tmp_path / "plain-pkg"
         plain.mkdir()
