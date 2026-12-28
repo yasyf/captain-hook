@@ -1313,3 +1313,152 @@ class TestNeutralPackDiscovery:
         (proj / ".claude" / "hooks" / "pi_extra.py").write_text("", encoding="utf-8")
         with reqenv.use_request(pi_req):
             assert Fingerprint.compute(CliState(root=proj, plugin_dirs=()), fresh=True) != fp_before
+
+    def test_pi_capt_hook_packs_loads_marketplace_plugin_pack_from_plugin_subdir(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolate_modules: None
+    ) -> None:
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        pi_cfg = tmp_path / "pi-cfg"
+        pi_cfg.mkdir()
+        claude_cfg = tmp_path / "claude-cfg"
+        (claude_cfg / "plugins").mkdir(parents=True)
+        monkeypatch.setenv("PI_CODING_AGENT_DIR", str(pi_cfg))
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_cfg))
+
+        pkg = tmp_path / "cc-notes"
+        (pkg / ".claude-plugin").mkdir(parents=True)
+        (pkg / ".claude-plugin" / "marketplace.json").write_text(
+            json.dumps(
+                {
+                    "name": "cc-notes",
+                    "plugins": [{"name": "cc-notes", "source": "./plugin"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        (pkg / "package.json").write_text(
+            json.dumps({"name": "cc-notes", "keywords": ["pi-package"], "pi": {"skills": ["./plugin/skills"]}}),
+            encoding="utf-8",
+        )
+        plugin_dir = write_pi_pack(
+            pkg / "plugin",
+            name="cc-notes",
+            repository="https://github.com/example/cc-notes",
+            hook_message="from-cc-notes-pack",
+            with_claude_manifest=True,
+        )
+        (plugin_dir / "package.json").unlink()
+        (pi_cfg / "settings.json").write_text(json.dumps({"packages": [str(pkg)]}), encoding="utf-8")
+
+        pi_env = {
+            "CAPT_HOOK_PROVIDER": "pi",
+            "CAPT_HOOK_PACKS": "cc-notes@pi",
+            "PI_CODING_AGENT_DIR": str(pi_cfg),
+            "CLAUDE_CONFIG_DIR": str(claude_cfg),
+            "CAPTAIN_HOOK_STATE_DIR": str(tmp_path / "state"),
+            "HOME": str(tmp_path),
+        }
+        pi_req = reqenv.RequestOverrides(env=pi_env, cwd=str(proj), client_ppid=0, session_id="pi-notes")
+        with reqenv.use_request(pi_req):
+            assert plugins.session_packs() == ("cc-notes@pi",)
+            (rp,) = plugins.resolve_session_packs(proj, ("cc-notes@pi",))
+            assert isinstance(rp.entry, manager.PluginPack)
+            assert rp.pack_id == "plugin:cc-notes@pi"
+            assert rp.entry.root == str(plugin_dir.resolve())
+            assert rp.entry.repository == "https://github.com/example/cc-notes"
+            assert rp.path == (plugin_dir / manager.PLUGIN_PACK_DIRNAME / manager.HOOKS_DIRNAME).resolve()
+
+            packs = CliState(root=proj, packs=plugins.session_packs(), plugin_dirs=()).discover()
+            assert [pack.pack_id for pack in packs] == ["builtin:general", "plugin:cc-notes@pi"]
+            assert [h.spec.message for h in current_state().hooks if h.pack_name == "cc-notes@pi"] == [
+                "from-cc-notes-pack"
+            ]
+
+        deadline_ms = int(time.time() * 1000) + 30_000
+        runtime = ProductRuntime(install_writer=False)
+        try:
+            with (
+                mock.patch("captain_hook.heartbeat.record_heartbeat"),
+                mock.patch("captain_hook.dispatch.record_fire"),
+                mock.patch("captain_hook.cli.after_reply"),
+                mock.patch("captain_hook.worker.runtime.proc.agent_plugin_dirs", return_value=()),
+                mock.patch("captain_hook.worker.runtime._run_detached"),
+            ):
+                resp, _ = runtime.dispatch_v1(
+                    {
+                        "v": 1,
+                        "type": "tool.before",
+                        "id": "pi-notes-1",
+                        "context": {
+                            "harness": "pi",
+                            "session_id": "pi-notes",
+                            "cwd": str(proj),
+                            "root": str(proj),
+                            "timestamp_ms": 1000,
+                            "deadline_unix_ms": deadline_ms,
+                            "env": pi_env,
+                        },
+                        "tool_name": "Bash",
+                        "tool_input": {"command": "echo hi"},
+                    }
+                )
+        finally:
+            runtime.close()
+
+        assert resp["action"] == "allow"
+        assert "from-cc-notes-pack" in resp["additional_context"]
+
+    def test_pi_packages_without_a_pack_load_nothing_without_crashing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolate_modules: None
+    ) -> None:
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        pi_cfg = tmp_path / "pi-cfg"
+        pi_cfg.mkdir()
+        claude_cfg = tmp_path / "claude-cfg"
+        (claude_cfg / "plugins").mkdir(parents=True)
+        monkeypatch.setenv("PI_CODING_AGENT_DIR", str(pi_cfg))
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_cfg))
+
+        plain = tmp_path / "plain-pkg"
+        plain.mkdir()
+        (plain / "package.json").write_text(json.dumps({"name": "plain-pkg"}), encoding="utf-8")
+
+        marketplace_pkg = tmp_path / "no-pack-pkg"
+        (marketplace_pkg / ".claude-plugin").mkdir(parents=True)
+        (marketplace_pkg / ".claude-plugin" / "marketplace.json").write_text(
+            json.dumps({"name": "no-pack", "plugins": [{"name": "no-pack", "source": "./plugin"}]}),
+            encoding="utf-8",
+        )
+        (marketplace_pkg / "package.json").write_text(json.dumps({"name": "no-pack"}), encoding="utf-8")
+        (marketplace_pkg / "plugin" / ".claude-plugin").mkdir(parents=True)
+        (marketplace_pkg / "plugin" / ".claude-plugin" / "plugin.json").write_text(
+            json.dumps({"name": "no-pack", "version": "1.0.0"}),
+            encoding="utf-8",
+        )
+
+        (pi_cfg / "settings.json").write_text(
+            json.dumps({"packages": [str(plain), str(marketplace_pkg)]}),
+            encoding="utf-8",
+        )
+
+        pi_req = reqenv.RequestOverrides(
+            env={
+                "CAPT_HOOK_PROVIDER": "pi",
+                "PI_CODING_AGENT_DIR": str(pi_cfg),
+                "CLAUDE_CONFIG_DIR": str(claude_cfg),
+            },
+            cwd=str(proj),
+            client_ppid=0,
+            session_id="pi-no-pack",
+        )
+        with reqenv.use_request(pi_req):
+            found = {p.id: Path(p.root) for p in plugins.enabled_plugins(proj)}
+            assert found == {
+                "no-pack@pi": (marketplace_pkg / "plugin").resolve(),
+                "plain-pkg@pi": plain.resolve(),
+            }
+            assert plugins.resolve_plugin_packs(proj) == []
+            packs = CliState(root=proj, plugin_dirs=()).discover()
+            assert [pack.pack_id for pack in packs] == ["builtin:general"]

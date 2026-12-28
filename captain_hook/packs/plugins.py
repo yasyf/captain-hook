@@ -33,6 +33,8 @@ PACKS_ENV = "CAPT_HOOK_PACKS"
 HOOK_COMMAND = re.compile(r'\b(?:capt-hookd?|hook)"? run\b')
 SCOPE_PRECEDENCE = ("local", "project", "user")
 GIT_SCHEMES = ("https://", "http://", "ssh://", "git://")
+PLUGIN_MANIFEST = Path(".claude-plugin") / "plugin.json"
+MANIFESTS = (PLUGIN_MANIFEST, Path("package.json"))
 MANAGED_SETTINGS_DIRS = (
     Path("/Library/Application Support/ClaudeCode"),
     Path("/etc/claude-code"),
@@ -189,98 +191,78 @@ def claude_enabled_plugins(root: Path) -> tuple[EnabledPlugin, ...]:
 
 
 def parse_npm_package_name(spec: str) -> str | None:
-    if not spec.startswith("npm:"):
-        return None
-    body = spec.removeprefix("npm:").strip()
-    if not body:
+    if not spec.startswith("npm:") or not (body := spec.removeprefix("npm:").strip()):
         return None
     if body.startswith("@"):
         scope_name, sep, rest = body.partition("/")
-        pkg_name = rest.partition("@")[0]
-        return f"{scope_name}/{pkg_name}" if sep and pkg_name else None
+        return f"{scope_name}/{pkg_name}" if sep and (pkg_name := rest.partition("@")[0]) else None
     return body.partition("@")[0] or None
 
 
 def parse_git_package_path(spec: str) -> tuple[str, str] | None:
-    explicit_git = spec.startswith("git:")
+    explicit = spec.startswith("git:")
     raw = spec.removeprefix("git:").strip()
-    if not raw:
-        return None
     if raw.startswith(GIT_SCHEMES):
-        _, _, rest = raw.partition("://")
-        authority, sep, path_part = rest.partition("/")
-        if not sep:
-            return None
+        authority, sep, path_part = raw.partition("://")[2].partition("/")
         host = authority.rpartition("@")[2].partition(":")[0]
-        repo_path = path_part.partition("@")[0]
-    elif "@" in raw and ":" in raw and raw.index("@") < raw.index(":") and "/" not in raw.partition(":")[0]:
-        _, _, after_at = raw.partition("@")
-        host, sep, path_part = after_at.partition(":")
-        if not sep:
-            return None
-        repo_path = path_part.partition("@")[0]
-    elif explicit_git:
+    elif ":" in raw and "@" in (head := raw.partition(":")[0]) and "/" not in head:
+        host, sep, path_part = raw.partition("@")[2].partition(":")
+    elif explicit:
         host, sep, path_part = raw.partition("/")
-        if not sep:
-            return None
-        repo_path = path_part.partition("@")[0]
     else:
         return None
-    cleaned = repo_path.strip("/").removesuffix(".git")
-    return (host, cleaned) if host and cleaned else None
+    cleaned = path_part.partition("@")[0].strip("/").removesuffix(".git")
+    return (host, cleaned) if sep and host and cleaned else None
 
 
-def resolve_pi_package_source(source: str, settings_path: Path, base_dir: Path) -> Path | None:
+def resolve_pi_source(source: str, base_dir: Path, *, allow_remote: bool) -> Path | None:
     stripped = source.strip()
-    if not stripped:
+    if not stripped or (not allow_remote and (stripped[0] in "!-+" or any(ch in stripped for ch in "*?["))):
         return None
     if (npm_name := parse_npm_package_name(stripped)) is not None:
-        return base_dir / "npm" / "node_modules" / npm_name
+        return base_dir / "npm" / "node_modules" / npm_name if allow_remote else None
     if (git_parts := parse_git_package_path(stripped)) is not None:
-        host, repo_path = git_parts
-        return base_dir / "git" / host / repo_path
+        return base_dir / "git" / git_parts[0] / git_parts[1] if allow_remote else None
     candidate = Path(os.path.expanduser(stripped))
-    return candidate if candidate.is_absolute() else settings_path.parent / candidate
+    return candidate if candidate.is_absolute() else base_dir / candidate
 
 
-def resolve_pi_extension_source(entry: str, settings_path: Path) -> Path | None:
-    stripped = entry.strip()
-    if not stripped or stripped[0] in "!-+" or any(ch in stripped for ch in "*?["):
-        return None
-    if parse_npm_package_name(stripped) is not None or parse_git_package_path(stripped) is not None:
-        return None
-    candidate = Path(os.path.expanduser(stripped))
-    return candidate if candidate.is_absolute() else settings_path.parent / candidate
+def plugin_roots(directory: Path) -> tuple[Path, ...]:
+    if not isinstance(entries := read_json(directory / ".claude-plugin" / "marketplace.json", {}).get("plugins"), list):
+        return (directory,)
+    return tuple(
+        resolved
+        for entry in entries
+        if isinstance(entry, dict)
+        and isinstance(source := entry.get("source"), str)
+        and source
+        and (resolved := (directory / source).resolve()).is_dir()
+    ) or (directory,)
 
 
 def pi_enabled_plugins(root: Path) -> tuple[EnabledPlugin, ...]:
-    user_dir = resolve_pi_config_dir()
-    project_dir = root / ".pi"
-    layers = (
-        (user_dir / "settings.json", user_dir, "user", None),
-        (project_dir / "settings.json", project_dir, "project", str(root)),
-    )
     by_id: dict[str, EnabledPlugin] = {}
-    for settings_path, base_dir, scope, project_path in layers:
-        data = read_json(settings_path)
-        if not isinstance(data, dict):
+    for settings_path, (scope, project_path) in zip(
+        pi_settings_stack(root), (("user", None), ("project", str(root))), strict=True
+    ):
+        if (data := read_json(settings_path)) is None:
             continue
-        candidates: list[Path] = []
-        if isinstance(packages := data.get("packages"), list):
-            for entry in packages:
-                source = entry if isinstance(entry, str) else entry.get("source") if isinstance(entry, dict) else None
-                if isinstance(source, str) and (resolved := resolve_pi_package_source(source, settings_path, base_dir)):
-                    candidates.append(resolved)
-        if isinstance(extensions := data.get("extensions"), list):
-            for entry in extensions:
-                if isinstance(entry, str) and (resolved := resolve_pi_extension_source(entry, settings_path)):
-                    candidates.append(resolved)
-        for candidate in candidates:
-            if not candidate.is_dir():
-                continue
-            directory = candidate.resolve()
-            pid = f"{plugin_name(directory)}@pi"
-            by_id[pid] = EnabledPlugin(id=pid, root=str(directory), scope=scope, project_path=project_path)
+        candidates = (
+            resolved
+            for key, allow_remote in (("packages", True), ("extensions", False))
+            if isinstance(items := data.get(key), list)
+            for entry in items
+            if isinstance(source := entry.get("source") if allow_remote and isinstance(entry, dict) else entry, str)
+            and (resolved := resolve_pi_source(source, settings_path.parent, allow_remote=allow_remote))
+            and resolved.is_dir()
+        )
+        by_id |= {
+            (pid := f"{plugin_name(directory)}@pi"): EnabledPlugin(
+                id=pid, root=str(directory), scope=scope, project_path=project_path
+            )
+            for candidate in candidates
+            for directory in plugin_roots(candidate.resolve())
+        }
     return tuple(by_id[pid] for pid in sorted(by_id))
 
 
@@ -310,11 +292,8 @@ def plugin_repository(plugin: EnabledPlugin) -> str | None:
     manifest is fail-soft — a missing repository just leaves a misfire repo-local.
     """
     root = Path(plugin.root)
-    if (data := read_json(root / ".claude-plugin" / "plugin.json")) is not None:
-        if isinstance(repo := data.get("repository"), str) and repo:
-            return repo
-    if (pkg := read_json(root / "package.json")) is not None:
-        match pkg.get("repository"):
+    for manifest in MANIFESTS:
+        match read_json(root / manifest, {}).get("repository"):
             case str(repo) if repo:
                 return repo.removeprefix("git+")
             case {"url": str(url)} if url:
@@ -361,8 +340,8 @@ def plugin_id_name(plugin_id: str) -> str:
 
 
 def plugin_name(root: Path) -> str:
-    for manifest in (root / ".claude-plugin" / "plugin.json", root / "package.json"):
-        if (data := read_json(manifest)) is not None and isinstance(name := data.get("name"), str) and name:
+    for manifest in MANIFESTS:
+        if isinstance(name := read_json(root / manifest, {}).get("name"), str) and name:
             return name
     return root.name
 
@@ -400,7 +379,7 @@ def resolve_session_packs(root: Path, selection: tuple[str, ...]) -> list[manage
     for entry in selection:
         if (plugin := enabled.get(entry)) is None:
             directory = Path(entry)
-            has_manifest = (directory / ".claude-plugin" / "plugin.json").is_file()
+            has_manifest = (directory / PLUGIN_MANIFEST).is_file()
             has_pack = (directory / manager.PLUGIN_PACK_DIRNAME).is_dir()
             if not directory.is_absolute() or not (has_manifest or has_pack):
                 raise manager.PackError(
