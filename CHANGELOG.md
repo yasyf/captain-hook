@@ -50,6 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The hook that checks orders to other agents finds the user's messages however far back they are.** It
+  read only the last 4 MiB of the transcript, so after a few hours of agent traffic it found no messages
+  and let every order through unjudged. It now reads the transcript backwards until it has the user's last
+  12 messages, counts their Slack DMs, and leaves out notices, messages from other agents, and goal texts.
+  When a session has typed messages and it can read none of them, it logs a warning.
 - **Grok CLI loads the plugin's hooks without load errors.** Grok CLI 2.0.25 reads the Claude Code
   plugin and rejected its `PermissionRequest` and `MessageDisplay` hooks, which Grok does not support,
   as two load errors on every hook load. The plugin now ships `.grok-plugin/plugin.json`, which only

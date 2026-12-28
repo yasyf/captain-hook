@@ -1,18 +1,20 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+import json
+from typing import Literal
 
+from cc_transcript.models import AssistantEvent, AttachmentEvent, QueuedCommand, UserEvent
 from cc_transcript.render import clip
+from loguru import logger
 from pydantic import BaseModel
 
 from captain_hook import Allow, BaseHookEvent, Event, FromSubagent, HookResult, Input, T, Tool, Warn, on
 from captain_hook.conditions import Headless
 from captain_hook.prompt import Prompt
-from captain_hook.tickets.context import TranscriptSources, squeezed
+from captain_hook.tickets.context import squeezed
+from captain_hook.transcripts import prose_newest_first
+from captain_hook.turn import SLACK_CHANNEL_TAG, prompt_origin, typed_words
 from captain_hook.util import reqenv
-
-if TYPE_CHECKING:
-    from captain_hook.tickets.records import Evidence
 
 CCI_POST = "mcp__plugin_cc-inbox_cci__post"
 HAND_OFFS = Tool("Agent", "Task", "SendMessage", "mcp__ccu__steer", "mcp__ccu__ask", "mcp__ccu__task", CCI_POST)
@@ -21,7 +23,7 @@ ADDRESS_FIELDS = ("to", "lane", "ask", "name", "subagent_type")
 ORDER_CHARS = 8000
 MESSAGES = 12
 MESSAGE_CHARS = 1500
-WINDOW = 3000
+ANSWERED_CHARS = 400
 JUDGE_SECONDS = 25
 PAST = {
     "later": "put off by the user",
@@ -125,9 +127,50 @@ def order(evt: BaseHookEvent) -> str:
     return "\n\n".join(sent)
 
 
-def heard(item: Evidence) -> str:
-    said = clip(item.quote, MESSAGE_CHARS)
-    return f"[{item.detail}]\n{said}" if item.detail else said
+def prompted(event: UserEvent | AttachmentEvent) -> tuple[str, str | None]:
+    match event:
+        case UserEvent():
+            return event.text, event.prompt_source
+        case AttachmentEvent(detail=QueuedCommand(prompt=prompt, origin=origin)):
+            return prompt or "", "queued" if origin == "human" else None
+        case _:
+            return "", None
+
+
+def words_of(event: UserEvent | AttachmentEvent) -> str:
+    text, _ = prompted(event)
+    match prompt_origin(event):
+        case "typed" | "queued":
+            return typed_words(text).strip()
+        case "slack_dm" if tag := SLACK_CHANNEL_TAG.match(text):
+            return json.loads(tag["body"])["text"].strip()
+        case _:
+            return ""
+
+
+def user_messages(evt: BaseHookEvent) -> list[str]:
+    found: list[str] = []
+    waiting = ""
+    unread = False
+    for event in prose_newest_first(evt):
+        match event:
+            case AssistantEvent() if waiting and event.text.strip():
+                answered = event.text.strip()[-ANSWERED_CHARS:]
+                found.append(f"[the agent's message it answers ends: {answered}]\n{waiting}")
+                waiting = ""
+            case UserEvent() | AttachmentEvent():
+                if words := words_of(event):
+                    found += [waiting] if waiting else []
+                    waiting = clip(words, MESSAGE_CHARS)
+                unread = unread or prompted(event)[1] in ("typed", "queued")
+            case _:
+                pass
+        if len(found) == MESSAGES:
+            return found[::-1]
+    found += [waiting] if waiting else []
+    if unread and not found:
+        logger.warning("order_past_the_users_words read none of the messages the user typed; the order goes unjudged")
+    return found[::-1]
 
 
 IMPORTER_FIRST = "finish the csv importer, the report redesign waits until thats done"
@@ -235,10 +278,10 @@ def reading(*things: tuple[str, str], later: str = "") -> dict[str, object]:
 def order_past_the_users_words(evt: BaseHookEvent) -> HookResult | None:
     from spawnllm import ClaudeCliBackend
 
-    if not (sent := order(evt)) or not (said := TranscriptSources(evt, (), WINDOW).said()):
+    if not (sent := order(evt)) or not (said := user_messages(evt)):
         return None
     prompt = Prompt().system(PROMPT)
-    prompt = prompt.context("user_messages", "\n\n".join(map(heard, said[-MESSAGES:])))
+    prompt = prompt.context("user_messages", "\n\n".join(said))
     with reqenv.deadline_in(JUDGE_SECONDS):
         reading = evt.ctx.call_llm(
             prompt.context("order", clip(sent, ORDER_CHARS)),
