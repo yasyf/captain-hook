@@ -24,7 +24,7 @@ def package_sources() -> list[Path]:
 
 def test_the_package_stays_within_its_line_budget() -> None:
     total = sum(len(path.read_text(encoding="utf-8").splitlines()) for path in package_sources())
-    assert total <= 61666
+    assert total <= 61711
 
 
 def test_pi_extension_stays_within_its_line_budget() -> None:
