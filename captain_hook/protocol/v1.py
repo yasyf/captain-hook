@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import json
-import os
 import time
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from captain_hook.types import Action, Event, HookResult
 
@@ -14,16 +12,8 @@ if TYPE_CHECKING:
     from captain_hook.worker.protocol import GuardCompletion
 
 PROTOCOL_VERSION = 1
-MAX_EVENT_REQUEST_BYTES = 32 * 1024 * 1024
-MAX_EVENT_RESPONSE_BYTES = 1 * 1024 * 1024
-MAX_CONTROL_FRAME_BYTES = 64 * 1024
-MAX_UDS_PATH_BYTES = 103
-DEFAULT_TIMEOUT_MS = 30_000
 
 EVENT_TIMEOUT_MS: dict[str, int] = {
-    "hello": 5_000,
-    "health.ping": 5_000,
-    "tools.list": 5_000,
     "session.start": 10_000,
     "prompt.submit": 10_000,
     "tool.after": 10_000,
@@ -35,51 +25,7 @@ EVENT_TIMEOUT_MS: dict[str, int] = {
     "turn.stop": 30_000,
     "compact.before": 30_000,
     "permission.request": 300_000,
-    "message.deliver": 10_000,
-    "tools.call": 120_000,
 }
-
-
-def default_timeout_ms(msg_type: str) -> int:
-    return EVENT_TIMEOUT_MS.get(msg_type, DEFAULT_TIMEOUT_MS)
-
-
-def resolve_deadline_unix_ms(
-    msg_type: str,
-    deadline_unix_ms: int | None,
-    *,
-    now_ms: int | None = None,
-) -> int:
-    if deadline_unix_ms and deadline_unix_ms > 0:
-        return int(deadline_unix_ms)
-    base_ms = int(time.time() * 1000) if now_ms is None else now_ms
-    return base_ms + default_timeout_ms(msg_type)
-
-WORKER_NAME = "capt-hook-worker"
-WORKER_ROLE = "event_worker"
-WORKER_CAPABILITIES: tuple[str, ...] = (
-    "events.permission_request",
-    "events.subagent",
-    "events.notification",
-)
-
-type HarnessName = Literal["pi", "claude-code", "cursor-ide", "cursor-cloud", "cursor-cli", "codex"]
-
-type ErrorCode = Literal[
-    "unsupported_version",
-    "invalid_json",
-    "invalid_request",
-    "frame_too_large",
-    "unknown_type",
-    "unknown_tool",
-    "timeout",
-    "cancelled",
-    "session_mismatch",
-    "session_closing",
-    "delivery_failed",
-    "overloaded",
-    "internal_error",
-]
 
 HARNESS_NAMES: frozenset[str] = frozenset({"pi", "claude-code", "cursor-ide", "cursor-cloud", "cursor-cli", "codex"})
 
@@ -130,7 +76,6 @@ EVENT_TO_V1_TYPE: dict[Event, str] = {
 }
 
 V1_EVENT_TYPES: frozenset[str] = frozenset(V1_EVENT_MAP)
-V1_CONTROL_TYPES: frozenset[str] = frozenset({"hello", "health.ping"})
 V1_SUPPORTED_EVENTS: Event = (
     Event.SessionStart
     | Event.SessionEnd
@@ -146,36 +91,39 @@ V1_SUPPORTED_EVENTS: Event = (
     | Event.Notification
 )
 
+type HarnessName = Literal["pi", "claude-code", "cursor-ide", "cursor-cloud", "cursor-cli", "codex"]
 
-class ProtocolError(Exception):
-    """Structured Protocol v1 framing or validation failure."""
+type ErrorCode = Literal[
+    "unsupported_version",
+    "invalid_json",
+    "invalid_request",
+    "frame_too_large",
+    "unknown_type",
+    "unknown_tool",
+    "timeout",
+    "cancelled",
+    "session_mismatch",
+    "session_closing",
+    "delivery_failed",
+    "overloaded",
+    "internal_error",
+]
 
-    def __init__(
-        self,
-        code: ErrorCode,
-        message: str,
-        *,
-        request_id: str | None = None,
-        retryable: bool = False,
-        details: dict[str, Any] | None = None,
-        close_connection: bool = False,
-    ) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.request_id = request_id
-        self.retryable = retryable
-        self.details = details
-        self.close_connection = close_connection
 
-    def to_frame(self) -> dict[str, Any]:
-        return build_error(
-            self.code,
-            self.message,
-            request_id=self.request_id,
-            retryable=self.retryable,
-            details=self.details,
-        )
+def default_timeout_ms(msg_type: str) -> int:
+    return EVENT_TIMEOUT_MS.get(msg_type, 30_000)
+
+
+def resolve_deadline_unix_ms(
+    msg_type: str,
+    deadline_unix_ms: int | None,
+    *,
+    now_ms: int | None = None,
+) -> int:
+    if deadline_unix_ms and deadline_unix_ms > 0:
+        return int(deadline_unix_ms)
+    base_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    return base_ms + default_timeout_ms(msg_type)
 
 
 def is_v1_event(event_type: str) -> bool:
@@ -194,66 +142,6 @@ def resolve_v1_event(msg: Mapping[str, Any]) -> Event:
 
 def _is_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _non_empty_str(value: object) -> bool:
-    return isinstance(value, str) and len(value) > 0
-
-
-def read_ndjson_frame(stream: BinaryIO, *, max_bytes: int = MAX_EVENT_REQUEST_BYTES) -> bytes | None:
-    """Read one LF-delimited UTF-8 NDJSON frame from *stream*, stripping at most one preceding CR."""
-    while True:
-        chunk = stream.readline(max_bytes + 2)
-        if not chunk:
-            return None
-        if chunk.endswith(b"\n"):
-            line = chunk[:-1]
-            if line.endswith(b"\r"):
-                line = line[:-1]
-            if len(line) > max_bytes:
-                raise ProtocolError(
-                    "frame_too_large",
-                    f"frame exceeds maximum size of {max_bytes} bytes",
-                    details={"max_bytes": max_bytes},
-                )
-        elif len(chunk) >= max_bytes + 2:
-            while True:
-                discard = stream.readline(65536)
-                if not discard or discard.endswith(b"\n"):
-                    break
-            raise ProtocolError(
-                "frame_too_large",
-                f"frame exceeds maximum size of {max_bytes} bytes",
-                details={"max_bytes": max_bytes},
-            )
-        else:
-            line = chunk[:-1] if chunk.endswith(b"\r") else chunk
-            if len(line) > max_bytes:
-                raise ProtocolError(
-                    "frame_too_large",
-                    f"frame exceeds maximum size of {max_bytes} bytes",
-                    details={"max_bytes": max_bytes},
-                )
-        if line.strip(b" \t"):
-            return line
-
-
-def write_ndjson_frame(
-    stream: BinaryIO,
-    frame: Mapping[str, Any],
-    *,
-    max_bytes: int = MAX_EVENT_RESPONSE_BYTES,
-) -> None:
-    """Serialize *frame* as compact single-line UTF-8 JSON terminated by ASCII LF."""
-    encoded = json.dumps(frame, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    if len(encoded) > max_bytes:
-        raise ProtocolError(
-            "frame_too_large",
-            f"outgoing frame ({len(encoded)} bytes) exceeds maximum size of {max_bytes} bytes",
-            details={"bytes": len(encoded), "max_bytes": max_bytes},
-        )
-    stream.write(encoded + b"\n")
-    stream.flush()
 
 
 def build_error(
@@ -277,188 +165,6 @@ def build_error(
     if details is not None:
         frame["details"] = details
     return frame
-
-
-def build_hello_ok(
-    request_id: str,
-    *,
-    version: str,
-    pid: int | None = None,
-    max_frame_bytes: int = MAX_EVENT_REQUEST_BYTES,
-    default_timeout_ms: int = DEFAULT_TIMEOUT_MS,
-) -> dict[str, Any]:
-    return {
-        "v": PROTOCOL_VERSION,
-        "type": "hello.ok",
-        "id": request_id,
-        "selected_v": PROTOCOL_VERSION,
-        "server": {
-            "name": WORKER_NAME,
-            "version": version,
-            "pid": os.getpid() if pid is None else pid,
-            "role": WORKER_ROLE,
-        },
-        "capabilities": list(WORKER_CAPABILITIES),
-        "limits": {
-            "max_frame_bytes": max_frame_bytes,
-            "default_timeout_ms": default_timeout_ms,
-        },
-    }
-
-
-def build_health_ok(
-    request_id: str,
-    *,
-    pid: int | None = None,
-    session_id: str | None = None,
-    harness: HarnessName | None = None,
-    idle: bool | None = None,
-    uptime_ms: int | None = None,
-) -> dict[str, Any]:
-    frame: dict[str, Any] = {
-        "v": PROTOCOL_VERSION,
-        "type": "health.ok",
-        "id": request_id,
-        "ok": True,
-        "pid": os.getpid() if pid is None else pid,
-    }
-    if session_id:
-        frame["session_id"] = session_id
-    if harness is not None:
-        frame["harness"] = harness
-    if idle is not None:
-        frame["idle"] = idle
-    if uptime_ms is not None:
-        frame["uptime_ms"] = max(0, int(uptime_ms))
-    return frame
-
-
-def _validate_hello(msg: Mapping[str, Any], req_id: str) -> None:
-    min_v = msg.get("min_v")
-    max_v = msg.get("max_v")
-    if not _is_int(min_v) or not _is_int(max_v) or cast(int, min_v) < 1 or cast(int, max_v) < cast(int, min_v):
-        raise ProtocolError("invalid_request", "hello requires integer min_v >= 1 and max_v >= min_v", request_id=req_id)
-    if cast(int, min_v) > PROTOCOL_VERSION or cast(int, max_v) < PROTOCOL_VERSION:
-        raise ProtocolError(
-            "unsupported_version",
-            f"protocol version range [{min_v}, {max_v}] does not include {PROTOCOL_VERSION}",
-            request_id=req_id,
-            details={"supported_min_v": PROTOCOL_VERSION, "supported_max_v": PROTOCOL_VERSION},
-            close_connection=True,
-        )
-    client = msg.get("client")
-    if not isinstance(client, Mapping):
-        raise ProtocolError("invalid_request", "hello requires client object", request_id=req_id)
-    if not _non_empty_str(client.get("name")) or not _non_empty_str(client.get("version")):
-        raise ProtocolError("invalid_request", "hello.client requires non-empty name and version", request_id=req_id)
-    client_pid = client.get("pid")
-    if not _is_int(client_pid) or cast(int, client_pid) < 1:
-        raise ProtocolError("invalid_request", "hello.client.pid must be an integer >= 1", request_id=req_id)
-    if (harness := client.get("harness")) is not None and harness not in HARNESS_NAMES:
-        raise ProtocolError("invalid_request", f"unknown harness in hello.client: {harness!r}", request_id=req_id)
-
-
-def _validate_context(context: object, req_id: str) -> Mapping[str, Any]:
-    if not isinstance(context, Mapping):
-        raise ProtocolError("invalid_request", "event request requires context object", request_id=req_id)
-    if context.get("harness") not in HARNESS_NAMES:
-        raise ProtocolError("invalid_request", f"invalid context.harness: {context.get('harness')!r}", request_id=req_id)
-    if not _non_empty_str(context.get("session_id")):
-        raise ProtocolError("invalid_request", "context.session_id must be a non-empty string", request_id=req_id)
-    if not _non_empty_str(context.get("cwd")):
-        raise ProtocolError("invalid_request", "context.cwd must be a non-empty string", request_id=req_id)
-    ts = context.get("timestamp_ms")
-    if not _is_int(ts) or cast(int, ts) < 0:
-        raise ProtocolError("invalid_request", "context.timestamp_ms must be a non-negative integer", request_id=req_id)
-    if (env := context.get("env")) is not None:
-        if not isinstance(env, Mapping) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
-            raise ProtocolError("invalid_request", "context.env must map strings to strings", request_id=req_id)
-    if (mandatory := context.get("mandatory")) is not None and not isinstance(mandatory, bool):
-        raise ProtocolError("invalid_request", "context.mandatory must be a boolean", request_id=req_id)
-    return cast(Mapping[str, Any], context)
-
-
-def _validate_event_body(event_type: str, msg: Mapping[str, Any], req_id: str) -> None:
-    match event_type:
-        case "session.start":
-            if not _non_empty_str(msg.get("source")):
-                raise ProtocolError("invalid_request", "session.start requires non-empty source", request_id=req_id)
-        case "session.end":
-            if not _non_empty_str(msg.get("reason")):
-                raise ProtocolError("invalid_request", "session.end requires non-empty reason", request_id=req_id)
-        case "prompt.submit":
-            if not isinstance(msg.get("prompt"), str):
-                raise ProtocolError("invalid_request", "prompt.submit requires string prompt", request_id=req_id)
-        case "tool.before" | "permission.request":
-            if not _non_empty_str(msg.get("tool_name")):
-                raise ProtocolError("invalid_request", f"{event_type} requires non-empty tool_name", request_id=req_id)
-            if not isinstance(msg.get("tool_input"), Mapping):
-                raise ProtocolError("invalid_request", f"{event_type} requires object tool_input", request_id=req_id)
-        case "tool.after":
-            if not _non_empty_str(msg.get("tool_name")):
-                raise ProtocolError("invalid_request", "tool.after requires non-empty tool_name", request_id=req_id)
-            if not isinstance(msg.get("tool_input"), Mapping):
-                raise ProtocolError("invalid_request", "tool.after requires object tool_input", request_id=req_id)
-            if not isinstance(msg.get("is_error"), bool):
-                raise ProtocolError("invalid_request", "tool.after requires boolean is_error", request_id=req_id)
-        case "turn.stop" | "subagent.stop":
-            if not isinstance(msg.get("stop_hook_active"), bool):
-                raise ProtocolError(
-                    "invalid_request", f"{event_type} requires boolean stop_hook_active", request_id=req_id
-                )
-        case "compact.before":
-            if not _non_empty_str(msg.get("trigger")):
-                raise ProtocolError("invalid_request", "compact.before requires non-empty trigger", request_id=req_id)
-        case "subagent.start":
-            if not isinstance(msg.get("subagent_type"), str):
-                raise ProtocolError("invalid_request", "subagent.start requires string subagent_type", request_id=req_id)
-        case "notification":
-            if not isinstance(msg.get("message"), str):
-                raise ProtocolError("invalid_request", "notification requires string message", request_id=req_id)
-
-
-def decode_v1_frame(raw: bytes) -> dict[str, Any]:
-    """Decode and validate one Protocol v1 request or control frame."""
-    try:
-        parsed: object = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
-        raise ProtocolError("invalid_json", f"malformed JSON frame: {exc}") from exc
-    if not isinstance(parsed, dict):
-        raise ProtocolError("invalid_request", "frame must be a JSON object")
-    msg = cast(dict[str, Any], parsed)
-    req_id = raw_id if _non_empty_str(raw_id := msg.get("id")) else None
-    version = msg.get("v")
-    if not _is_int(version):
-        raise ProtocolError("invalid_request", "frame requires integer v", request_id=req_id)
-    if version != PROTOCOL_VERSION:
-        raise ProtocolError(
-            "unsupported_version",
-            f"unsupported protocol version {version}; only v={PROTOCOL_VERSION} is supported",
-            request_id=req_id,
-            details={"supported_min_v": PROTOCOL_VERSION, "supported_max_v": PROTOCOL_VERSION},
-            close_connection=True,
-        )
-    msg_type = msg.get("type")
-    if not _non_empty_str(msg_type):
-        raise ProtocolError("invalid_request", "frame requires non-empty string type", request_id=req_id)
-    if req_id is None:
-        raise ProtocolError("invalid_request", f"{msg_type} requires non-empty string id")
-    if msg_type in V1_CONTROL_TYPES:
-        if len(raw) > MAX_CONTROL_FRAME_BYTES:
-            raise ProtocolError(
-                "frame_too_large",
-                f"control frame exceeds {MAX_CONTROL_FRAME_BYTES} bytes",
-                request_id=req_id,
-                details={"max_bytes": MAX_CONTROL_FRAME_BYTES},
-            )
-        if msg_type == "hello":
-            _validate_hello(msg, req_id)
-        return msg
-    if msg_type in V1_EVENT_TYPES:
-        _validate_context(msg.get("context"), req_id)
-        _validate_event_body(cast(str, msg_type), msg, req_id)
-        return msg
-    raise ProtocolError("unknown_type", f"unknown message type: {msg_type!r}", request_id=req_id)
 
 
 def _content_blocks_to_text(content: object) -> str:

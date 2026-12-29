@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://agent-core.local/protocol/v1/tool.after.ok.schema.json",
+  "$id": "https://captain-hook.local/protocol/v1/tool.after.ok.schema.json",
   "title": "tool.after.ok event response",
   "type": "object",
   "required": [

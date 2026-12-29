@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://agent-core.local/protocol/v1/error.schema.json",
+  "$id": "https://captain-hook.local/protocol/v1/error.schema.json",
   "title": "error response",
   "type": "object",
   "required": [

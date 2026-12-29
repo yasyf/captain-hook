@@ -21,7 +21,7 @@ from captain_hook.harness.codex import CodexAdapter
 from captain_hook.harness.cursor.ide import CursorIdeAdapter
 from captain_hook.loader import discover_pack
 from captain_hook.packs import manager, plugins
-from captain_hook.protocol.v1 import v1_request_to_dsl_raw
+from captain_hook.protocol.v1 import resolve_v1_event, v1_request_to_dsl_raw
 from captain_hook.tickets.context import TranscriptSources, tree_of
 from captain_hook.transcripts import LazyTranscript
 from captain_hook.util import proc, reqenv
@@ -305,21 +305,32 @@ def run_pi(
     context_extra: dict[str, Any] | None = None,
     env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    ctx: dict[str, Any] = {
-        "harness": "pi",
-        "session_id": "parity-sess",
-        "cwd": str(root),
-        "root": str(root),
-        "timestamp_ms": int(time.time() * 1000),
-        **(context_extra or {}),
-    }
-    if env:
-        ctx["env"] = dict(env)
-    msg = {"v": 1, "type": msg_type, "id": f"pi-{msg_type}", "context": ctx, **body}
-    validate_v1(msg)
-    resp, _ = runtime.dispatch_v1(msg)
-    validate_v1(resp)
-    return resp
+    extra = context_extra or {}
+    event = resolve_v1_event({"type": msg_type} | body)
+    payload: dict[str, Any] = (
+        {"session_id": extra.get("session_id", "parity-sess"), "cwd": str(root)}
+        | body
+        | {k: extra[k] for k in ("transcript_path", "agent_id", "agent_type", "permission_mode") if k in extra}
+    )
+    if "subagent_type" in payload and "agent_type" not in payload:
+        payload["agent_type"] = payload.pop("subagent_type")
+    resp, _ = runtime.dispatch(
+        EventRequest(
+            id=1,
+            event=event.name,
+            root=str(extra.get("root", root)),
+            cwd=str(root),
+            env=dict(os.environ) | (env or {}) | {"CAPT_HOOK_PROVIDER": "pi"},
+            payload_raw=json.dumps(payload),
+            client_pid=int(extra.get("client_pid", 0)),
+            client_ppid=int(extra.get("client_ppid", 0)),
+            deadline_unix_ms=int(extra.get("deadline_unix_ms", int(time.time() * 1000) + 30_000)),
+        )
+    )
+    assert resp.status == "ok", resp.stderr
+    parsed = json.loads(resp.stdout)
+    validate_v1(parsed)
+    return parsed
 
 
 class TestClaudeAndPiPackParity:
@@ -1049,23 +1060,28 @@ class TestNeutralPackDiscovery:
                         mandatory=False,
                     )
                 )
-                p1, _ = runtime.dispatch_v1(
-                    {
-                        "v": 1,
-                        "type": "tool.before",
-                        "id": "pi-1",
-                        "context": {
-                            "harness": "pi",
-                            "session_id": "pi-s1",
-                            "cwd": str(proj),
-                            "root": str(proj),
-                            "timestamp_ms": 1000,
-                            "env": base_env,
-                        },
-                        "tool_name": "Bash",
-                        "tool_input": {"command": "echo hi"},
-                    },
+                p1_resp, _ = runtime.dispatch(
+                    EventRequest(
+                        id=10,
+                        event="PreToolUse",
+                        root=str(proj),
+                        cwd=str(proj),
+                        env=base_env | {"CAPT_HOOK_PROVIDER": "pi"},
+                        payload_raw=json.dumps(
+                            {
+                                "session_id": "pi-s1",
+                                "cwd": str(proj),
+                                "tool_name": "Bash",
+                                "tool_input": {"command": "echo hi"},
+                            }
+                        ),
+                        client_pid=0,
+                        client_ppid=0,
+                        deadline_unix_ms=deadline_ms,
+                        mandatory=False,
+                    )
                 )
+                p1 = json.loads(p1_resp.stdout)
                 c2, _ = runtime.dispatch(
                     EventRequest(
                         id=2,
@@ -1117,8 +1133,8 @@ class TestNeutralPackDiscovery:
             pgid=500,
             uid=501,
             started=started,
-            command="python3 -m captain_hook.worker.v1",
-            argv=("python3", "-m", "captain_hook.worker.v1"),
+            command="python3 -m captain_hook.worker",
+            argv=("python3", "-m", "captain_hook.worker"),
         )
         rows = {500: pi_row, 501: worker_row}
 
@@ -1274,24 +1290,31 @@ class TestNeutralPackDiscovery:
                 mock.patch("captain_hook.worker.runtime.proc.agent_plugin_dirs", return_value=()),
                 mock.patch("captain_hook.worker.runtime._run_detached"),
             ):
-                pi_resp, _ = runtime.dispatch_v1(
-                    {
-                        "v": 1,
-                        "type": "tool.before",
-                        "id": "pi-f1-write",
-                        "context": {
-                            "harness": "pi",
-                            "session_id": "pi-f1",
-                            "cwd": str(proj),
-                            "root": str(proj),
-                            "timestamp_ms": 1000,
-                            "deadline_unix_ms": deadline_ms,
-                            "env": pi_env,
-                        },
-                        "tool_name": "Write",
-                        "tool_input": {"file_path": str(proj / "src" / "api" / "users.py"), "content": large_source},
-                    }
+                pi_out, _ = runtime.dispatch(
+                    EventRequest(
+                        id=0,
+                        event="tool_call",
+                        root=str(proj),
+                        cwd=str(proj),
+                        env=pi_env,
+                        payload_raw=json.dumps(
+                            {
+                                "session_id": "pi-f1",
+                                "cwd": str(proj),
+                                "toolCallId": "tc-write",
+                                "toolName": "write",
+                                "input": {
+                                    "path": str(proj / "src" / "api" / "users.py"),
+                                    "content": large_source,
+                                },
+                            }
+                        ),
+                        client_pid=0,
+                        client_ppid=0,
+                        deadline_unix_ms=deadline_ms,
+                    )
                 )
+                pi_resp = json.loads(pi_out.stdout)
                 blocked_out, _ = runtime.dispatch(
                     EventRequest(
                         id=1,

@@ -498,9 +498,8 @@ def test_v1_session_start_block_does_not_inject_additional_context() -> None:
     assert "additional_context" not in resp
 
 
-def test_direct_v1_dispatch_stays_strict_protocol_v1(tmp_path: Path) -> None:
+def test_pi_dispatch_stays_strict_protocol_v1(tmp_path: Path) -> None:
     registry, schemas = _load_v1_schemas()
-    adapter = ClaudeCodeAdapter()
     state = app.State(
         hooks=[
             RegisteredHook(
@@ -528,12 +527,26 @@ def test_direct_v1_dispatch_stays_strict_protocol_v1(tmp_path: Path) -> None:
             patch("captain_hook.worker.runtime.proc.agent_plugin_dirs", return_value=()),
             patch("captain_hook.worker.runtime._run_detached"),
         ):
-            for event in (Event.SessionStart, Event.PreToolUse, Event.PostToolUse):
-                call = adapter.to_v1_request(event.name, _base_payload(event), root=str(tmp_path))
-                v1_resp, _ = runtime.dispatch_v1(
-                    call.request,
-                    env_override={"CAPTAIN_HOOK_STATE_DIR": str(tmp_path), "HOME": str(tmp_path)},
+            for idx, event in enumerate((Event.SessionStart, Event.PreToolUse, Event.PostToolUse), start=1):
+                resp, _ = runtime.dispatch(
+                    EventRequest(
+                        id=idx,
+                        event=event.name,
+                        root=str(tmp_path),
+                        cwd=FIXED_CWD,
+                        env={
+                            "CAPT_HOOK_PROVIDER": "pi",
+                            "CAPTAIN_HOOK_STATE_DIR": str(tmp_path),
+                            "HOME": str(tmp_path),
+                        },
+                        payload_raw=json.dumps(_base_payload(event)),
+                        client_pid=0,
+                        client_ppid=0,
+                        deadline_unix_ms=FUTURE_DEADLINE_MS,
+                    )
                 )
+                assert resp.status == "ok", resp.stderr
+                v1_resp = json.loads(resp.stdout)
                 resp_type = v1_resp["type"]
                 jsonschema.Draft202012Validator(schemas[resp_type], registry=registry).validate(v1_resp)
     finally:

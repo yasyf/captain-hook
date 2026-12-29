@@ -1333,25 +1333,6 @@ def transcripts_warm(session_id: str, root: Path, max_seconds: int) -> None:
 
 
 @cli.command()
-@click.option(
-    "--socket",
-    "socket_path",
-    type=click.Path(dir_okay=False, path_type=Path),
-    default=None,
-    help="Listen on a Unix domain socket instead of NDJSON stdio.",
-)
-def worker(socket_path: Path | None) -> None:
-    """Serve the Protocol v1 neutral event worker over NDJSON stdio or a Unix domain socket."""
-    # TODO: delete once agent-core consumers move to the pi package
-    from captain_hook.worker.v1 import serve_stdio, serve_uds
-
-    if socket_path is not None:
-        serve_uds(socket_path)
-    else:
-        serve_stdio()
-
-
-@cli.command()
 def mcp() -> None:
     """Serve the capt-hook MCP server over stdio, exposing the register_transcript tool."""
     from captain_hook.mcp_server import build_mcp_server
