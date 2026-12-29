@@ -27,41 +27,6 @@ EVENT_TIMEOUT_MS: dict[str, int] = {
     "permission.request": 300_000,
 }
 
-
-def default_timeout_ms(msg_type: str) -> int:
-    return EVENT_TIMEOUT_MS.get(msg_type, 30_000)
-
-
-def resolve_deadline_unix_ms(
-    msg_type: str,
-    deadline_unix_ms: int | None,
-    *,
-    now_ms: int | None = None,
-) -> int:
-    if deadline_unix_ms and deadline_unix_ms > 0:
-        return int(deadline_unix_ms)
-    base_ms = int(time.time() * 1000) if now_ms is None else now_ms
-    return base_ms + default_timeout_ms(msg_type)
-
-
-type HarnessName = Literal["pi", "claude-code", "cursor-ide", "cursor-cloud", "cursor-cli", "codex"]
-
-type ErrorCode = Literal[
-    "unsupported_version",
-    "invalid_json",
-    "invalid_request",
-    "frame_too_large",
-    "unknown_type",
-    "unknown_tool",
-    "timeout",
-    "cancelled",
-    "session_mismatch",
-    "session_closing",
-    "delivery_failed",
-    "overloaded",
-    "internal_error",
-]
-
 HARNESS_NAMES: frozenset[str] = frozenset({"pi", "claude-code", "cursor-ide", "cursor-cloud", "cursor-cli", "codex"})
 
 HARNESS_TO_PROVIDER: dict[str, Provider] = {
@@ -125,6 +90,40 @@ V1_SUPPORTED_EVENTS: Event = (
     | Event.SubagentStop
     | Event.Notification
 )
+
+type HarnessName = Literal["pi", "claude-code", "cursor-ide", "cursor-cloud", "cursor-cli", "codex"]
+
+type ErrorCode = Literal[
+    "unsupported_version",
+    "invalid_json",
+    "invalid_request",
+    "frame_too_large",
+    "unknown_type",
+    "unknown_tool",
+    "timeout",
+    "cancelled",
+    "session_mismatch",
+    "session_closing",
+    "delivery_failed",
+    "overloaded",
+    "internal_error",
+]
+
+
+def default_timeout_ms(msg_type: str) -> int:
+    return EVENT_TIMEOUT_MS.get(msg_type, 30_000)
+
+
+def resolve_deadline_unix_ms(
+    msg_type: str,
+    deadline_unix_ms: int | None,
+    *,
+    now_ms: int | None = None,
+) -> int:
+    if deadline_unix_ms and deadline_unix_ms > 0:
+        return int(deadline_unix_ms)
+    base_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    return base_ms + default_timeout_ms(msg_type)
 
 
 def is_v1_event(event_type: str) -> bool:

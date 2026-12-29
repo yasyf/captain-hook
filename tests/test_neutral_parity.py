@@ -305,34 +305,26 @@ def run_pi(
     context_extra: dict[str, Any] | None = None,
     env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    extra = dict(context_extra or {})
-    event = resolve_v1_event({"type": msg_type, **body})
-    payload: dict[str, Any] = {
-        "session_id": extra.pop("session_id", "parity-sess"),
-        "cwd": str(root),
-        **body,
-    }
+    extra = context_extra or {}
+    event = resolve_v1_event({"type": msg_type} | body)
+    payload: dict[str, Any] = (
+        {"session_id": extra.get("session_id", "parity-sess"), "cwd": str(root)}
+        | body
+        | {k: extra[k] for k in ("transcript_path", "agent_id", "agent_type", "permission_mode") if k in extra}
+    )
     if "subagent_type" in payload and "agent_type" not in payload:
         payload["agent_type"] = payload.pop("subagent_type")
-    for key in ("transcript_path", "agent_id", "agent_type", "permission_mode"):
-        if key in extra:
-            payload[key] = extra.pop(key)
-    req_root = str(extra.pop("root", root))
-    client_pid = int(extra.pop("client_pid", 0))
-    client_ppid = int(extra.pop("client_ppid", 0))
-    deadline_unix_ms = int(extra.pop("deadline_unix_ms", int(time.time() * 1000) + 30_000))
-    req_env = {**os.environ, **(env or {}), "CAPT_HOOK_PROVIDER": "pi"}
     resp, _ = runtime.dispatch(
         EventRequest(
             id=1,
             event=event.name,
-            root=req_root,
+            root=str(extra.get("root", root)),
             cwd=str(root),
-            env=req_env,
+            env=dict(os.environ) | (env or {}) | {"CAPT_HOOK_PROVIDER": "pi"},
             payload_raw=json.dumps(payload),
-            client_pid=client_pid,
-            client_ppid=client_ppid,
-            deadline_unix_ms=deadline_unix_ms,
+            client_pid=int(extra.get("client_pid", 0)),
+            client_ppid=int(extra.get("client_ppid", 0)),
+            deadline_unix_ms=int(extra.get("deadline_unix_ms", int(time.time() * 1000) + 30_000)),
         )
     )
     assert resp.status == "ok", resp.stderr

@@ -49,26 +49,25 @@ class TestProtocolV1Goldens:
     @pytest.mark.parametrize("fixture_path", sorted(FIXTURES_DIR.glob("*.json")), ids=lambda p: p.name)
     def test_all_golden_fixtures_validate_against_v1_schemas(self, fixture_path: Path) -> None:
         data = json.loads(fixture_path.read_text(encoding="utf-8"))
-        kind = data["fixture_kind"]
-        if kind == "frontend_roundtrip":
-            req = data["neutral_request"]
-            validate_v1_message(req)
-            validate_v1_message(data["neutral_response"])
-            event = resolve_v1_event(req)
-            assert isinstance(event, Event)
-            raw = v1_request_to_dsl_raw(req)
-            assert raw["session_id"] == req["context"]["session_id"]
-            assert raw["cwd"] == req["context"]["cwd"]
-        elif kind == "message_stream":
-            for msg in data["messages"]:
-                validate_v1_message(msg)
-                if not msg["type"].endswith(".ok") and msg["type"] != "error":
-                    assert isinstance(resolve_v1_event(msg), Event)
-                    raw = v1_request_to_dsl_raw(msg)
-                    assert raw["session_id"] == msg["context"]["session_id"]
-                    assert raw["cwd"] == msg["context"]["cwd"]
-        else:
-            pytest.fail(f"unexpected fixture_kind: {kind!r}")
+        match data["fixture_kind"]:
+            case "frontend_roundtrip":
+                req = data["neutral_request"]
+                validate_v1_message(req)
+                validate_v1_message(data["neutral_response"])
+                assert isinstance(resolve_v1_event(req), Event)
+                raw = v1_request_to_dsl_raw(req)
+                assert raw["session_id"] == req["context"]["session_id"]
+                assert raw["cwd"] == req["context"]["cwd"]
+            case "message_stream":
+                for msg in data["messages"]:
+                    validate_v1_message(msg)
+                    if not msg["type"].endswith(".ok") and msg["type"] != "error":
+                        assert isinstance(resolve_v1_event(msg), Event)
+                        raw = v1_request_to_dsl_raw(msg)
+                        assert raw["session_id"] == msg["context"]["session_id"]
+                        assert raw["cwd"] == msg["context"]["cwd"]
+            case kind:
+                pytest.fail(f"unexpected fixture_kind: {kind!r}")
 
     @pytest.mark.parametrize(
         "fixture_name",
