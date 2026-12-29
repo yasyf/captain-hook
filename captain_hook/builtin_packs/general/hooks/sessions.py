@@ -235,7 +235,7 @@ ORCA_PAYLOADS = {
 }
 HELP_FLAGS = frozenset({"--help", "-h"})
 ORCA_READ = "Read sessions with `orca terminal list|show|read|wait` and leave ending them to the owner."
-ORCA_STOP_FIX = "End a done lane with `lr gc --done <ctx>`; only its Run's coordinator may worker-stop it."
+ORCA_STOP_FIX = "End a done lane through its Run's coordinator; only that coordinator may worker-stop it."
 ORCA_CLOSE_SCOPES = frozenset({"all", "worktree"})
 CLOSE_FIX = f"Close only an idle terminal this session created, or ask the owner to {LATER_SESSION}."
 CLOSE_ALONE = "Run the close alone on its line, piped at most, for the guard to check who created the terminal."
@@ -1548,7 +1548,7 @@ def orca_vm_run_flag(call: Call) -> str | None:
             command=f"orca orchestration worker-stop --dispatch {STOPPED}",
             commands={**SETTLED_COMMANDS, **inline_dispatch(STOPPED)},
             env={"ORCA_TERMINAL_HANDLE": "term_lane"},
-        ): Block(pattern="End a done lane with `lr gc --done <ctx>`"),
+        ): Block(pattern="End a done lane through its Run's coordinator"),
         settling(
             command=f"orca orchestration worker-stop --dispatch {STOPPED}",
             commands={**SETTLED_COMMANDS, **inline_dispatch(STOPPED)},
@@ -1557,7 +1557,7 @@ def orca_vm_run_flag(call: Call) -> str | None:
         settling(
             command=f"orca orchestration worker-stop --dispatch {STOPPED}",
             commands={**SETTLED_COMMANDS, **inline_dispatch(STOPPED, "run_other")},
-        ): Block(pattern="End a done lane with `lr gc --done <ctx>`"),
+        ): Block(pattern="End a done lane through its Run's coordinator"),
         settling(command=f"orca orchestration worker-stop --dispatch {STOPPED}", commands=SETTLED_COMMANDS): Block(
             pattern="worker-stop ends the worker"
         ),
