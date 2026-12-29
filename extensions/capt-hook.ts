@@ -70,8 +70,7 @@ export function scopedEnv(env: NodeJS.ProcessEnv = process.env): Record<string, 
   for (const [k, v] of Object.entries(env)) {
     if (v !== undefined && SCOPED_ENV_RE.test(k)) out[k] = v;
   }
-  out.CAPT_HOOK_PROVIDER = "pi";
-  return out;
+  return { ...out, CAPT_HOOK_PROVIDER: "pi" };
 }
 
 export function encodePacket(
@@ -300,6 +299,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
   pi.on("session_start", async (event, ctx) => {
     toolNotes.clear();
     pendingMessages.length = 0;
+    process.env.PI_SESSION_ID = ctx.sessionManager.getSessionId();
     const { reply } = await dispatch("session_start", event, ctx);
     if (reply?.env) Object.assign(process.env, reply.env);
     if (reply?.additional_context) pendingMessages.push(reply.additional_context);

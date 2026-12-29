@@ -19,7 +19,9 @@ if TYPE_CHECKING:
     from captain_hook.util.proc import ProcessRow
 
 SESSION_ENV_VARS: dict[Provider, str] = {"claude": "CLAUDE_CODE_SESSION_ID", "pi": "PI_SESSION_ID"}
-SESSION_ENV_RE = re.compile(rf"(?<!\S)(?:{'|'.join(SESSION_ENV_VARS.values())})=(\S*)")
+SESSION_ENV_RES: dict[str, re.Pattern[str]] = {
+    var: re.compile(rf"(?<!\S){var}=(\S*)") for var in SESSION_ENV_VARS.values()
+}
 
 
 @dataclass(slots=True)
@@ -265,7 +267,7 @@ def session_env_var(active_provider: Provider | None = None) -> str:
 
 
 def session_env_ids(environment: str) -> set[str]:
-    return set(SESSION_ENV_RE.findall(environment))
+    return set(SESSION_ENV_RES[session_env_var()].findall(environment))
 
 
 def env_map() -> Mapping[str, str]:
