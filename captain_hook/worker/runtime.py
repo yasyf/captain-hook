@@ -205,71 +205,6 @@ class ProductRuntime:
         except KeyError:
             return False
 
-    def guarded_v1(self, msg: Mapping[str, Any]) -> bool:
-        """Whether a Protocol v1 request takes the reserved mandatory lane."""
-        ctx = msg.get("context")
-        if isinstance(ctx, Mapping) and ctx.get("mandatory") is True:
-            return True
-        if not isinstance(ctx, Mapping):
-            return False
-        root = str(ctx.get("root") or ctx.get("cwd") or "")
-        scope = "pi" if ctx.get("harness") == "pi" else "claude"
-        guarded = self._guarded_events.get((root, scope), frozenset())
-        if not guarded:
-            return False
-        try:
-            return resolve_v1_event(msg).name in guarded
-        except KeyError:
-            return False
-
-    def dispatch_v1(
-        self,
-        msg: Mapping[str, Any],
-        *,
-        env_override: dict[str, str] | None = None,
-        abandon: threading.Event | None = None,
-        ephemeral_session: bool = False,
-        session_env: Mapping[str, str] | None = None,
-        received: float | None = None,
-        discovery_stdout: list[str] | None = None,
-    ) -> tuple[dict[str, Any], Background | None]:
-        """Dispatch one validated Protocol v1 neutral event request and return its ``<event>.ok`` or ``error`` frame."""
-        started = time.perf_counter()
-        arrival = started if received is None else received
-        req_type = str(msg["type"])
-        req_id = str(msg["id"])
-        ctx = cast(Mapping[str, Any], msg["context"])
-        root = str(ctx.get("root") or ctx["cwd"])
-        abandoned: list[str] = []
-        warmups: list[str] = []
-        with collect_dispatch(req_type, req_id) as metrics:
-            try:
-                outcome, background = self._respond_neutral(
-                    msg,
-                    started=started,
-                    env_override=env_override,
-                    abandon=abandon,
-                    ephemeral_session=ephemeral_session,
-                    session_env=session_env,
-                    abandoned=abandoned,
-                    warmups=warmups,
-                    discovery_stdout=discovery_stdout,
-                )
-                return encode_v1_outcome(outcome), background
-            finally:
-                finished = time.perf_counter()
-                elapsed_ms = (finished - started) * 1000
-                logger.bind(
-                    event=req_type,
-                    root=root,
-                    client_pid=int(ctx.get("client_pid") or 0),
-                    queue_ms=round((started - arrival) * 1000, 1),
-                    elapsed_ms=round(elapsed_ms, 1),
-                    abandoned=abandoned,
-                    warmups=warmups,
-                    **(metrics.summary((finished - arrival) * 1000) if metrics is not None else {}),
-                ).info("dispatch_v1")
-
     def _respond_neutral(
         self,
         msg: Mapping[str, Any],
@@ -375,7 +310,7 @@ class ProductRuntime:
                         stderr=buffers.stderr.getvalue(),
                         elapsed_ms=elapsed_ms,
                     ), None
-                logger.opt(exception=True).error("dispatch_v1 failed")
+                logger.opt(exception=True).error("neutral dispatch failed")
                 buffers.stderr.write(traceback.format_exc())
                 return NeutralError(
                     code="internal_error",
@@ -386,7 +321,7 @@ class ProductRuntime:
             except Exception as exc:
                 if discovery_stdout is not None and (extra := buffers.stdout.getvalue()):
                     discovery_stdout.append(extra)
-                logger.opt(exception=True).error("dispatch_v1 failed")
+                logger.opt(exception=True).error("neutral dispatch failed")
                 buffers.stderr.write(traceback.format_exc())
                 return NeutralError(
                     code="internal_error",
