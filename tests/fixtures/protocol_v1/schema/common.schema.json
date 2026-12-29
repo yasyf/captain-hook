@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://agent-core.local/protocol/v1/common.schema.json",
-  "title": "Agent Core Protocol v1 Common Definitions",
+  "$id": "https://captain-hook.local/protocol/v1/common.schema.json",
+  "title": "Captain Hook Protocol v1 Common Definitions",
   "$defs": {
     "Version": {
       "type": "integer",
@@ -22,10 +22,6 @@
         "codex"
       ]
     },
-    "Capability": {
-      "type": "string",
-      "minLength": 1
-    },
     "GuardStatus": {
       "type": "string",
       "enum": [
@@ -34,12 +30,6 @@
       ]
     },
     "EnvMap": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "string"
-      }
-    },
-    "StringMap": {
       "type": "object",
       "additionalProperties": {
         "type": "string"
@@ -207,227 +197,6 @@
         "details": {}
       }
     },
-    "ToolAnnotations": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "read_only": {
-          "type": "boolean"
-        },
-        "destructive": {
-          "type": "boolean"
-        },
-        "idempotent": {
-          "type": "boolean"
-        },
-        "open_world": {
-          "type": "boolean"
-        }
-      }
-    },
-    "ToolExposure": {
-      "type": "string",
-      "enum": [
-        "direct",
-        "model_only",
-        "codemode",
-        "deferred",
-        "hidden"
-      ]
-    },
-    "ToolNamespace": {
-      "type": "object",
-      "required": [
-        "name"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "name": {
-          "type": "string",
-          "minLength": 1
-        },
-        "aliases": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "description": {
-          "type": "string"
-        },
-        "instructions": {
-          "type": "string"
-        }
-      }
-    },
-    "ToolDescriptor": {
-      "type": "object",
-      "required": [
-        "name",
-        "description",
-        "input_schema"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "name": {
-          "type": "string",
-          "minLength": 1
-        },
-        "label": {
-          "type": "string",
-          "minLength": 1
-        },
-        "description": {
-          "type": "string"
-        },
-        "input_schema": {
-          "type": "object",
-          "required": [
-            "type"
-          ],
-          "properties": {
-            "type": {
-              "const": "object"
-            }
-          }
-        },
-        "output_schema": {
-          "type": "object"
-        },
-        "annotations": {
-          "$ref": "#/$defs/ToolAnnotations"
-        },
-        "exposure": {
-          "$ref": "#/$defs/ToolExposure"
-        },
-        "default_active": {
-          "type": "boolean"
-        },
-        "execution_mode": {
-          "type": "string",
-          "enum": [
-            "parallel",
-            "sequential"
-          ]
-        },
-        "prompt_snippet": {
-          "type": "string"
-        },
-        "prompt_guidelines": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "meta": {
-          "type": "object"
-        }
-      }
-    },
-    "ToolCallContext": {
-      "type": "object",
-      "required": [
-        "harness",
-        "session_id",
-        "cwd"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "harness": {
-          "$ref": "#/$defs/Harness"
-        },
-        "session_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "cwd": {
-          "type": "string",
-          "minLength": 1
-        },
-        "tool_call_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "client_pid": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "env": {
-          "$ref": "#/$defs/EnvMap"
-        },
-        "deadline_unix_ms": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "stream_progress": {
-          "type": "boolean"
-        }
-      }
-    },
-    "ToolError": {
-      "type": "object",
-      "required": [
-        "code",
-        "message"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "code": {
-          "type": "string",
-          "enum": [
-            "invalid_arguments",
-            "not_found",
-            "permission_denied",
-            "conflict",
-            "timeout",
-            "cancelled",
-            "upstream_error",
-            "tool_error"
-          ]
-        },
-        "message": {
-          "type": "string",
-          "minLength": 1
-        },
-        "hint": {
-          "type": "string"
-        },
-        "retryable": {
-          "type": "boolean"
-        },
-        "details": {
-          "type": "object"
-        }
-      }
-    },
-    "Usage": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "input_tokens": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "output_tokens": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "cache_read_tokens": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "cache_write_tokens": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "cost_usd": {
-          "type": "number",
-          "minimum": 0
-        }
-      }
-    },
     "ProtocolErrorCode": {
       "type": "string",
       "enum": [
@@ -444,21 +213,6 @@
         "delivery_failed",
         "overloaded",
         "internal_error"
-      ]
-    },
-    "SocketPath": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 103
-    },
-    "NullableSocketPath": {
-      "oneOf": [
-        {
-          "$ref": "#/$defs/SocketPath"
-        },
-        {
-          "type": "null"
-        }
       ]
     }
   }

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://agent-core.local/protocol/v1/notification.schema.json",
+  "$id": "https://captain-hook.local/protocol/v1/notification.schema.json",
   "title": "notification event request",
   "type": "object",
   "required": [
