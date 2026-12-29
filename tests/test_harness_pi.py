@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import datetime
 from pathlib import Path
@@ -581,27 +582,31 @@ class TestPiTranscriptConditions:
         registry = SimpleNamespace(get=lambda *, stale_after=None: snapshot)
         runtime = ProductRuntime(registry_factory=lambda _: registry, install_writer=False)
         try:
-            resp, bg = runtime.dispatch_v1(
-                {
-                    "v": 1,
-                    "type": "tool.before",
-                    "id": "pi-transcript-1",
-                    "context": {
-                        "harness": "pi",
-                        "session_id": "pi-sess-1",
-                        "transcript_path": str(session_file),
-                        "cwd": str(tmp_path),
-                        "root": str(tmp_path),
-                        "timestamp_ms": int(time.time() * 1000),
-                        "env": {"PI_PROJECT_DIR": str(tmp_path)},
-                    },
-                    "tool_name": "Bash",
-                    "tool_call_id": "tc-commit",
-                    "tool_input": {"command": "git commit -m 'update' src/app.py"},
-                }
+            event_resp, bg = runtime.dispatch(
+                EventRequest(
+                    id=1,
+                    event="tool_call",
+                    root=str(tmp_path),
+                    cwd=str(tmp_path),
+                    env=dict(os.environ) | {"CAPT_HOOK_PROVIDER": "pi", "PI_PROJECT_DIR": str(tmp_path)},
+                    payload_raw=json.dumps(
+                        {
+                            "session_id": "pi-sess-1",
+                            "transcript_path": str(session_file),
+                            "cwd": str(tmp_path),
+                            "toolCallId": "tc-commit",
+                            "toolName": "bash",
+                            "input": {"command": "git commit -m 'update' src/app.py"},
+                        }
+                    ),
+                    client_pid=0,
+                    client_ppid=0,
+                    deadline_unix_ms=int(time.time() * 1000) + 30_000,
+                )
             )
             if bg is not None:
                 bg()
+            resp = json.loads(event_resp.stdout)
             assert resp["action"] == "allow"
             assert resp["additional_context"] == "ALL_TRANSCRIPT_CONDITIONS_MATCHED"
         finally:
@@ -975,47 +980,57 @@ class TestPiWaitingCondition:
         registry = SimpleNamespace(get=lambda *, stale_after=None: snapshot)
         runtime = ProductRuntime(registry_factory=lambda _: registry, install_writer=False)
         try:
-            idle_resp, idle_bg = runtime.dispatch_v1(
-                {
-                    "v": 1,
-                    "type": "turn.stop",
-                    "id": "pi-stop-idle",
-                    "stop_hook_active": False,
-                    "context": {
-                        "harness": "pi",
-                        "session_id": "pi-idle-1",
-                        "transcript_path": str(idle_path),
-                        "cwd": str(tmp_path),
-                        "root": str(tmp_path),
-                        "timestamp_ms": int(time.time() * 1000),
-                        "env": {"PI_PROJECT_DIR": str(tmp_path)},
-                    },
-                }
+            pi_env = dict(os.environ) | {"CAPT_HOOK_PROVIDER": "pi", "PI_PROJECT_DIR": str(tmp_path)}
+            deadline = int(time.time() * 1000) + 30_000
+            idle_event, idle_bg = runtime.dispatch(
+                EventRequest(
+                    id=1,
+                    event="Stop",
+                    root=str(tmp_path),
+                    cwd=str(tmp_path),
+                    env=pi_env,
+                    payload_raw=json.dumps(
+                        {
+                            "session_id": "pi-idle-1",
+                            "transcript_path": str(idle_path),
+                            "cwd": str(tmp_path),
+                            "stop_hook_active": False,
+                        }
+                    ),
+                    client_pid=0,
+                    client_ppid=0,
+                    deadline_unix_ms=deadline,
+                )
             )
             if idle_bg is not None:
                 idle_bg()
+            idle_resp = json.loads(idle_event.stdout)
             assert idle_resp["action"] == "continue"
             assert "STOP_GATE_FIRED" in idle_resp["reason"]
 
-            wait_resp, wait_bg = runtime.dispatch_v1(
-                {
-                    "v": 1,
-                    "type": "turn.stop",
-                    "id": "pi-stop-waiting",
-                    "stop_hook_active": False,
-                    "context": {
-                        "harness": "pi",
-                        "session_id": "pi-waiting-1",
-                        "transcript_path": str(waiting_path),
-                        "cwd": str(tmp_path),
-                        "root": str(tmp_path),
-                        "timestamp_ms": int(time.time() * 1000),
-                        "env": {"PI_PROJECT_DIR": str(tmp_path)},
-                    },
-                }
+            wait_event, wait_bg = runtime.dispatch(
+                EventRequest(
+                    id=2,
+                    event="Stop",
+                    root=str(tmp_path),
+                    cwd=str(tmp_path),
+                    env=pi_env,
+                    payload_raw=json.dumps(
+                        {
+                            "session_id": "pi-waiting-1",
+                            "transcript_path": str(waiting_path),
+                            "cwd": str(tmp_path),
+                            "stop_hook_active": False,
+                        }
+                    ),
+                    client_pid=0,
+                    client_ppid=0,
+                    deadline_unix_ms=deadline,
+                )
             )
             if wait_bg is not None:
                 wait_bg()
+            wait_resp = json.loads(wait_event.stdout)
             assert wait_resp["action"] == "allow"
         finally:
             runtime.close()
@@ -1037,24 +1052,40 @@ class TestPiWaitingCondition:
         snapshot = SimpleNamespace(state=current_state(), tools={}, discovery_stdout="", discovery_stderr="")
         registry = SimpleNamespace(get=lambda *, stale_after=None: snapshot)
         runtime = ProductRuntime(registry_factory=lambda _: registry, install_writer=False)
-        ctx = {
-            "harness": "pi",
-            "session_id": "pi-unborn-1",
-            "transcript_path": str(transcript),
-            "cwd": str(tmp_path),
-            "root": str(tmp_path),
-            "timestamp_ms": int(time.time() * 1000),
-            "env": {"PI_PROJECT_DIR": str(tmp_path)},
-        }
+        pi_env = dict(os.environ) | {"CAPT_HOOK_PROVIDER": "pi", "PI_PROJECT_DIR": str(tmp_path)}
+        deadline = int(time.time() * 1000) + 30_000
+        base = {"session_id": "pi-unborn-1", "transcript_path": str(transcript), "cwd": str(tmp_path)}
         try:
-            start_resp, _ = runtime.dispatch_v1(
-                {"v": 1, "type": "session.start", "id": "pi-start", "source": "startup", "context": ctx}
+            start_event, _ = runtime.dispatch(
+                EventRequest(
+                    id=1,
+                    event="session_start",
+                    root=str(tmp_path),
+                    cwd=str(tmp_path),
+                    env=pi_env,
+                    payload_raw=json.dumps(base | {"reason": "startup"}),
+                    client_pid=0,
+                    client_ppid=0,
+                    deadline_unix_ms=deadline,
+                )
             )
+            start_resp = json.loads(start_event.stdout)
             assert start_resp["type"] == "session.start.ok"
 
-            first_resp, first_bg = runtime.dispatch_v1(
-                {"v": 1, "type": "prompt.submit", "id": "pi-prompt-1", "prompt": "hello", "context": ctx}
+            first_event, first_bg = runtime.dispatch(
+                EventRequest(
+                    id=2,
+                    event="input",
+                    root=str(tmp_path),
+                    cwd=str(tmp_path),
+                    env=pi_env,
+                    payload_raw=json.dumps(base | {"text": "hello"}),
+                    client_pid=0,
+                    client_ppid=0,
+                    deadline_unix_ms=deadline,
+                )
             )
+            first_resp = json.loads(first_event.stdout)
             assert first_resp["type"] == "prompt.submit.ok"
             assert first_resp["additional_context"] == "SYNC_RAN"
             assert "system_message" not in first_resp
@@ -1063,11 +1094,22 @@ class TestPiWaitingCondition:
             assert sync_seen == [0]
             assert async_seen == [0]
 
-            second_resp, second_bg = runtime.dispatch_v1(
-                {"v": 1, "type": "prompt.submit", "id": "pi-prompt-2", "prompt": "again", "context": ctx}
+            second_event, second_bg = runtime.dispatch(
+                EventRequest(
+                    id=3,
+                    event="input",
+                    root=str(tmp_path),
+                    cwd=str(tmp_path),
+                    env=pi_env,
+                    payload_raw=json.dumps(base | {"text": "again"}),
+                    client_pid=0,
+                    client_ppid=0,
+                    deadline_unix_ms=deadline,
+                )
             )
             if second_bg is not None:
                 second_bg()
+            second_resp = json.loads(second_event.stdout)
             assert second_resp["type"] == "prompt.submit.ok"
             assert "sync_float" in second_resp.get("system_message", "")
             assert sync_seen == [0]

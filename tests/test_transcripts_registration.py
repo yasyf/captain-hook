@@ -924,13 +924,14 @@ def test_codex_hook_with_an_event_window_reads_the_whole_root_transcript(tmp_pat
         fixture.close()
 
 
-def test_dispatch_v1_reads_grok_transcript_and_ticket_evidence_without_tail_error(tmp_path):
+def test_runtime_dispatch_reads_grok_transcript_and_ticket_evidence_without_tail_error(tmp_path):
     from types import SimpleNamespace
 
     from captain_hook.app import current_state
     from captain_hook.snapshots.client import CURRENT_CLIENT, HOOK_TAIL_BYTES
     from captain_hook.testing.snapshots import FixtureOwner
     from captain_hook.tickets.context import TranscriptSources
+    from captain_hook.worker.protocol import EventRequest
     from captain_hook.worker.runtime import ProductRuntime
     from captain_hook.worker.service import BACKGROUND_SNAPSHOT_CLIENT
 
@@ -975,27 +976,30 @@ def test_dispatch_v1_reads_grok_transcript_and_ticket_evidence_without_tail_erro
     fg_token = CURRENT_CLIENT.set(fixture.client)
     bg_token = BACKGROUND_SNAPSHOT_CLIENT.set(fixture.client)
     try:
-        resp, background = runtime.dispatch_v1(
-            {
-                "v": 1,
-                "type": "tool.after",
-                "id": "v1-grok",
-                "context": {
-                    "harness": "claude-code",
-                    "session_id": session_id,
-                    "cwd": str(tmp_path),
-                    "root": str(tmp_path),
-                    "timestamp_ms": int(time.time() * 1000),
-                    "transcript_path": str(grok),
-                },
-                "tool_name": "Bash",
-                "tool_input": {"command": "pwd"},
-                "is_error": False,
-                "tool_response": "/tmp/demo\n",
-            }
+        resp, background = runtime.dispatch(
+            EventRequest(
+                id=1,
+                event="PostToolUse",
+                root=str(tmp_path),
+                cwd=str(tmp_path),
+                env=dict(os.environ) | {"CAPT_HOOK_PROVIDER": "claude"},
+                payload_raw=json.dumps(
+                    {
+                        "session_id": session_id,
+                        "cwd": str(tmp_path),
+                        "transcript_path": str(grok),
+                        "tool_name": "Bash",
+                        "tool_input": {"command": "pwd"},
+                        "tool_response": "/tmp/demo\n",
+                    }
+                ),
+                client_pid=0,
+                client_ppid=0,
+                deadline_unix_ms=int(time.time() * 1000) + 30_000,
+            )
         )
-        assert resp["type"] == "tool.after.ok", resp
-        assert resp["action"] == "allow", resp
+        assert resp.status == "ok", resp.stderr
+        assert resp.exit == 0, resp.stderr
         assert sync_seen == [("hello from grok", "reply from grok", None)]
         assert ticket_seen == [["hello from grok"]]
         assert background is not None
