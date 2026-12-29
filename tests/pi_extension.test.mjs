@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHook } from "node:async_hooks";
 import { linkSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -145,6 +146,7 @@ async function startMockDaemon(onRequest, opts = {}) {
     sockPath,
     session,
     state,
+    openSockets: () => sockets.size,
     waitForAck: () =>
       state.acks.length
         ? Promise.resolve()
@@ -1427,5 +1429,106 @@ describe("pi capt-hook extension", () => {
     } finally {
       await daemon.close();
     }
+  });
+
+  it("keeps connections, per-call requests, and handles flat at 1 and 100 tool calls", async () => {
+    const runSession = async (toolCalls) => {
+      const daemon = await startMockDaemon(({ req, reply }) => {
+        if (req.event === "session_start") {
+          reply(encodeEventReply({ v: 1, type: "session.start.ok", id: "pi" }));
+        } else if (req.event === "tool_call") {
+          reply(encodeEventReply({ v: 1, type: "tool.before.ok", id: "pi", action: "allow" }));
+        } else if (req.event === "tool_result") {
+          reply(encodeEventReply({ v: 1, type: "tool.after.ok", id: "pi", action: "allow" }));
+        } else {
+          reply(encodeEventReply({ v: 1, type: "session.end.ok", id: "pi" }));
+        }
+      });
+      const liveTimeouts = new Map();
+      const hook = createHook({
+        init(asyncId, type) {
+          if (type === "Timeout") liveTimeouts.set(asyncId, true);
+        },
+        destroy(asyncId) {
+          liveTimeouts.delete(asyncId);
+        },
+      });
+      hook.enable();
+      try {
+        return await withEnv(
+          { CAPT_HOOKD_SOCKET: daemon.sockPath, PI_SESSION_ID: undefined },
+          async () => {
+            const { handlers, ctx } = makeHarness();
+            await handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx);
+            const requestsBefore = daemon.state.requests.length;
+
+            for (let i = 0; i < toolCalls; i += 1) {
+              const toolCallId = `n-${toolCalls}-${i}`;
+              const input = { command: `echo ${i}` };
+              const pre = await handlers.get("tool_call")(
+                { type: "tool_call", toolCallId, toolName: "bash", input },
+                ctx,
+              );
+              assert.equal(pre, undefined);
+              const post = await handlers.get("tool_result")(
+                {
+                  type: "tool_result",
+                  toolCallId,
+                  toolName: "bash",
+                  input,
+                  content: [{ type: "text", text: "ok" }],
+                  isError: false,
+                },
+                ctx,
+              );
+              assert.equal(post, undefined);
+            }
+
+            const toolRequests = daemon.state.requests.length - requestsBefore;
+            const openSockets = daemon.openSockets();
+            const connections = daemon.state.connections;
+            const hellos = daemon.state.hellos.length;
+
+            await handlers.get("session_shutdown")(
+              { type: "session_shutdown", reason: "quit" },
+              ctx,
+            );
+            await daemon.waitForGoAway();
+            await new Promise((resolve) => setImmediate(resolve));
+
+            return {
+              connections,
+              hellos,
+              openSockets,
+              toolRequests,
+              requestsPerCall: toolRequests / toolCalls,
+              liveTimeouts: liveTimeouts.size,
+              goaways: daemon.state.goaways,
+            };
+          },
+        );
+      } finally {
+        hook.disable();
+        await daemon.close();
+      }
+    };
+
+    const atOne = await runSession(1);
+    const atHundred = await runSession(100);
+
+    assert.equal(atOne.connections, 1);
+    assert.equal(atHundred.connections, 1);
+    assert.equal(atOne.hellos, 1);
+    assert.equal(atHundred.hellos, 1);
+    assert.equal(atOne.openSockets, 1);
+    assert.equal(atHundred.openSockets, 1);
+    assert.equal(atOne.toolRequests, 2);
+    assert.equal(atHundred.toolRequests, 200);
+    assert.equal(atOne.requestsPerCall, 2);
+    assert.equal(atHundred.requestsPerCall, atOne.requestsPerCall);
+    assert.equal(atOne.liveTimeouts, 0);
+    assert.equal(atHundred.liveTimeouts, 0);
+    assert.equal(atOne.goaways, 1);
+    assert.equal(atHundred.goaways, 1);
   });
 });
