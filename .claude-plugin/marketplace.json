@@ -1,6 +1,6 @@
 {
   "name": "captain-hook",
-  "owner": { "name": "Yasyf Mohamedali", "email": "709645+yasyf@users.noreply.github.com" },
+  "owner": { "name": "Yasyf Mohamedali", "email": "yasyfm@gmail.com" },
   "description": "Plugins for capt-hook, the declarative hook framework for Claude Code",
   "plugins": [
     {

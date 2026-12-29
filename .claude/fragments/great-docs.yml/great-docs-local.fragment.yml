@@ -65,7 +65,7 @@ authors:
   - name: Yasyf Mohamedali
     role: Maintainer
     github: yasyf
-    email: 709645+yasyf@users.noreply.github.com
+    email: yasyfm@gmail.com
 
 # ToolCall + COMMENT_TYPES raise CyclicAliasError under dynamic griffe;
 # dynamic builds always fell back to full-static anyway — pin the fast path.
