@@ -623,8 +623,8 @@ local machine:
 The check walks the parsed command line. It finds these calls by an absolute executable path, behind
 `env`, `timeout`, `nice`, `time`, `command`, `exec`, or `xargs`, inside a `sh -c` or `eval` payload,
 and in a command substitution. A command `ssh` sends to another host is not parsed as a call, so
-`ssh forge go build ./...` and `remote-builder exec --lane go -- go test ./...` both run.
-`ssh forge true && go build ./...` is still refused, because its `go build` runs locally. The refusal
+`ssh buildbox go build ./...` and `remote-builder exec --lane go -- go test ./...` both run.
+`ssh buildbox true && go build ./...` is still refused, because its `go build` runs locally. The refusal
 tells the agent that the gate is about load, not a ban, and that CI still builds and tests.
 
 #### Send refused builds to another host

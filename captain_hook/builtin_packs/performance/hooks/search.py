@@ -244,7 +244,7 @@ hook(
     block=True,
     max_fires=None,
     tests={
-        Input(command="ugrep -rn needle /Users/yasyf/.claude/scratch/release-v3"): Block(
+        Input(command="ugrep -rn needle /Users/dev/.claude/scratch/release-v3"): Block(
             pattern="reads every file under it"
         ),
         Input(command="ugrep -rl needle ~/.claude/scratch/release-v3"): Block(),
@@ -393,13 +393,13 @@ hook(
     tests={
         Input(
             command="rg --files -g AGENTS.md -g CLAUDE.md "
-            "/Users/yasyf/.claude/worktrees/captain-hook/language-shared-cache "
-            "/Users/yasyf/.claude/worktrees/captain-hook /Users/yasyf/.claude/worktrees"
+            "/Users/dev/.claude/worktrees/captain-hook/language-shared-cache "
+            "/Users/dev/.claude/worktrees/captain-hook /Users/dev/.claude/worktrees"
         ): Block(pattern="blocked even with"),
-        Input(command="rg --files /Users/yasyf/.claude/worktrees/captain-hook"): Block(),
-        Input(command="rg --files -g AGENTS.md /Users/yasyf/.claude/worktrees/captain-hook"): Block(),
-        Input(command="rg --files /Users/yasyf/.claude/worktrees"): Block(),
-        Input(command="rg --files --glob=CLAUDE.md /Users/yasyf/.claude/worktrees"): Block(),
+        Input(command="rg --files /Users/dev/.claude/worktrees/captain-hook"): Block(),
+        Input(command="rg --files -g AGENTS.md /Users/dev/.claude/worktrees/captain-hook"): Block(),
+        Input(command="rg --files /Users/dev/.claude/worktrees"): Block(),
+        Input(command="rg --files --glob=CLAUDE.md /Users/dev/.claude/worktrees"): Block(),
         Input(command="rg --files ~"): Block(),
         Input(command="rg --files -g '*.py' ~"): Block(),
         Input(command="rg --files --iglob=agents.md -tmd ~"): Block(),
@@ -422,7 +422,7 @@ hook(
         Input(command="rg --files .claude/worktrees", cwd="/repo"): Block(),
         Input(command="rg --files -g AGENTS.md .claude/worktrees/stale", cwd="/repo"): Block(),
         Input(
-            command="rg --files -g AGENTS.md /Users/yasyf/.claude/worktrees/captain-hook/language-shared-cache"
+            command="rg --files -g AGENTS.md /Users/dev/.claude/worktrees/captain-hook/language-shared-cache"
         ): Allow(),
         Input(command="rg --files ~/.claude/worktrees/captain-hook/lane"): Allow(),
         Input(command="rg --files -g AGENTS.md ~/lanes", env=LAYOUT): Block(),
@@ -511,7 +511,7 @@ hook(
                 "for d in go/ci/internal/release/*/; do "
                 "echo \"$(find $d -name '*.go' ! -name '*_test.go' | xargs cat | wc -l) $d\"; done"
             ),
-            cwd="/Users/yasyf/.claude/worktrees/monorepo/ethos-audit",
+            cwd="/Users/dev/.claude/worktrees/acme/audit-lane",
         ): Block(),
         Input(
             command=(
@@ -521,12 +521,12 @@ hook(
         ): Block(),
         Input(
             command=(
-                "cd /Users/yasyf/.claude/worktrees/monorepo/parity-audit-dev/go/ci/internal/release && for d in "
+                "cd /Users/dev/.claude/worktrees/acme/release-dev/go/ci/internal/release && for d in "
                 "selection dag judge trailers targets stacks images pipeline prcheck reach reads record platy render "
                 "slack hold bake ledger canvas finish; do echo \"== $d\"; find $d -name '*.go' ! -name '*_test.go' | "
                 "xargs wc -l | sort -n | tail -25; done 2>/dev/null | grep -v ' total$'"
             ),
-            cwd="/Users/yasyf/.orca/workspaces/monorepo/monorepo/sole",
+            cwd="/Users/dev/.orca/workspaces/acme/acme/sole",
         ): Allow(),
         Input(command="find / -maxdepth 1 -type d"): Allow(),
         Input(command="find ~ -maxdepth 2 -type d -name daemonkit"): Allow(),
@@ -539,13 +539,13 @@ hook(
         Input(command="find ~/lanes/captain-hook/lane -name daemonkit", env=LAYOUT): Allow(),
         Input(
             command=(
-                "R=/Users/yasyf/.claude/worktrees/monorepo/parity-audit-dev; ls $R/go/ci; "
+                "R=/Users/dev/.claude/worktrees/acme/release-dev; ls $R/go/ci; "
                 "find $R -name 'targets.yaml' -not -path '*/node_modules/*' | head"
             )
         ): Allow(),
         Input(
             command="for v in 0.2.9 0.2.11; do find $v -maxdepth 3; done",
-            cwd="/Users/yasyf/.claude/plugins/cache/forge",
+            cwd="/Users/dev/.claude/plugins/cache/acme",
         ): Allow(),
         Input(
             command=(
@@ -558,7 +558,7 @@ hook(
         ): Allow(),
         Input(
             command="for d in selection dag judge; do find $d -name '*.go' ! -name '*_test.go' | xargs wc -l; done",
-            cwd="/Users/yasyf/.claude/worktrees/monorepo/parity-audit-dev/go/ci/internal/release",
+            cwd="/Users/dev/.claude/worktrees/acme/release-dev/go/ci/internal/release",
         ): Allow(),
         Input(command="find $HOME/.claude/worktrees/captain-hook/x -name daemonkit"): Allow(),
         Input(command='find "${d:?}" -name daemonkit'): Allow(),

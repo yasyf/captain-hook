@@ -117,11 +117,11 @@ tap_command(
     tests={
         Input(
             command=(
-                "AWS_PROFILE=core-auto aws ssm get-parameter --with-decryption "
+                "AWS_PROFILE=acme-auto aws ssm get-parameter --with-decryption "
                 "--name /ci/ai-oncall/cci-service-key | openssl pkey -pubout"
             )
         ): Block(),
-        Input(command="aws --profile core-auto ssm get-parameters --names /a /b --with-decryption"): Block(),
+        Input(command="aws --profile acme-auto ssm get-parameters --names /a /b --with-decryption"): Block(),
         Input(command="aws ssm --region us-west-2 get-parameters-by-path --path /ci --with-decryption"): Block(),
         Input(command="aws ssm get-parameter --cli-input-json file://req.json"): Block(),
         Input(command="aws secretsmanager get-secret-value --secret-id prod/db"): Block(),
@@ -129,7 +129,7 @@ tap_command(
         Input(command="op inject -i config.tpl -o config.yml"): Block(),
         Input(command="op run --env-file .env -- ./deploy.sh"): Block(),
         Input(command="op item get GitHub --fields password --reveal"): Block(),
-        Input(command="op --account forge item get GitHub --format json"): Block(),
+        Input(command="op --account acme item get GitHub --format json"): Block(),
         Input(command="security find-generic-password -s cci-service -w"): Block(),
         Input(command="security find-internet-password -s github.com -g"): Block(),
         Input(command="chamber read ai-oncall service-key"): Block(),
