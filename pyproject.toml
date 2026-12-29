@@ -6,7 +6,7 @@ description = "Stop repeating yourself to Claude."
 readme = "README.md"
 license = "PolyForm-Noncommercial-1.0.0"
 license-files = ["LICENSE"]
-authors = [{ name = "Yasyf Mohamedali", email = "yasyfm@gmail.com" }]
+authors = [{ name = "Yasyf Mohamedali", email = "709645+yasyf@users.noreply.github.com" }]
 keywords = [
     "claude",
     "claude-code",
