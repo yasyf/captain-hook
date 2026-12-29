@@ -232,7 +232,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
         event,
         root: process.env.PI_PROJECT_DIR || ctx.cwd,
         cwd: ctx.cwd,
-        env: scopedEnv(),
+        env: { ...scopedEnv(), PI_CODING_AGENT_MODE: ctx.mode },
         payload_raw: JSON.stringify({
           ...(raw as Record<string, unknown>),
           session_id: ctx.sessionManager.getSessionId(),

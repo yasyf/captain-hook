@@ -20,7 +20,7 @@ function makeHarness(overrides = {}) {
   const ctx = {
     cwd: overrides.cwd ?? "/workspace/demo",
     hasUI: overrides.hasUI ?? false,
-    ...(overrides.mode !== undefined ? { mode: overrides.mode } : {}),
+    mode: overrides.mode ?? "tui",
     sessionManager: {
       getSessionId: () => overrides.sessionId ?? "pi-sess-1",
       getSessionFile: () => overrides.sessionFile ?? "/sessions/pi-sess-1.jsonl",
@@ -216,6 +216,36 @@ describe("pi capt-hook extension", () => {
       CAPT_HOOK_PROVIDER: "pi",
       XDG_CACHE_HOME: "/cache",
     });
+  });
+
+  it("carries the execution mode on input, tool and session lifecycle requests", async () => {
+    const daemon = await startMockDaemon(({ reply }) =>
+      reply(encodeEventReply({ v: 1, type: "session.start.ok", id: "pi" })),
+    );
+    try {
+      await withEnv(
+        { CAPT_HOOKD_SOCKET: daemon.sockPath, PI_CODING_AGENT_MODE: "json" },
+        async () => {
+          for (const mode of ["tui", "rpc", "json", "print"]) {
+            const { handlers, ctx } = makeHarness({ mode });
+            for (const event of ["session_start", "input", "tool_result", "session_shutdown"]) {
+              await handlers.get(event)({ type: event }, ctx);
+            }
+          }
+          assert.deepEqual(
+            daemon.state.requests.map(({ req }) => [req.event, req.env.PI_CODING_AGENT_MODE]),
+            ["tui", "rpc", "json", "print"].flatMap((mode) =>
+              ["session_start", "input", "tool_result", "session_shutdown"].map((event) => [
+                event,
+                mode,
+              ]),
+            ),
+          );
+        },
+      );
+    } finally {
+      await daemon.close();
+    }
   });
 
   it("blocks tool_call with guard unavailable on unreachable daemon without throwing on lifecycle events", async () => {
@@ -793,7 +823,7 @@ describe("pi capt-hook extension", () => {
     }
   });
 
-  it("confirms ask decisions through ctx.ui.confirm when UI is present and mode is unset", async () => {
+  it("confirms ask decisions through ctx.ui.confirm when UI is present in tui mode", async () => {
     const daemon = await startMockDaemon(({ req, reply }) => {
       if (req.event === "tool_call") {
         reply(
