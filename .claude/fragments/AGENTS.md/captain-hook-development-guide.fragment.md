@@ -27,6 +27,7 @@ captain-hook/
 ├── .cursor-plugin/     # Native Cursor plugin manifest pointing at bundled skills and Cursor hooks
 ├── extensions/         # Native pi extension forwarding pi lifecycle events to capt-hookd
 ├── hooks/              # Native Cursor hooks configuration (`cursor-hooks.json`)
+├── .superset/          # Superset devbox config for this repo
 ├── go.mod / go.sum     # Go module for capt-hookd and its daemon internals
 ├── hatch_build.py      # Hatchling build hook — regenerates the ast-grep language tables
 ├── great-docs.yml      # Great Docs config: curated API reference, sections, CLI docs
