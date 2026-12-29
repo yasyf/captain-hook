@@ -102,7 +102,7 @@ def queue_card(evt: BaseHookEvent, command: str) -> bool:
             text=True,
             timeout=PROBE_SECONDS,
             check=False,
-            env={**reqenv.env_map(), reqenv.session_env_var(current_provider()): evt.session_id},
+            env=dict(reqenv.env_map()) | {reqenv.session_env_var(current_provider()): evt.session_id},
         )
     except (OSError, subprocess.TimeoutExpired):
         return False

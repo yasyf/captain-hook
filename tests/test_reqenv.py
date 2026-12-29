@@ -168,12 +168,12 @@ class TestSessionEnv:
     @pytest.mark.parametrize(
         ("env", "expected"),
         [
-            ({}, "CLAUDE_CODE_SESSION_ID"),
-            ({"CLAUDECODE": "1"}, "CLAUDE_CODE_SESSION_ID"),
-            ({"CAPT_HOOK_PROVIDER": "claude"}, "CLAUDE_CODE_SESSION_ID"),
-            ({"PI_SESSION_ID": "pi-1"}, "PI_SESSION_ID"),
-            ({"AI_AGENT": "pi"}, "PI_SESSION_ID"),
-            ({"CAPT_HOOK_PROVIDER": "pi"}, "PI_SESSION_ID"),
+            pytest.param({}, "CLAUDE_CODE_SESSION_ID", id="default"),
+            pytest.param({"CLAUDECODE": "1"}, "CLAUDE_CODE_SESSION_ID", id="claude_env"),
+            pytest.param({"CAPT_HOOK_PROVIDER": "claude"}, "CLAUDE_CODE_SESSION_ID", id="explicit_claude"),
+            pytest.param({"PI_SESSION_ID": "pi-1"}, "PI_SESSION_ID", id="pi_session_env"),
+            pytest.param({"AI_AGENT": "pi"}, "PI_SESSION_ID", id="pi_ai_agent"),
+            pytest.param({"CAPT_HOOK_PROVIDER": "pi"}, "PI_SESSION_ID", id="explicit_pi"),
         ],
     )
     def test_session_env_var_matches_harness(self, env: dict[str, str], expected: str) -> None:
@@ -188,11 +188,11 @@ class TestSessionEnv:
     @pytest.mark.parametrize(
         ("environment", "expected"),
         [
-            (" HOME=/Users/dev CLAUDE_CODE_SESSION_ID=s1 CLAUDECODE=1", {"s1"}),
-            (" HOME=/Users/dev PI_SESSION_ID=p1 PI_CODING_AGENT=1", {"p1"}),
-            (" CLAUDE_CODE_SESSION_ID=s1 PI_SESSION_ID=p1", {"s1", "p1"}),
-            (" XCLAUDE_CODE_SESSION_ID=s1 XPI_SESSION_ID=p1", set()),
-            ("", set()),
+            pytest.param(" HOME=/Users/dev CLAUDE_CODE_SESSION_ID=s1 CLAUDECODE=1", {"s1"}, id="claude"),
+            pytest.param(" HOME=/Users/dev PI_SESSION_ID=p1 PI_CODING_AGENT=1", {"p1"}, id="pi"),
+            pytest.param(" CLAUDE_CODE_SESSION_ID=s1 PI_SESSION_ID=p1", {"s1", "p1"}, id="both"),
+            pytest.param(" XCLAUDE_CODE_SESSION_ID=s1 XPI_SESSION_ID=p1", set(), id="prefixed_names"),
+            pytest.param("", set(), id="empty"),
         ],
     )
     def test_session_env_ids_reads_claude_and_pi_vars(self, environment: str, expected: set[str]) -> None:

@@ -817,8 +817,7 @@ def launched(row: ProcessRow, names: frozenset[str]) -> bool:
 def foreign(row: ProcessRow, session: str) -> bool:
     if isinstance(timeout := probe_timeout("read a process environment"), Unreadable):
         return False
-    ids = reqenv.session_env_ids(proc.environment(row, timeout=timeout) or "")
-    return bool(ids) and ids != {session}
+    return bool(ids := reqenv.session_env_ids(proc.environment(row, timeout=timeout) or "")) and ids != {session}
 
 
 def spawned_rows(ownership: Ownership, since: datetime, names: frozenset[str], session: str) -> list[ProcessRow]:

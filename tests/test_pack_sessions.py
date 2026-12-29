@@ -471,7 +471,13 @@ class TestSessionStartedChildren:
         assert decide("kill 7777", tmp_path) is None
         assert decide("kill 7777", tmp_path, client_ppid=424242) is None
 
-    @pytest.mark.parametrize("var", ["CLAUDE_CODE_SESSION_ID", "PI_SESSION_ID"])
+    @pytest.mark.parametrize(
+        "var",
+        [
+            pytest.param("CLAUDE_CODE_SESSION_ID", id="claude"),
+            pytest.param("PI_SESSION_ID", id="pi"),
+        ],
+    )
     def test_a_reparented_watcher_is_killable_only_for_its_own_session(
         self,
         general_pack: None,
@@ -793,14 +799,22 @@ class TestSpawnRecords:
         session = launch("sleep 5 &", tmp_path, fake_table, ProcessRow(4300, 115, 4300, 501, now, "sleep 5"))
         assert "runs under claude 14462" in (killing(4300, tmp_path, session) or "")
 
-    def test_a_detached_process_carrying_another_pi_session_is_not_recorded(
+    @pytest.mark.parametrize(
+        "shown",
+        [
+            pytest.param(" CLAUDE_CODE_SESSION_ID=other-claude", id="claude"),
+            pytest.param(" PI_SESSION_ID=other-pi", id="pi"),
+        ],
+    )
+    def test_a_detached_process_carrying_another_session_is_not_recorded(
         self,
         general_pack: None,
         environs: dict[int, str],
         fake_table: dict[str, ProcessTable | None],
         tmp_path: Path,
+        shown: str,
     ) -> None:
-        environs[51159] = " PI_SESSION_ID=other-pi"
+        environs[51159] = shown
         session = launch(LAUNCH, tmp_path, fake_table, orphan(51159), orphan(51161))
         assert killing(51161, tmp_path, session) is None
         assert "no agent ancestor to vouch for it" in (killing(51159, tmp_path, session) or "")

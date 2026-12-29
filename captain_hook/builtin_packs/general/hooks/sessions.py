@@ -494,7 +494,7 @@ cleanup = partial(guarded, session_id=INLINE_SESSION, transcript=cleanup_transcr
 ordered = partial(
     guarded,
     transcript=order_transcript(ORCA_PROMPT),
-    commands={**INLINE_COMMANDS, f"ccn answer search {ORCA_SERVE}": ORCA_RULING},
+    commands=INLINE_COMMANDS | {f"ccn answer search {ORCA_SERVE}": ORCA_RULING},
     decide=ORCA_ALLOWS,
 )
 
@@ -2239,17 +2239,17 @@ def launchctl_verdict(call: Call, scan: Scan, evt: ToolRewriteEvent) -> str | Un
         ): Block(pattern="stops, unloads, or restarts launchd service `com.acme.orca-serve`"),
         ordered(
             command="launchctl kickstart -k gui/501/com.acme.orca-serve",
-            commands={
-                **INLINE_COMMANDS,
+            commands=INLINE_COMMANDS
+            | {
                 "ccn answer search com.acme.orca-serve": inline_ruling(
                     ORCA_RULING_BODY.format(order=ORCA_ORDER.replace("supervsior", "supervisor")),
                     written=ORDER_SAID + timedelta(minutes=2),
-                ),
+                )
             },
         ): Block(),
         ordered(
             command="launchctl kickstart -k gui/501/com.acme.orca-serve.helper",
-            commands={**INLINE_COMMANDS, "ccn answer search com.acme.orca-serve.helper": ORCA_RULING},
+            commands=INLINE_COMMANDS | {"ccn answer search com.acme.orca-serve.helper": ORCA_RULING},
         ): Block(),
         ordered(command="launchctl kickstart -k gui/501/com.acme.orca-serve", agent_id="lane-1"): Block(),
         ordered(command='launchctl kickstart -k gui/501/com.acme.orca-serve; echo "EXIT=$?"'): Block(
