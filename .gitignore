@@ -64,3 +64,4 @@ site/
 stress/reports/
 captain_hook/langs.py
 capt_hook_client/guard_literal.py
+/capt-hookd
