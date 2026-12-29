@@ -65,7 +65,10 @@ export function findSocketPath(): string | null {
   }
 }
 
-export function scopedEnv(mode: ExtensionContext["mode"], env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function scopedEnv(
+  mode: ExtensionContext["mode"],
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
     if (v !== undefined && SCOPED_ENV_RE.test(k)) out[k] = v;
