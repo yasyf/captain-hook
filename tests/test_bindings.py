@@ -173,7 +173,7 @@ class TestCallResolution:
         assert [target.value for target in evt.cmd.call("rm").targets] == ["/tmp/x", "/"]
 
     def test_any_unquoted_occurrence_makes_the_word_splittable(self) -> None:
-        evt = evt_for('X="/tmp/a /Users/yasyf /tmp/b"; rm -rf $X"$X"', cwd="/")
+        evt = evt_for('X="/tmp/a /Users/dev /tmp/b"; rm -rf $X"$X"', cwd="/")
         assert all(target.value is None for target in evt.cmd.call("rm").targets)
 
     def test_escaped_dollar_in_a_double_quoted_payload_never_resolves(self) -> None:

@@ -35,8 +35,8 @@ class TestConductorDetect:
     @pytest.mark.parametrize(
         ("kwargs", "expected"),
         [
-            pytest.param({"cwd": "/Users/yasyf/conductor/workspaces/bioqa/test"}, True, id="detects_via_cwd"),
-            pytest.param({"cwd": "/Users/yasyf/projects/something"}, False, id="no_detect_wrong_cwd"),
+            pytest.param({"cwd": "/Users/dev/conductor/workspaces/bioqa/test"}, True, id="detects_via_cwd"),
+            pytest.param({"cwd": "/Users/dev/projects/something"}, False, id="no_detect_wrong_cwd"),
             pytest.param(
                 {"transcript_path": "/home/user/.claude/conductor-workspaces/sessions/abc.jsonl"},
                 True,
@@ -250,7 +250,7 @@ class TestDetectPriorityChain:
         from captain_hook.classifiers.droid import classifier as droid_classifier
 
         with patch.dict(os.environ, {"FACTORY_PROJECT_DIR": "/tmp/project"}):
-            assert detect(cwd="/Users/yasyf/conductor/workspaces/bioqa/test") is droid_classifier
+            assert detect(cwd="/Users/dev/conductor/workspaces/bioqa/test") is droid_classifier
 
     def test_lane_wins_over_conductor_and_native(self):
         from captain_hook.classifiers import detect
@@ -259,10 +259,10 @@ class TestDetectPriorityChain:
         env = dict(os.environ)
         env.pop("FACTORY_PROJECT_DIR", None)
         with patch.dict(os.environ, env, clear=True):
-            lane_path = "/Users/yasyf/.claude/projects/p/sess/subagents/agent-tm1.jsonl"
+            lane_path = "/Users/dev/.claude/projects/p/sess/subagents/agent-tm1.jsonl"
             assert detect(transcript_path=lane_path) is lane_classifier
             assert (
-                detect(cwd="/Users/yasyf/conductor/workspaces/bioqa/test", transcript_path=lane_path) is lane_classifier
+                detect(cwd="/Users/dev/conductor/workspaces/bioqa/test", transcript_path=lane_path) is lane_classifier
             )
 
     def test_conductor_when_path_matches(self):
@@ -272,7 +272,7 @@ class TestDetectPriorityChain:
         env = dict(os.environ)
         env.pop("FACTORY_PROJECT_DIR", None)
         with patch.dict(os.environ, env, clear=True):
-            assert detect(cwd="/Users/yasyf/conductor/workspaces/bioqa/test") is conductor_classifier
+            assert detect(cwd="/Users/dev/conductor/workspaces/bioqa/test") is conductor_classifier
 
     def test_native_as_fallback(self):
         from captain_hook.classifiers import detect
@@ -281,7 +281,7 @@ class TestDetectPriorityChain:
         env = dict(os.environ)
         env.pop("FACTORY_PROJECT_DIR", None)
         with patch.dict(os.environ, env, clear=True):
-            assert detect(cwd="/Users/yasyf/projects/something") is native_classifier
+            assert detect(cwd="/Users/dev/projects/something") is native_classifier
 
     def test_conductor_filters_synthetic_in_chain(self):
         from captain_hook.classifiers import detect
@@ -289,7 +289,7 @@ class TestDetectPriorityChain:
         env = dict(os.environ)
         env.pop("FACTORY_PROJECT_DIR", None)
         with patch.dict(os.environ, env, clear=True):
-            result = detect(cwd="/Users/yasyf/conductor/workspaces/bioqa/test")
+            result = detect(cwd="/Users/dev/conductor/workspaces/bioqa/test")
             assert not result(user_event("<system_instruction>test"))
 
     def test_classifier_returns_correct_callable(self):

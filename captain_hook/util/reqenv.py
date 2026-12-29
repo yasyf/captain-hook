@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import threading
 import time
 from contextlib import contextmanager
@@ -16,6 +17,11 @@ if TYPE_CHECKING:
 
     from captain_hook.types import HookResult
     from captain_hook.util.proc import ProcessRow
+
+SESSION_ENV_VARS: dict[Provider, str] = {"claude": "CLAUDE_CODE_SESSION_ID", "pi": "PI_SESSION_ID"}
+SESSION_ENV_RES: dict[str, re.Pattern[str]] = {
+    var: re.compile(rf"(?<!\S){var}=(\S*)") for var in SESSION_ENV_VARS.values()
+}
 
 
 @dataclass(slots=True)
@@ -153,12 +159,7 @@ CURSOR_ENV_KEYS = (
     "CURSOR_AGENT",
     "CURSOR_TRACE_ID",
 )
-PI_ENV_KEYS = (
-    "PI_CODING_AGENT",
-    "PI_SESSION_ID",
-    "PI_SESSION_FILE",
-    "PI_PROJECT_DIR",
-)
+PI_ENV_KEYS = ("PI_CODING_AGENT", "PI_SESSION_ID", "PI_SESSION_FILE", "PI_PROJECT_DIR")
 CLAUDE_ENV_KEYS = (
     "CLAUDE_PROJECT_DIR",
     "CLAUDE_CODE_ENTRYPOINT",
@@ -259,6 +260,14 @@ def provider() -> Provider | None:
 
 def is_explicit_provider() -> bool:
     return getenv("CAPT_HOOK_PROVIDER", _UNSET) is not _UNSET
+
+
+def session_env_var(active_provider: Provider | None = None) -> str:
+    return SESSION_ENV_VARS.get(active_provider or provider() or "claude", "CLAUDE_CODE_SESSION_ID")
+
+
+def session_env_ids(environment: str) -> set[str]:
+    return set(SESSION_ENV_RES[session_env_var()].findall(environment))
 
 
 def env_map() -> Mapping[str, str]:

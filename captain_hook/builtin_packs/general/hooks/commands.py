@@ -452,15 +452,15 @@ def rg_for_unbounded_find(evt: PreToolUseEvent, occ: Occurrence, ctx: WalkContex
 rewrite_command_occurrences(
     visit=rg_for_unbounded_find,
     tests={
-        Input(command="find /Users/yasyf -iname '*plugin-workspace-tools*'"): Rewrite(
-            pattern="rg --files /Users/yasyf --iglob '*plugin-workspace-tools*'"
+        Input(command="find /Users/dev -iname '*plugin-workspace-tools*'"): Rewrite(
+            pattern="rg --files /Users/dev --iglob '*plugin-workspace-tools*'"
         ),
         Input(command="find ~ -iname '*.pem'"): Rewrite(pattern="rg --files ~ --iglob '*.pem'"),
         Input(command="find $HOME -type f -iname foo"): Rewrite(pattern="rg --files $HOME --iglob foo"),
         Input(command="find ~ -iname '*.pem' -type f"): Rewrite(pattern="rg --files ~ --iglob '*.pem'"),
         Input(command="find -L ~ -iname '*.pem'"): Rewrite(pattern="rg --files -L ~ --iglob '*.pem'"),
         Input(command="find ~ -name x -print"): Rewrite(pattern="rg --files ~ --glob x"),
-        Input(command="find /Users/yasyf -name '*.p12'"): Rewrite(pattern="rg --files /Users/yasyf --glob '*.p12'"),
+        Input(command="find /Users/dev -name '*.p12'"): Rewrite(pattern="rg --files /Users/dev --glob '*.p12'"),
         Input(command="find ~/.claude/worktrees -iname '*.lock'"): Rewrite(
             pattern="rg --files ~/.claude/worktrees --iglob '*.lock'"
         ),
@@ -469,7 +469,7 @@ rewrite_command_occurrences(
             pattern="cd /tmp && rg --files ~ --glob Cargo.toml"
         ),
         Input(command="find . -iname '*.ts'"): Allow(),
-        Input(command="find ~/Code/monorepo -iname '*.ts'"): Allow(),
+        Input(command="find ~/Code/acme -iname '*.ts'"): Allow(),
         Input(command="find api/src -iname '*.ts'"): Allow(),
         Input(command="find ~ -type d -iname build"): Allow(),
         Input(command="find ~ -iname foo -newer bar"): Allow(),
@@ -513,7 +513,7 @@ hook(
     mandatory=True,
     tests={
         Input(command=r"find / -name '*.pyc' -exec rm {} \;"): Block(),
-        Input(command="find /Users/yasyf -iname '*.log' -exec rm {} +"): Block(),
+        Input(command="find /Users/dev -iname '*.log' -exec rm {} +"): Block(),
         Input(command="find ~/.claude/worktrees -name '*.lock' -exec rm {} +"): Block(),
         Input(command="find $HOME -name '*.lock' -exec /bin/rm -f {} +"): Block(),
         Input(command="find ~ -name '*.tmp' -delete"): Block(),

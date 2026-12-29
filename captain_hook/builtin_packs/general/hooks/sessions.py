@@ -235,7 +235,7 @@ ORCA_PAYLOADS = {
 }
 HELP_FLAGS = frozenset({"--help", "-h"})
 ORCA_READ = "Read sessions with `orca terminal list|show|read|wait` and leave ending them to the owner."
-ORCA_STOP_FIX = "End a done lane with `lr gc --done <ctx>`; only its Run's coordinator may worker-stop it."
+ORCA_STOP_FIX = "End a done lane through its Run's coordinator; only that coordinator may worker-stop it."
 ORCA_CLOSE_SCOPES = frozenset({"all", "worktree"})
 CLOSE_FIX = f"Close only an idle terminal this session created, or ask the owner to {LATER_SESSION}."
 CLOSE_ALONE = "Run the close alone on its line, piped at most, for the guard to check who created the terminal."
@@ -296,11 +296,9 @@ PMSET_SCHEDULES = frozenset({"shutdown", "restart", "sleep", "poweroff"})
 TMUX_ENDINGS = frozenset({"kill-server", "kill-session", "kill-pane", "kill-window"})
 SERVE_RULING = inline_ruling("Owner: restart com.example.orca-serve once.")
 ORDER_SAID = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=10)
-ORCA_ORDER = (
-    "Also restart the orca server (app server, with the launch daemon, not sipervisor or any sessions or agents)"
-)
-ORCA_PROMPT = f"It seems things aren’t really merging what’s up with that? {ORCA_ORDER}"
-ORCA_RULING_BODY = 'Terminal 5:02 PM Nov 6: "{order}". The Orca app server is launch agent com.yasyf.orca-serve.'
+ORCA_ORDER = "Also restart the app daemon (via launchd, not supervsior or any live sessions)"
+ORCA_PROMPT = f"The queue stopped draining — what is stuck? {ORCA_ORDER}"
+ORCA_RULING_BODY = 'Terminal 2:10 PM Oct 4: "{order}". The app daemon is launch agent com.acme.orca-serve.'
 ORCA_RULING = inline_ruling(ORCA_RULING_BODY.format(order=ORCA_ORDER), written=ORDER_SAID + timedelta(minutes=2))
 
 
@@ -348,7 +346,7 @@ BK_REMOVAL = (
 )
 PORT_MOVING = "com.example.port-moving"
 PORT_GAP = "com.example.port-gap"
-ORCA_SERVE = "com.yasyf.orca-serve"
+ORCA_SERVE = "com.acme.orca-serve"
 SCRIPT_JOB = (
     "{label} = {{\n\tstate = not running\n\n\tprogram = /opt/homebrew/bin/python3\n\targuments = {{\n"
     "\t\t/opt/homebrew/bin/python3\n\t\t-I\n\t\t/Users/dev/tools/{script}\n\t}}\n\n\trun interval = 300 seconds\n}}\n"
@@ -367,7 +365,7 @@ STOP_RULING = (
     f"{PORT_GAP}, kept on purpose, and {PORT_MOVING}, by mistake; unloading {PORT_MOVING} finishes his order."
 )
 RESTART_RULING = (
-    'Owner: "Restart just via restarting the launch daemon that restarts the app server do not touch the supervisor '
+    'Owner: "Restart only via the launch daemon that runs the app server; do not touch the supervisor '
     f'or existing sessions". He authorizes one launchctl kickstart -k gui/501/{ORCA_SERVE}, nothing wider.'
 )
 LAUNCHD_JOBS = {
@@ -421,11 +419,11 @@ STOPPED = "ctx_a0f447e7e42c"
 INTERRUPTED = "term_4137f7d4-c749-445f-bb84-7dbd162da898"
 OWN_LANE = {**SETTLED_COMMANDS, "orca orchestration worker-list": inline_worker(INTERRUPTED, "running", "working")}
 ROLLBACK_STOP = (
-    f"orca terminal send --terminal {INTERRUPTED} --text 'STOP THE ROLLBACK. OWNER 8:25 AM: do not roll back "
-    "executor, fix forward only. Evidence #28631: not executor; one team queue at its concurrency cap 55/55 with "
-    "executors idle. Re-read the OWNER OVERRIDE at the end of your brief.' --interrupt 2>&1 | tail -2; "
-    "~/.local/bin/cci post --drive release-v3 --lane root --kind hold --to merge-walker-r2,incident-run-backlog-0711 "
-    "--text 'OWNER 8:25 AM: NO executor rollback.' 2>&1 | tail -1"
+    f"orca terminal send --terminal {INTERRUPTED} --text 'STOP THE ROLLBACK. OWNER OVERRIDE: do not roll back "
+    "the worker pool, fix forward only. Evidence #1042: queue reached its concurrency limit with workers idle. "
+    "Re-read the override at the end of your brief.' --interrupt 2>&1 | tail -2; "
+    "~/.local/bin/cci post --drive demo-v1 --lane root --kind hold --to worker-1,worker-2 "
+    "--text 'OWNER OVERRIDE: no worker rollback.' 2>&1 | tail -1"
 )
 
 
@@ -496,7 +494,7 @@ cleanup = partial(guarded, session_id=INLINE_SESSION, transcript=cleanup_transcr
 ordered = partial(
     guarded,
     transcript=order_transcript(ORCA_PROMPT),
-    commands={**INLINE_COMMANDS, "ccn answer search com.yasyf.orca-serve": ORCA_RULING},
+    commands=INLINE_COMMANDS | {f"ccn answer search {ORCA_SERVE}": ORCA_RULING},
     decide=ORCA_ALLOWS,
 )
 
@@ -1550,7 +1548,7 @@ def orca_vm_run_flag(call: Call) -> str | None:
             command=f"orca orchestration worker-stop --dispatch {STOPPED}",
             commands={**SETTLED_COMMANDS, **inline_dispatch(STOPPED)},
             env={"ORCA_TERMINAL_HANDLE": "term_lane"},
-        ): Block(pattern="End a done lane with `lr gc --done <ctx>`"),
+        ): Block(pattern="End a done lane through its Run's coordinator"),
         settling(
             command=f"orca orchestration worker-stop --dispatch {STOPPED}",
             commands={**SETTLED_COMMANDS, **inline_dispatch(STOPPED)},
@@ -1559,7 +1557,7 @@ def orca_vm_run_flag(call: Call) -> str | None:
         settling(
             command=f"orca orchestration worker-stop --dispatch {STOPPED}",
             commands={**SETTLED_COMMANDS, **inline_dispatch(STOPPED, "run_other")},
-        ): Block(pattern="End a done lane with `lr gc --done <ctx>`"),
+        ): Block(pattern="End a done lane through its Run's coordinator"),
         settling(command=f"orca orchestration worker-stop --dispatch {STOPPED}", commands=SETTLED_COMMANDS): Block(
             pattern="worker-stop ends the worker"
         ),
@@ -1582,7 +1580,7 @@ def orca_vm_run_flag(call: Call) -> str | None:
         guarded(command=f"{ORCA_GC} --run run_7715a23a5657 --dispatch ctx_d83bbb927995"): Allow(),
         guarded(command=f"{ORCA_GC} --run run_7715a23a5657 --done ctx_a0f447e7e42c"): Allow(),
         guarded(command=f"{ORCA_GC} --run run_7715a23a5657 --dispatch ctx_1 --dispatch ctx_2"): Allow(),
-        guarded(command=f"cd /Users/dev/monorepo && {ORCA_GC} --run run_1 --dispatch ctx_1 2>&1 | tail -20"): Allow(),
+        guarded(command=f"cd /Users/dev/acme && {ORCA_GC} --run run_1 --dispatch ctx_1 2>&1 | tail -20"): Allow(),
         guarded(command=f"{ORCA_GC} --run run_1 --dry-run"): Allow(),
         guarded(command="orca terminal close --terminal term_idle --json"): Allow(),
         guarded(command="orca terminal close --terminal term_agent --json"): Block(
@@ -1680,7 +1678,7 @@ def orca_vm_run_flag(call: Call) -> str | None:
             pattern="closes the current terminal"
         ),
         guarded(
-            command="orca vm recipe doctor guard-probe --provision --repo-path /Users/yasyf/.claude/scratch/x/vm-probe"
+            command="orca vm recipe doctor guard-probe --provision --repo-path /Users/dev/.claude/scratch/x/vm-probe"
         ): Block(pattern="passes `--provision`"),
         guarded(command="orca vm recipe doctor guard-probe --connect --json"): Block(pattern="passes `--connect`"),
         guarded(command="orca vm recipe doctor guard-probe --provision=true"): Block(
@@ -2234,27 +2232,27 @@ def launchctl_verdict(call: Call, scan: Scan, evt: ToolRewriteEvent) -> str | Un
             },
             decide=RULING_ALLOWS,
         ): Block(pattern="name it in a cc-notes answer quoting the owner verbatim"),
-        ordered(command="launchctl kickstart -k gui/501/com.yasyf.orca-serve"): Allow(),
+        ordered(command="launchctl kickstart -k gui/501/com.acme.orca-serve"): Allow(),
         ordered(
-            command="launchctl kickstart -k gui/501/com.yasyf.orca-serve",
-            transcript=order_transcript("It seems things aren’t really merging what’s up with that?"),
-        ): Block(pattern="stops, unloads, or restarts launchd service `com.yasyf.orca-serve`"),
+            command="launchctl kickstart -k gui/501/com.acme.orca-serve",
+            transcript=order_transcript("The queue stopped draining — what is stuck?"),
+        ): Block(pattern="stops, unloads, or restarts launchd service `com.acme.orca-serve`"),
         ordered(
-            command="launchctl kickstart -k gui/501/com.yasyf.orca-serve",
-            commands={
-                **INLINE_COMMANDS,
-                "ccn answer search com.yasyf.orca-serve": inline_ruling(
-                    ORCA_RULING_BODY.format(order=ORCA_ORDER.replace("sipervisor", "supervisor")),
+            command="launchctl kickstart -k gui/501/com.acme.orca-serve",
+            commands=INLINE_COMMANDS
+            | {
+                "ccn answer search com.acme.orca-serve": inline_ruling(
+                    ORCA_RULING_BODY.format(order=ORCA_ORDER.replace("supervsior", "supervisor")),
                     written=ORDER_SAID + timedelta(minutes=2),
-                ),
+                )
             },
         ): Block(),
         ordered(
-            command="launchctl kickstart -k gui/501/com.yasyf.orca-serve.helper",
-            commands={**INLINE_COMMANDS, "ccn answer search com.yasyf.orca-serve.helper": ORCA_RULING},
+            command="launchctl kickstart -k gui/501/com.acme.orca-serve.helper",
+            commands=INLINE_COMMANDS | {"ccn answer search com.acme.orca-serve.helper": ORCA_RULING},
         ): Block(),
-        ordered(command="launchctl kickstart -k gui/501/com.yasyf.orca-serve", agent_id="lane-1"): Block(),
-        ordered(command='launchctl kickstart -k gui/501/com.yasyf.orca-serve; echo "EXIT=$?"'): Block(
+        ordered(command="launchctl kickstart -k gui/501/com.acme.orca-serve", agent_id="lane-1"): Block(),
+        ordered(command='launchctl kickstart -k gui/501/com.acme.orca-serve; echo "EXIT=$?"'): Block(
             pattern="alone on its line, piped at most, for an owner lift"
         ),
         guarded(

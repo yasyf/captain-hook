@@ -219,7 +219,7 @@ describe("pi capt-hook extension", () => {
   });
 
   it("blocks tool_call with guard unavailable on unreachable daemon without throwing on lifecycle events", async () => {
-    await withEnv({ CAPT_HOOKD_SOCKET: "" }, async () => {
+    await withEnv({ CAPT_HOOKD_SOCKET: "", PI_SESSION_ID: undefined }, async () => {
       const { handlers, notifications, ctx } = makeHarness();
       const { result, lines } = await captureStderr(async () => {
         await handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx);
@@ -294,20 +294,23 @@ describe("pi capt-hook extension", () => {
   it("blocks tool_call with guard unavailable after 2s timeout, warns without throwing on session_start, and reconnects cleanly", async () => {
     const hungHandshake = await startMockDaemon(() => {}, { hangHandshake: true });
     try {
-      await withEnv({ CAPT_HOOKD_SOCKET: hungHandshake.sockPath }, async () => {
-        const { handlers, notifications, ctx } = makeHarness();
-        const started = Date.now();
-        const { lines } = await captureStderr(() =>
-          handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx),
-        );
-        const elapsed = Date.now() - started;
-        assert.ok(elapsed >= 1_800 && elapsed < 4_000, `handshake bound missed: ${elapsed}ms`);
-        assert.equal(lines.length, 1);
-        assert.match(lines[0], /^guard unavailable: capt-hookd timeout after 2000ms\n$/);
-        assert.equal(notifications.length, 1);
-        assert.equal(notifications[0][1], "warning");
-        assert.equal(notifications[0][0], "guard unavailable: capt-hookd timeout after 2000ms");
-      });
+      await withEnv(
+        { CAPT_HOOKD_SOCKET: hungHandshake.sockPath, PI_SESSION_ID: undefined },
+        async () => {
+          const { handlers, notifications, ctx } = makeHarness();
+          const started = Date.now();
+          const { lines } = await captureStderr(() =>
+            handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx),
+          );
+          const elapsed = Date.now() - started;
+          assert.ok(elapsed >= 1_800 && elapsed < 4_000, `handshake bound missed: ${elapsed}ms`);
+          assert.equal(lines.length, 1);
+          assert.match(lines[0], /^guard unavailable: capt-hookd timeout after 2000ms\n$/);
+          assert.equal(notifications.length, 1);
+          assert.equal(notifications[0][1], "warning");
+          assert.equal(notifications[0][0], "guard unavailable: capt-hookd timeout after 2000ms");
+        },
+      );
     } finally {
       await hungHandshake.close();
     }
@@ -383,7 +386,7 @@ describe("pi capt-hook extension", () => {
     );
     const prevTestEnv = process.env.PI_EXT_TEST_ENV;
     try {
-      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath }, async () => {
+      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath, PI_SESSION_ID: undefined }, async () => {
         const { handlers, notifications, ctx } = makeHarness();
         await handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx);
         await daemon.waitForAck();
@@ -395,6 +398,8 @@ describe("pi capt-hook extension", () => {
         assert.equal(req.client_pid, process.pid);
         assert.equal(req.client_ppid, process.ppid);
         assert.equal(req.env.CAPT_HOOK_PROVIDER, "pi");
+        assert.equal(req.env.PI_SESSION_ID, "pi-sess-1");
+        assert.equal(process.env.PI_SESSION_ID, "pi-sess-1");
         assert.equal(parsed.session_id, "pi-sess-1");
         assert.equal(parsed.transcript_path, "/sessions/pi-sess-1.jsonl");
         assert.equal(process.env.PI_EXT_TEST_ENV, "loaded");
@@ -413,6 +418,35 @@ describe("pi capt-hook extension", () => {
       else process.env.PI_EXT_TEST_ENV = prevTestEnv;
       await daemon.close();
     }
+  });
+
+  it("exports PI_SESSION_ID on session_start and updates it on subsequent sessions", async () => {
+    const daemon = await startMockDaemon(({ reply }) => {
+      reply(encodeEventReply({ v: 1, type: "session.start.ok", id: "pi" }));
+    });
+    try {
+      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath, PI_SESSION_ID: undefined }, async () => {
+        const { handlers, ctx } = makeHarness({ sessionId: "pi-sess-a" });
+        await handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx);
+        assert.equal(process.env.PI_SESSION_ID, "pi-sess-a");
+        assert.equal(daemon.state.requests[0].req.env.PI_SESSION_ID, "pi-sess-a");
+
+        ctx.sessionManager.getSessionId = () => "pi-sess-b";
+        await handlers.get("session_start")({ type: "session_start", reason: "new" }, ctx);
+        assert.equal(process.env.PI_SESSION_ID, "pi-sess-b");
+        assert.equal(daemon.state.requests[1].req.env.PI_SESSION_ID, "pi-sess-b");
+      });
+    } finally {
+      await daemon.close();
+    }
+
+    await withEnv({ CAPT_HOOKD_SOCKET: "", PI_SESSION_ID: undefined }, async () => {
+      const { handlers, ctx } = makeHarness({ sessionId: "pi-sess-offline" });
+      await captureStderr(() =>
+        handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx),
+      );
+      assert.equal(process.env.PI_SESSION_ID, "pi-sess-offline");
+    });
   });
 
   it("handles input block, transform, and queued context", async () => {
@@ -1054,25 +1088,33 @@ describe("pi capt-hook extension", () => {
       }
     });
     try {
-      await withEnv({ CAPT_HOOKD_SOCKET: rejectedHandshake.sockPath }, async () => {
-        const { handlers, notifications, ctx } = makeHarness();
-        const { result, lines } = await captureStderr(async () => {
-          await handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx);
-          return await handlers.get("tool_call")(
-            { type: "tool_call", toolCallId: "hs-rej", toolName: "bash", input: { command: "ls" } },
-            ctx,
-          );
-        });
-        assert.equal(result?.block, true);
-        assert.ok(result.reason.includes("session slots full"));
-        assert.equal(lines.length, 2);
-        for (const line of lines) assert.ok(line.includes("session slots full"));
-        assert.equal(notifications.length, 2);
-        for (const [msg, level] of notifications) {
-          assert.equal(level, "warning");
-          assert.ok(msg.includes("session slots full"));
-        }
-      });
+      await withEnv(
+        { CAPT_HOOKD_SOCKET: rejectedHandshake.sockPath, PI_SESSION_ID: undefined },
+        async () => {
+          const { handlers, notifications, ctx } = makeHarness();
+          const { result, lines } = await captureStderr(async () => {
+            await handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx);
+            return await handlers.get("tool_call")(
+              {
+                type: "tool_call",
+                toolCallId: "hs-rej",
+                toolName: "bash",
+                input: { command: "ls" },
+              },
+              ctx,
+            );
+          });
+          assert.equal(result?.block, true);
+          assert.ok(result.reason.includes("session slots full"));
+          assert.equal(lines.length, 2);
+          for (const line of lines) assert.ok(line.includes("session slots full"));
+          assert.equal(notifications.length, 2);
+          for (const [msg, level] of notifications) {
+            assert.equal(level, "warning");
+            assert.ok(msg.includes("session slots full"));
+          }
+        },
+      );
 
       await withEnv({ CAPT_HOOKD_SOCKET: rejectedResp.sockPath }, async () => {
         const { handlers, notifications, ctx } = makeHarness();
@@ -1151,7 +1193,7 @@ describe("pi capt-hook extension", () => {
       }
     });
     try {
-      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath }, async () => {
+      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath, PI_SESSION_ID: undefined }, async () => {
         const { handlers, notifications, ctx } = makeHarness();
         const startOut = await captureStderr(() =>
           handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx),
@@ -1214,42 +1256,53 @@ describe("pi capt-hook extension", () => {
       },
     });
     try {
-      await withEnv({ CAPT_HOOKD_SOCKET: schemaDaemon.sockPath }, async () => {
-        const { handlers, notifications, ctx } = makeHarness();
-        const { result, lines } = await captureStderr(async () => {
-          await handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx);
-          const inp = await handlers.get("input")(
-            { type: "input", text: "run command", source: "interactive" },
-            ctx,
-          );
-          const first = await handlers.get("tool_call")(
-            { type: "tool_call", toolCallId: "mm-1", toolName: "bash", input: { command: "ls" } },
-            ctx,
-          );
-          const second = await handlers.get("tool_call")(
-            { type: "tool_call", toolCallId: "mm-2", toolName: "bash", input: { command: "pwd" } },
-            ctx,
-          );
-          await handlers.get("session_shutdown")({ type: "session_shutdown", reason: "quit" }, ctx);
-          return { inp, first, second };
-        });
+      await withEnv(
+        { CAPT_HOOKD_SOCKET: schemaDaemon.sockPath, PI_SESSION_ID: undefined },
+        async () => {
+          const { handlers, notifications, ctx } = makeHarness();
+          const { result, lines } = await captureStderr(async () => {
+            await handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx);
+            const inp = await handlers.get("input")(
+              { type: "input", text: "run command", source: "interactive" },
+              ctx,
+            );
+            const first = await handlers.get("tool_call")(
+              { type: "tool_call", toolCallId: "mm-1", toolName: "bash", input: { command: "ls" } },
+              ctx,
+            );
+            const second = await handlers.get("tool_call")(
+              {
+                type: "tool_call",
+                toolCallId: "mm-2",
+                toolName: "bash",
+                input: { command: "pwd" },
+              },
+              ctx,
+            );
+            await handlers.get("session_shutdown")(
+              { type: "session_shutdown", reason: "quit" },
+              ctx,
+            );
+            return { inp, first, second };
+          });
 
-        assert.equal(result.inp, undefined);
-        for (const blocked of [result.first, result.second]) {
-          assert.equal(blocked?.block, true);
-          assert.ok(blocked.reason.includes("captain-hook.host.v1"));
-          assert.ok(blocked.reason.includes("captain-hook.host.v2"));
-          assert.ok(blocked.reason.includes("protocol 3"));
-        }
-        assert.equal(lines.length, 1);
-        assert.ok(lines[0].includes("captain-hook.host.v1"));
-        assert.ok(lines[0].includes("captain-hook.host.v2"));
-        assert.equal(notifications.length, 1);
-        assert.equal(notifications[0][1], "warning");
-        assert.equal(notifications[0][0], result.first.reason);
-        assert.equal(schemaDaemon.state.connections, 1);
-        assert.equal(schemaDaemon.state.requests.length, 0);
-      });
+          assert.equal(result.inp, undefined);
+          for (const blocked of [result.first, result.second]) {
+            assert.equal(blocked?.block, true);
+            assert.ok(blocked.reason.includes("captain-hook.host.v1"));
+            assert.ok(blocked.reason.includes("captain-hook.host.v2"));
+            assert.ok(blocked.reason.includes("protocol 3"));
+          }
+          assert.equal(lines.length, 1);
+          assert.ok(lines[0].includes("captain-hook.host.v1"));
+          assert.ok(lines[0].includes("captain-hook.host.v2"));
+          assert.equal(notifications.length, 1);
+          assert.equal(notifications[0][1], "warning");
+          assert.equal(notifications[0][0], result.first.reason);
+          assert.equal(schemaDaemon.state.connections, 1);
+          assert.equal(schemaDaemon.state.requests.length, 0);
+        },
+      );
 
       await withEnv({ CAPT_HOOKD_SOCKET: protoDaemon.sockPath }, async () => {
         const { handlers, notifications, ctx } = makeHarness();
@@ -1311,7 +1364,7 @@ describe("pi capt-hook extension", () => {
       }
     });
     try {
-      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath }, async () => {
+      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath, PI_SESSION_ID: undefined }, async () => {
         const { handlers, notifications, ctx } = makeHarness();
         const startOut = await captureStderr(() =>
           handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx),

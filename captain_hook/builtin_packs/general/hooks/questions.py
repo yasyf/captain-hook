@@ -146,7 +146,7 @@ APPROVAL_CONDITIONS = (
 
 SSO_LOGIN = (
     "Both already handled (lanes stopped, tasks deleted). Nothing new. Waiting on your SSO login "
-    "(`! aws sso login --sso-session forge` and `! aws login`); every lane that depends on it is polling "
+    "(`! aws sso login --sso-session acme` and `! aws login`); every lane that depends on it is polling "
     "and will act on its own once it succeeds."
 )
 

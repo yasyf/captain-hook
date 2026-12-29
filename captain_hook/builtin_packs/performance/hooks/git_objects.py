@@ -154,7 +154,7 @@ hook(
     tests={
         Input(command='git log --all --oneline -S"type replicaRoutes" 2>/dev/null | head -5'): Warn(),
         Input(command="git log --all -G 'type.*replicaRoutes' | head -5"): Warn(),
-        Input(command="git -C ~/Code/monorepo -c core.pager=cat --no-pager log --all -Sneedle -n 5"): Warn(),
+        Input(command="git -C ~/Code/acme -c core.pager=cat --no-pager log --all -Sneedle -n 5"): Warn(),
         Input(command="timeout 30 git log --all --max-count=5 -Gneedle"): Warn(),
         Input(command="sh -c 'git log --all -Sneedle'"): Warn(),
         Input(command="sudo git log --all -n5 -Sneedle"): Warn(),
@@ -199,7 +199,7 @@ hook(
     max_fires=1,
     tests={
         Input(command="git cat-file -e HEAD~1"): Warn(pattern="--batch-check"),
-        Input(command="git -C ~/Code/monorepo cat-file -e HEAD"): Warn(),
+        Input(command="git -C ~/Code/acme cat-file -e HEAD"): Warn(),
         Input(command="git -c core.pager=cat cat-file -e HEAD"): Warn(),
         Input(command='for s in one two; do git cat-file -e "$s" || echo "$s"; done'): Warn(),
         Input(command="sh -c 'git cat-file -e HEAD'"): Warn(),

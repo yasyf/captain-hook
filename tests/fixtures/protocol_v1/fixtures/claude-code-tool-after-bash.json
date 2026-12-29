@@ -5,7 +5,7 @@
   "native_event": {
     "hook_event_name": "PostToolUse",
     "session_id": "dca7a05d-00e4-440f-a8ed-a35c7467d868",
-    "cwd": "/home/owner/.vcache/scratch/runs",
+    "cwd": "/home/dev/work/runs",
     "tool_use_id": "toolu_01BVB5r8m3KpozsgpkQ8knqf",
     "tool_name": "Bash",
     "tool_input": {
@@ -28,7 +28,7 @@
       "harness": "claude-code",
       "harness_version": "2.1.326",
       "session_id": "dca7a05d-00e4-440f-a8ed-a35c7467d868",
-      "cwd": "/home/owner/.vcache/scratch/runs",
+      "cwd": "/home/dev/work/runs",
       "timestamp_ms": 1794906031304,
       "native_event": "PostToolUse"
     },

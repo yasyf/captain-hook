@@ -155,7 +155,6 @@ VERIFY = "Verify a pid you started with `ps -o pid,ppid,pgid,lstart,command -p <
 KILL_FIX = f"{VERIFY} and run `kill <pid>` alone."
 RENICE_FIX = f"{VERIFY} and run `renice -n <priority> -p <pid>` alone."
 SPELLING_LIMIT = 60
-SESSION_ENV = re.compile(r"(?<!\S)CLAUDE_CODE_SESSION_ID=(\S*)")
 DRIVE_VAR = "CLAUDE_LONG_RUNNING_DRIVE"
 DRIVE_ENV = re.compile(rf"(?<!\S){DRIVE_VAR}=(\S*)")
 DRIVE_BINDINGS = (
@@ -818,8 +817,7 @@ def launched(row: ProcessRow, names: frozenset[str]) -> bool:
 def foreign(row: ProcessRow, session: str) -> bool:
     if isinstance(timeout := probe_timeout("read a process environment"), Unreadable):
         return False
-    ids = set(SESSION_ENV.findall(proc.environment(row, timeout=timeout) or ""))
-    return bool(ids) and ids != {session}
+    return bool(ids := reqenv.session_env_ids(proc.environment(row, timeout=timeout) or "")) and ids != {session}
 
 
 def spawned_rows(ownership: Ownership, since: datetime, names: frozenset[str], session: str) -> list[ProcessRow]:
@@ -930,7 +928,7 @@ class Drive:
     def started(self, environment: str) -> bool:
         if drives := set(DRIVE_ENV.findall(environment)):
             return drives == {self.name}
-        return bool(sessions := set(SESSION_ENV.findall(environment))) and sessions <= self.sessions
+        return bool(sessions := reqenv.session_env_ids(environment)) and sessions <= self.sessions
 
     def holds(self, row: ProcessRow) -> bool:
         places = (resolve_long_running_state() / self.name, PurePath(self.checkout))
@@ -1023,7 +1021,7 @@ class Facts:
         if self.session is None:
             return False
         shown = self.starter(row, table)
-        return shown is not None and set(SESSION_ENV.findall(shown)) == {self.session}
+        return shown is not None and reqenv.session_env_ids(shown) == {self.session}
 
     @cached_property
     def drive(self) -> Drive | None:

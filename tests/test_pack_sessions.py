@@ -85,7 +85,7 @@ MAC = table(
     row(
         900,
         1,
-        "/Users/yasyf/Applications/Captain Hook.app/Contents/Helpers/capt-hookd serve",
+        "/Users/dev/Applications/Captain Hook.app/Contents/Helpers/capt-hookd serve",
         started="2026-09-30T05:55:00",
     ),
     row(1445, 1, "/Applications/Orca.app/Contents/MacOS/Orca", started="2026-09-30T05:58:20"),
@@ -99,7 +99,7 @@ MAC = table(
     row(
         14545,
         1743,
-        "/usr/bin/login -flpq yasyf /bin/bash --noprofile --norc -p -c orca-tcc-login",
+        "/usr/bin/login -flpq dev /bin/bash --noprofile --norc -p -c orca-tcc-login",
         uid=0,
         started="2026-09-30T06:01:00",
     ),
@@ -111,7 +111,7 @@ MAC = table(
     row(
         5988,
         1743,
-        "/usr/bin/login -flpq yasyf /bin/bash --noprofile --norc -p -c orca-tcc-login",
+        "/usr/bin/login -flpq dev /bin/bash --noprofile --norc -p -c orca-tcc-login",
         uid=0,
         started="2026-09-30T05:59:00",
     ),
@@ -123,7 +123,7 @@ MAC = table(
     row(
         8300,
         1743,
-        "/usr/bin/login -flpq yasyf /bin/bash --noprofile --norc -p -c orca-tcc-login",
+        "/usr/bin/login -flpq dev /bin/bash --noprofile --norc -p -c orca-tcc-login",
         uid=0,
         started="2026-09-30T06:04:00",
     ),
@@ -156,7 +156,7 @@ TWO_AGENT_TERMINALS = table(
     row(17002, 17001, "codex --dangerously-bypass-approvals-and-sandbox", started="2026-09-30T06:53:05"),
 )
 CODEX_HOOK = 8320
-CODEX_WATCH = "ccx vcs pr watch Forge-AI/monorepo#51766 --until landed"
+CODEX_WATCH = "ccx vcs pr watch acme/app#51766 --until landed"
 CODEX_DAEMON_HOOK = 28400
 CODEX_LANE = table(
     *TWO_AGENT_TERMINALS.rows.values(),
@@ -312,9 +312,14 @@ def bash(command: str, **fields: Any) -> Input:
 
 
 def decide(
-    command: str, tmp_path: Path, *, event: Event = Event.PreToolUse, client_ppid: int = HOOK_SHELL
+    command: str,
+    tmp_path: Path,
+    *,
+    event: Event = Event.PreToolUse,
+    client_ppid: int = HOOK_SHELL,
+    env: dict[str, str] | None = None,
 ) -> str | None:
-    return decide_input(bash(command), tmp_path, event=event, client_ppid=client_ppid)
+    return decide_input(bash(command), tmp_path, event=event, client_ppid=client_ppid, env=env)
 
 
 def stop(tool_input: dict[str, Any], **fields: Any) -> Input:
@@ -449,13 +454,32 @@ class TestCodexSessionChildren:
 
 
 class TestSessionStartedChildren:
+    @pytest.mark.parametrize(
+        ("env", "shown"),
+        [
+            pytest.param(None, " HOME=/Users/dev CLAUDE_CODE_SESSION_ID=s1 CLAUDECODE=1", id="claude"),
+            pytest.param(
+                {"CAPT_HOOK_PROVIDER": "pi"}, " HOME=/Users/dev PI_SESSION_ID=s1 PI_CODING_AGENT=1", id="pi"
+            ),
+            pytest.param(
+                {"CAPT_HOOK_PROVIDER": "pi"},
+                " CLAUDE_CODE_SESSION_ID=parent-claude PI_SESSION_ID=s1",
+                id="pi_started_from_claude",
+            ),
+            pytest.param(
+                {"CAPT_HOOK_PROVIDER": "claude"},
+                " PI_SESSION_ID=parent-pi CLAUDE_CODE_SESSION_ID=s1",
+                id="claude_started_from_pi",
+            ),
+        ],
+    )
     def test_a_child_carrying_this_sessions_id_may_be_killed(
-        self, general_pack: None, environs: dict[int, str], tmp_path: Path
+        self, general_pack: None, environs: dict[int, str], tmp_path: Path, env: dict[str, str] | None, shown: str
     ) -> None:
-        environs[31337] = " HOME=/Users/dev CLAUDE_CODE_SESSION_ID=s1 CLAUDECODE=1"
-        assert decide("kill 31337", tmp_path) is None
-        assert decide("kill -9 31337", tmp_path) is None
-        assert decide("renice -n 5 -p 31337", tmp_path) is None
+        environs[31337] = shown
+        assert decide("kill 31337", tmp_path, env=env) is None
+        assert decide("kill -9 31337", tmp_path, env=env) is None
+        assert decide("renice -n 5 -p 31337", tmp_path, env=env) is None
 
     def test_a_detached_process_this_session_started_may_be_killed(
         self, general_pack: None, environs: dict[int, str], tmp_path: Path
@@ -464,32 +488,55 @@ class TestSessionStartedChildren:
         assert decide("kill 7777", tmp_path) is None
         assert decide("kill 7777", tmp_path, client_ppid=424242) is None
 
+    @pytest.mark.parametrize(
+        ("env", "var"),
+        [
+            pytest.param(None, "CLAUDE_CODE_SESSION_ID", id="claude"),
+            pytest.param({"CAPT_HOOK_PROVIDER": "pi"}, "PI_SESSION_ID", id="pi"),
+        ],
+    )
     def test_a_reparented_watcher_is_killable_only_for_its_own_session(
-        self, general_pack: None, environs: dict[int, str], fake_table: dict[str, ProcessTable | None], tmp_path: Path
+        self,
+        general_pack: None,
+        environs: dict[int, str],
+        fake_table: dict[str, ProcessTable | None],
+        tmp_path: Path,
+        env: dict[str, str] | None,
+        var: str,
     ) -> None:
         own_watcher = row(51200, 1, "gh pr checks 745 --watch --interval 60", started="2026-09-30T06:31:00")
         other_watcher = row(51201, 1, "gh pr checks 746 --watch --interval 60", started="2026-09-30T06:31:00")
-        environs[51200] = " CLAUDE_CODE_SESSION_ID=s1"
-        environs[51201] = " CLAUDE_CODE_SESSION_ID=s2"
+        environs[51200] = f" {var}=s1"
+        environs[51201] = f" {var}=s2"
         fake_table["table"] = table(*MAC.rows.values(), own_watcher, other_watcher)
-        assert decide("kill 51200", tmp_path) is None
-        assert "no agent ancestor to vouch for it" in (decide("kill 51201", tmp_path) or "")
+        assert decide("kill 51200", tmp_path, env=env) is None
+        assert "no agent ancestor to vouch for it" in (decide("kill 51201", tmp_path, env=env) or "")
 
     @pytest.mark.parametrize(
-        "shown",
+        ("env", "shown"),
         [
-            pytest.param(" CLAUDE_CODE_SESSION_ID=s2", id="another_session"),
-            pytest.param(" CLAUDE_CODE_SESSION_ID=s1 CLAUDE_CODE_SESSION_ID=s2", id="two_sessions"),
-            pytest.param(" XCLAUDE_CODE_SESSION_ID=s1", id="another_variable"),
-            pytest.param(" CLAUDE_CODE_SESSION_ID=s10", id="id_prefix"),
-            pytest.param("", id="no_session"),
+            pytest.param(None, " CLAUDE_CODE_SESSION_ID=s2", id="another_session"),
+            pytest.param({"CAPT_HOOK_PROVIDER": "pi"}, " PI_SESSION_ID=s2", id="another_pi_session"),
+            pytest.param(None, " CLAUDE_CODE_SESSION_ID=s1 CLAUDE_CODE_SESSION_ID=s2", id="two_sessions"),
+            pytest.param(
+                {"CAPT_HOOK_PROVIDER": "pi"},
+                " CLAUDE_CODE_SESSION_ID=s1 PI_SESSION_ID=s2",
+                id="pi_in_claude_another_pi_session",
+            ),
+            pytest.param({"CAPT_HOOK_PROVIDER": "pi"}, " CLAUDE_CODE_SESSION_ID=s1", id="pi_seeing_only_claude_var"),
+            pytest.param(None, " PI_SESSION_ID=s1", id="claude_seeing_only_pi_var"),
+            pytest.param(None, " XCLAUDE_CODE_SESSION_ID=s1", id="another_variable"),
+            pytest.param({"CAPT_HOOK_PROVIDER": "pi"}, " XPI_SESSION_ID=s1", id="another_pi_variable"),
+            pytest.param(None, " CLAUDE_CODE_SESSION_ID=s10", id="id_prefix"),
+            pytest.param({"CAPT_HOOK_PROVIDER": "pi"}, " PI_SESSION_ID=s10", id="pi_id_prefix"),
+            pytest.param(None, "", id="no_session"),
         ],
     )
     def test_any_other_environment_has_no_creation_proof(
-        self, general_pack: None, environs: dict[int, str], tmp_path: Path, shown: str
+        self, general_pack: None, environs: dict[int, str], tmp_path: Path, env: dict[str, str] | None, shown: str
     ) -> None:
         environs[31337] = shown
-        assert "no recorded per-task creation identity" in (decide("kill 31337", tmp_path) or "")
+        assert "no recorded per-task creation identity" in (decide("kill 31337", tmp_path, env=env) or "")
 
     def test_a_recycled_or_unreadable_pid_has_no_creation_proof(
         self, general_pack: None, environs: dict[int, str], tmp_path: Path
@@ -671,11 +718,18 @@ def orphan(pid: int, command: str = WATCH, *, pgid: int | None = None, started: 
     return ProcessRow(pid, 1, pgid or pid - 1, 501, begun, command)
 
 
-def in_session(inp: Input, tmp_path: Path, session: Path, event: Event = Event.PreToolUse) -> dict[str, Any] | None:
+def in_session(
+    inp: Input,
+    tmp_path: Path,
+    session: Path,
+    event: Event = Event.PreToolUse,
+    *,
+    env: dict[str, str] | None = None,
+) -> dict[str, Any] | None:
     evt = input_to_event(event, inp)
     evt.ctx.session = SessionStore(session)
     evt._raw["tool_use_id"] = "toolu_launch"
-    with reqenv.use_request(overrides()):
+    with reqenv.use_request(overrides(env=env)):
         return dispatch(event, evt, session_dir=tmp_path)
 
 
@@ -685,17 +739,20 @@ def launch(
     fake_table: dict[str, ProcessTable | None],
     *spawned: ProcessRow,
     agent: str | None = None,
+    env: dict[str, str] | None = None,
 ) -> Path:
     session = tmp_path / "session"
     session.mkdir()
-    assert in_session(bash(command, agent_id=agent), tmp_path, session) is None
+    assert in_session(bash(command, agent_id=agent), tmp_path, session, env=env) is None
     fake_table["table"] = table(*MAC.rows.values(), *spawned)
-    assert in_session(bash(command, agent_id=agent), tmp_path, session, Event.PostToolUse) is None
+    assert in_session(bash(command, agent_id=agent), tmp_path, session, Event.PostToolUse, env=env) is None
     return session
 
 
-def killing(pid: int, tmp_path: Path, session: Path, *, agent: str | None = None) -> str | None:
-    return reason(in_session(bash(f"kill {pid}", agent_id=agent), tmp_path, session))
+def killing(
+    pid: int, tmp_path: Path, session: Path, *, agent: str | None = None, env: dict[str, str] | None = None
+) -> str | None:
+    return reason(in_session(bash(f"kill {pid}", agent_id=agent), tmp_path, session, env=env))
 
 
 class TestSpawnRecords:
@@ -776,6 +833,47 @@ class TestSpawnRecords:
         session = launch("sleep 5 &", tmp_path, fake_table, ProcessRow(4300, 115, 4300, 501, now, "sleep 5"))
         assert "runs under claude 14462" in (killing(4300, tmp_path, session) or "")
 
+    @pytest.mark.parametrize(
+        ("env", "shown"),
+        [
+            pytest.param(None, " CLAUDE_CODE_SESSION_ID=other-claude", id="claude"),
+            pytest.param({"CAPT_HOOK_PROVIDER": "pi"}, " PI_SESSION_ID=other-pi", id="pi"),
+            pytest.param(
+                {"CAPT_HOOK_PROVIDER": "pi"},
+                " CLAUDE_CODE_SESSION_ID=s1 PI_SESSION_ID=other-pi",
+                id="pi_in_claude_another_pi",
+            ),
+        ],
+    )
+    def test_a_detached_process_carrying_another_session_is_not_recorded(
+        self,
+        general_pack: None,
+        environs: dict[int, str],
+        fake_table: dict[str, ProcessTable | None],
+        tmp_path: Path,
+        env: dict[str, str] | None,
+        shown: str,
+    ) -> None:
+        environs[51159] = shown
+        session = launch(LAUNCH, tmp_path, fake_table, orphan(51159), orphan(51161), env=env)
+        assert killing(51161, tmp_path, session, env=env) is None
+        assert "no agent ancestor to vouch for it" in (killing(51159, tmp_path, session, env=env) or "")
+
+    def test_a_pi_session_started_from_claude_records_its_own_mixed_env_child(
+        self,
+        general_pack: None,
+        environs: dict[int, str],
+        fake_table: dict[str, ProcessTable | None],
+        tmp_path: Path,
+    ) -> None:
+        pi_env = {"CAPT_HOOK_PROVIDER": "pi"}
+        environs[51159] = " CLAUDE_CODE_SESSION_ID=parent-claude PI_SESSION_ID=s1"
+        environs[51161] = " CLAUDE_CODE_SESSION_ID=parent-claude PI_SESSION_ID=other-pi"
+        session = launch(LAUNCH, tmp_path, fake_table, orphan(51159), orphan(51161), env=pi_env)
+        environs.pop(51159)
+        assert killing(51159, tmp_path, session, env=pi_env) is None
+        assert "no agent ancestor to vouch for it" in (killing(51161, tmp_path, session, env=pi_env) or "")
+
 
 class TestScratchOrphans:
     def scratch(self, started: datetime, ppid: int = 1) -> ProcessRow:
@@ -852,22 +950,40 @@ class TestDriveLeftovers:
         return write_drive(home, "d2", {"coordinator": "r9"})
 
     @pytest.mark.parametrize(
-        ("pid", "shown"),
+        ("pid", "shown", "env"),
         [
-            pytest.param(52000, " CLAUDE_CODE_SESSION_ID=r0", id="desk_runner_from_an_earlier_root"),
-            pytest.param(52001, " CLAUDE_CODE_SESSION_ID=r0", id="live_desk_runner_child"),
-            pytest.param(52002, " CLAUDE_CODE_SESSION_ID=w7 CLAUDE_LONG_RUNNING_DRIVE=d1", id="orca_worker_orphan"),
-            pytest.param(52003, " CLAUDE_LONG_RUNNING_DRIVE=d1", id="dev_server_in_an_ended_lanes_terminal"),
-            pytest.param(52005, " CLAUDE_CODE_SESSION_ID=h-1", id="handler_session"),
+            pytest.param(52000, " CLAUDE_CODE_SESSION_ID=r0", None, id="desk_runner_from_an_earlier_root"),
+            pytest.param(
+                52000, " PI_SESSION_ID=r0", {"CAPT_HOOK_PROVIDER": "pi"}, id="pi_desk_runner_from_an_earlier_root"
+            ),
+            pytest.param(
+                52000,
+                " CLAUDE_CODE_SESSION_ID=outside PI_SESSION_ID=r0",
+                {"CAPT_HOOK_PROVIDER": "pi"},
+                id="pi_desk_runner_started_from_claude",
+            ),
+            pytest.param(52001, " CLAUDE_CODE_SESSION_ID=r0", None, id="live_desk_runner_child"),
+            pytest.param(
+                52002, " CLAUDE_CODE_SESSION_ID=w7 CLAUDE_LONG_RUNNING_DRIVE=d1", None, id="orca_worker_orphan"
+            ),
+            pytest.param(52003, " CLAUDE_LONG_RUNNING_DRIVE=d1", None, id="dev_server_in_an_ended_lanes_terminal"),
+            pytest.param(52005, " CLAUDE_CODE_SESSION_ID=h-1", None, id="handler_session"),
         ],
     )
     def test_a_leftover_the_drive_started_may_be_ended(
-        self, general_pack: None, environs: dict[int, str], registry: Path, tmp_path: Path, pid: int, shown: str
+        self,
+        general_pack: None,
+        environs: dict[int, str],
+        registry: Path,
+        tmp_path: Path,
+        pid: int,
+        shown: str,
+        env: dict[str, str] | None,
     ) -> None:
         environs[pid] = shown
-        assert decide(f"kill {pid}", tmp_path) is None
-        assert decide(f"kill -9 {pid}", tmp_path, client_ppid=424242) is None
-        assert decide(f"renice -n 5 -p {pid}", tmp_path) is None
+        assert decide(f"kill {pid}", tmp_path, env=env) is None
+        assert decide(f"kill -9 {pid}", tmp_path, client_ppid=424242, env=env) is None
+        assert decide(f"renice -n 5 -p {pid}", tmp_path, env=env) is None
 
     @pytest.mark.parametrize(
         "broken",
@@ -895,20 +1011,32 @@ class TestDriveLeftovers:
         assert (decide_input(worker, tmp_path) or "").endswith(ASKED_READ.format(pid=52002))
 
     @pytest.mark.parametrize(
-        "shown",
+        ("shown", "env"),
         [
-            pytest.param(" CLAUDE_CODE_SESSION_ID=r9", id="another_drives_root"),
-            pytest.param(" CLAUDE_LONG_RUNNING_DRIVE=d2", id="another_drive"),
-            pytest.param(" CLAUDE_CODE_SESSION_ID=r0 CLAUDE_LONG_RUNNING_DRIVE=d2", id="mixed"),
-            pytest.param(" CLAUDE_CODE_SESSION_ID=r0 CLAUDE_CODE_SESSION_ID=r9", id="two_sessions"),
-            pytest.param("", id="no_identity"),
+            pytest.param(" CLAUDE_CODE_SESSION_ID=r9", None, id="another_drives_root"),
+            pytest.param(" PI_SESSION_ID=r9", {"CAPT_HOOK_PROVIDER": "pi"}, id="another_drives_pi_root"),
+            pytest.param(" CLAUDE_LONG_RUNNING_DRIVE=d2", None, id="another_drive"),
+            pytest.param(" CLAUDE_CODE_SESSION_ID=r0 CLAUDE_LONG_RUNNING_DRIVE=d2", None, id="mixed"),
+            pytest.param(" CLAUDE_CODE_SESSION_ID=r0 CLAUDE_CODE_SESSION_ID=r9", None, id="two_sessions"),
+            pytest.param(
+                " CLAUDE_CODE_SESSION_ID=r0 PI_SESSION_ID=r9",
+                {"CAPT_HOOK_PROVIDER": "pi"},
+                id="mixed_harness_another_pi_root",
+            ),
+            pytest.param("", None, id="no_identity"),
         ],
     )
     def test_a_process_the_drive_did_not_start_stays_blocked(
-        self, general_pack: None, environs: dict[int, str], registry: Path, tmp_path: Path, shown: str
+        self,
+        general_pack: None,
+        environs: dict[int, str],
+        registry: Path,
+        tmp_path: Path,
+        shown: str,
+        env: dict[str, str] | None,
     ) -> None:
         environs[52002] = shown
-        message = decide("kill 52002", tmp_path)
+        message = decide("kill 52002", tmp_path, env=env)
         assert message is not None
         assert "with no agent ancestor to vouch for it" in message
         assert (
@@ -1952,7 +2080,7 @@ class TestTerminalClose:
             f"{ORCA_GC} --run run_7715a23a5657 --dispatch ctx_d83bbb927995",
             f"{ORCA_GC} --run run_7715a23a5657 --dispatch ctx_1 --dispatch ctx_2",
             f"/Users/dev/.claude/plugins/cache/skills/long-running/0.7.1/bin/{ORCA_GC} --run run_1",
-            f"cd /Users/dev/monorepo && {ORCA_GC} --run run_1 --dispatch ctx_1 2>&1 | tail -20",
+            f"cd /Users/dev/acme && {ORCA_GC} --run run_1 --dispatch ctx_1 2>&1 | tail -20",
         ],
     )
     def test_the_roots_orca_gc_run_is_not_refused(
@@ -2511,7 +2639,7 @@ class TestOwnerNamedLifts:
 ORCA_SERVER = 3853
 ORCA_SERVER_TABLE = table(
     *MAC.rows.values(),
-    row(77636, 1, "bash /Users/yasyf/.local/bin/orca-serve-supervisor --pairing-address 100.113.56.52"),
+    row(77636, 1, "bash /Users/dev/.local/bin/orca-serve-supervisor --pairing-address 100.64.0.1"),
     row(
         3832,
         77636,
@@ -2521,13 +2649,11 @@ ORCA_SERVER_TABLE = table(
     row(
         ORCA_SERVER,
         3832,
-        "/Applications/Orca.app/Contents/MacOS/Orca --user-data-dir=/Users/yasyf/Library/Application Support/orca "
+        "/Applications/Orca.app/Contents/MacOS/Orca --user-data-dir=/Users/dev/Library/Application Support/orca "
         "--serve --serve-pairing-address 100.1.1.1",
     ),
 )
-SERVER_ORDER = (
-    "Also restart the orca server (app server, with the launch daemon, not sipervisor or any sessions or agents)"
-)
+SERVER_ORDER = "Also restart the app daemon (via launchd, not supervisor or any live sessions)"
 
 
 def ordered_turns(words: str, said: datetime) -> list[dict[str, Any]]:

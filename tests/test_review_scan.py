@@ -244,14 +244,14 @@ JUNK_CREATE_TEXTS: tuple[tuple[str, str], ...] = (
     ("agent_relay", 'Another Claude session sent a message:\n<teammate-message teammate_id="hook-finder">'),
     ("agent_stop_notice_count", '6 background agents were stopped by the user: "Explore the local repo ..."'),
     ("agent_stop_notice_named", 'Background agent "Re-organize cc-review chapters" was stopped by the user.'),
-    ("at_path_handoff_typo", "@/Users/yasyf/plans/shimmying-waddling-porcupine.md go ahesd"),
+    ("at_path_handoff_typo", "@/Users/dev/plans/shimmying-waddling-porcupine.md go ahesd"),
     ("limits_reset_typo", "conitnue, limits have been reset"),
     ("limits_reset_lead", "Session limits reset, continue"),
     ("plan_approved_begin", "Plan approved, begin"),
     ("plan_approved_typo_verb", "Approced, begin implementing end to end"),
     ("plan_approved_typo_begin", "Plan approved, bgin"),
     ("plan_approved_go_ahead", "Approved, go ahead"),
-    ("plan_approved_at_path", "Plan approved, begin: @/Users/yasyf/plans/cookies.md"),
+    ("plan_approved_at_path", "Plan approved, begin: @/Users/dev/plans/cookies.md"),
     ("env_command_lead", "DEBUG=0 ccp run --permission-mode plan --resume\npanic: nil deref"),
     ("quoted_paste_single", "> cc-transcript 6.0.0 backend mismatch (stdout vs -o file)"),
     ("quoted_paste_wrapped", "> ⏺ Diagnosis is conclusive. The plumbing worked\n  - 15 cookies captured"),
@@ -274,7 +274,7 @@ GENUINE_TAIL_TEXTS: tuple[tuple[str, str], ...] = (
 AT_PATH_STANDALONE_HANDOFFS: tuple[tuple[str, str], ...] = (
     ("read_it", "@bench/PLAN.md read it"),
     ("pick_up", "@bench/HANDOFF.md pick up"),
-    ("go_ahead", "@/Users/yasyf/plans/floating-crescent.md go ahead."),
+    ("go_ahead", "@/Users/dev/plans/floating-crescent.md go ahead."),
 )
 
 # Multi-directive ``@path`` handoffs lifted verbatim from the corpus: their trailing

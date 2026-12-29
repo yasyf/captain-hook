@@ -10,7 +10,7 @@
         "harness": "pi",
         "harness_version": "1.10.0",
         "session_id": "01a27f6a-0cc4-76cb-b549-24642e3367ab",
-        "cwd": "/Users/yasyf/Code/pi-core-spike",
+        "cwd": "/Users/dev/Code/example-project",
         "timestamp_ms": 1797434100000,
         "native_event": "session_shutdown"
       },
@@ -30,7 +30,7 @@
         "harness": "pi",
         "harness_version": "1.10.0",
         "session_id": "01a27f6a-0cc4-76cb-b549-24642e3367ab",
-        "cwd": "/Users/yasyf/Code/pi-core-spike",
+        "cwd": "/Users/dev/Code/example-project",
         "timestamp_ms": 1797434005000,
         "native_event": "input"
       },
@@ -69,7 +69,7 @@
         "harness": "pi",
         "harness_version": "1.10.0",
         "session_id": "01a27f6a-0cc4-76cb-b549-24642e3367ab",
-        "cwd": "/Users/yasyf/Code/pi-core-spike",
+        "cwd": "/Users/dev/Code/example-project",
         "timestamp_ms": 1797434050000,
         "native_event": "session_before_compact"
       },
@@ -98,7 +98,7 @@
         "harness": "claude-code",
         "harness_version": "2.1.326",
         "session_id": "dca7a05d-00e4-440f-a8ed-a35c7467d868",
-        "cwd": "/home/owner/.vcache/scratch/runs",
+        "cwd": "/home/dev/work/runs",
         "timestamp_ms": 1794906035000,
         "native_event": "PermissionRequest"
       },
@@ -133,7 +133,7 @@
         "harness": "claude-code",
         "harness_version": "2.1.326",
         "session_id": "dca7a05d-00e4-440f-a8ed-a35c7467d868",
-        "cwd": "/home/owner/.vcache/scratch/runs",
+        "cwd": "/home/dev/work/runs",
         "timestamp_ms": 1794906040000,
         "native_event": "SubagentStart"
       },
@@ -157,7 +157,7 @@
         "harness": "claude-code",
         "harness_version": "2.1.326",
         "session_id": "dca7a05d-00e4-440f-a8ed-a35c7467d868",
-        "cwd": "/home/owner/.vcache/scratch/runs",
+        "cwd": "/home/dev/work/runs",
         "timestamp_ms": 1794906049000,
         "native_event": "SubagentStop"
       },
@@ -182,7 +182,7 @@
         "harness": "claude-code",
         "harness_version": "2.1.326",
         "session_id": "dca7a05d-00e4-440f-a8ed-a35c7467d868",
-        "cwd": "/home/owner/.vcache/scratch/runs",
+        "cwd": "/home/dev/work/runs",
         "timestamp_ms": 1794906055000,
         "native_event": "Notification"
       },

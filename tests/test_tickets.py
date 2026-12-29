@@ -48,14 +48,14 @@ TREE = "root-session"
 PLACE = {"channel": "C1", "thread": "1.2"}
 ELSEWHERE = {"channel": "C1", "thread": "9.9"}
 ASK = "Ask the user for permission for exactly this action."
-DRAFT = "_(Yasyf's Claude)_ Hi Michael, the box has been live since Sep 23."
+DRAFT = "_(Dev's Claude)_ Hi Alex, the box has been live since Sep 23."
 BOARD = {
     "doc": {
         "blocks": [
             {
                 "id": "card-gap",
                 "type": "card",
-                "title": "5. Reply to Michael in #reco-gap",
+                "title": "5. Reply to Alex in #ops-gap",
                 "summary": "The bot is not in that channel, so this posts through your account.",
                 "children": [
                     {"id": "gap-draft", "type": "markdown", "md": DRAFT},
@@ -72,7 +72,7 @@ BOARD = {
     },
     "interactions": {
         "decisions": {"gap-approval": {"verdict": "approved"}, "perm-approval": {"verdict": "rejected"}},
-        "feedback": {"perm-approval": [{"id": "f1", "text": "you'll have to DM josh L on slack"}]},
+        "feedback": {"perm-approval": [{"id": "f1", "text": "you'll have to DM sam L on slack"}]},
     },
 }
 
@@ -276,23 +276,23 @@ class TestConditions:
         assert [item.id for item in found(UserAnswered(Names(), approved=False), ctx) or []] == ["ask:q#0", "ask:q#1"]
 
     def test_user_answered_reads_typed_words_that_hold_nothing_back(self) -> None:
-        go = answer("Post in C1, thread 1.2?", {"Yes": "", "No": ""}, typed="go ahead, and mention Tevon")
+        go = answer("Post in C1, thread 1.2?", {"Yes": "", "No": ""}, typed="go ahead, and mention Jordan")
         wait = answer("Post in C1, thread 1.2?", {"Yes": "", "No": ""}, typed="not yet", ident="ask:q#1")
         assert [item.id for item in found(UserAnswered(), context(answers=[go, wait])) or []] == ["ask:q#0"]
 
     def test_words_typed_beyond_a_pick_decide_over_the_pick(self) -> None:
-        options = {"Restack and merge": "", "Wait for Sikan": "", "Leave it to Sikan": ""}
+        options = {"Restack and merge": "", "Wait for Casey": "", "Leave it to Casey": ""}
         rider = answer(
-            "Sikan's fix is approved. What now?",
+            "Casey's fix is approved. What now?",
             options,
-            chosen="Leave it to Sikan",
+            chosen="Leave it to Casey",
             typed="3, DM him and ask if he needs help",
         )
         bare = answer(
-            "Sikan's fix is approved. What now?", options, chosen="Leave it to Sikan", typed="3", ident="ask:q#1"
+            "Casey's fix is approved. What now?", options, chosen="Leave it to Casey", typed="3", ident="ask:q#1"
         )
         held = answer(
-            "Sikan's fix is approved. What now?",
+            "Casey's fix is approved. What now?",
             options,
             chosen="Restack and merge",
             typed="1, but wait for CI",
@@ -363,7 +363,7 @@ class TestBoard:
 
         approval = next(item for item in board_answers(BOARD) if item.id == "board:decision:gap-approval")
         assert approval.detail.startswith(
-            "board card: 5. Reply to Michael in #reco-gap\n"
+            "board card: 5. Reply to Alex in #ops-gap\n"
             "The bot is not in that channel, so this posts through your account.\n"
             f"{DRAFT}\n"
             "question: Post this reply in his thread?"
@@ -650,7 +650,7 @@ class TestBoard:
         from captain_hook.session import SessionStore
         from captain_hook.testing.helpers import fixture_session
 
-        typed = "also need to create a thread in epd-sprint1 and update anubhav there"
+        typed = "also need to create a thread in team-sprint1 and update pat there"
         banner = "The user doesn't want to proceed with this tool use. The tool use was rejected. "
         wrapper = f"{banner}{USER_SAID_MARKER}{typed}\n\n{USER_SAID_TRAILER} may contain a correction."
         send = T.tool("slack_send", id="toolu_send", channel_id="C1", text="hi")
@@ -835,7 +835,7 @@ class TestDecide:
 
     def test_a_citation_matches_its_suffix_mangled_prefix_or_quoted_words(self) -> None:
         said = Evidence(id="words:1a2b3c4d5e6f", source="prompt", quote="post it in the alerts thread")
-        feedback = Evidence(id="board:feedback:app-perm:4d39f078", source="board", quote="share the url with josh")
+        feedback = Evidence(id="board:feedback:app-perm:4d39f078", source="board", quote="share the url with sam")
         assert cited([said], ["1a2b3c4d5e6f"]) == [said]
         for cite in ("words:4d39f078", "[board:feedback:app-perm:4d39f078] board said 2026-10-03 5:16 PM"):
             assert cited([feedback], [cite]) == [feedback]

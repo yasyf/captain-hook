@@ -171,7 +171,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The sessions guard unloads a launchd job that hosts no session on the owner's ruling to unload it,
   and never one that hosts a session.** `launchctl_stops_service` passed a `launchctl bootout` of any
   label a cc-notes answer named, so answers keeping `com.example.port-gap` loaded or
-  authorizing one restart of `com.yasyf.orca-serve` lifted their bootouts too, while the drive's own
+  authorizing one restart of `com.example.orca-serve` lifted their bootouts too, while the drive's own
   desks passed by a separate check. Now one `hosts_no_session` read, `launchctl print`, classes the
   job's program and every argument as `process_class` and `programs` class a process, counts the `lr
   supervisor` desk a host, and refuses a live pid or process group holding a protected process; a lone

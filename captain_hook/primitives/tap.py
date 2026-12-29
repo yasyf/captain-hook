@@ -15,6 +15,7 @@ from captain_hook.app import on
 from captain_hook.bindings import tokens
 from captain_hook.cmd import Cmd
 from captain_hook.conditions import any_condition, check_condition
+from captain_hook.harness.registry import current_provider
 from captain_hook.state import SeenKeys
 from captain_hook.types import TOOL_EVENTS, CustomCondition, Event, Tool
 from captain_hook.util import reqenv
@@ -31,7 +32,6 @@ if TYPE_CHECKING:
 CC_SUDO = "cc-sudo"
 CARD_COMMAND_ENV = "HOOKS_TAP_CARD_COMMAND"
 CARD_SCOPE = "tap-card"
-SESSION_ENV = "CLAUDE_CODE_SESSION_ID"
 LAUNCHCTL_RUNNERS = frozenset({"asuser", "bsexec"})
 PROMPTED_WRAPPERS = frozenset({"sudo"})
 PROBE_SECONDS = 10
@@ -102,7 +102,7 @@ def queue_card(evt: BaseHookEvent, command: str) -> bool:
             text=True,
             timeout=PROBE_SECONDS,
             check=False,
-            env={**reqenv.env_map(), SESSION_ENV: evt.session_id},
+            env=dict(reqenv.env_map()) | {reqenv.session_env_var(current_provider()): evt.session_id},
         )
     except (OSError, subprocess.TimeoutExpired):
         return False

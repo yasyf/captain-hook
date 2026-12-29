@@ -103,7 +103,7 @@ STASH_CORPUS = [
     ("git -C /repo stash show -p stash@{3} | head -50", False),
     ("ref=$(git stash list --format='%H %gs' | grep tag | cut -d' ' -f1)", False),
     (
-        "cd /Users/yasyf/.claude/worktrees/captain-hook/transcript-tail && timeout 600 uv run pytest -q "
+        "cd /Users/dev/.claude/worktrees/captain-hook/transcript-tail && timeout 600 uv run pytest -q "
         '-p no:cacheprovider "tests/test_transcripts_registration.py::TestMcpTool" 2>&1 | tail -2; '
         "git stash push -q -m tcap-check-$$ && timeout 600 uv run pytest -q -p no:cacheprovider "
         "tests/test_transcripts_registration.py 2>&1 | tail -2; "

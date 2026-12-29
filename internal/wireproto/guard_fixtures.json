@@ -122,7 +122,7 @@
   {
     "name": "permission request",
     "event": "PermissionRequest",
-    "payload": {"tool_name": "Bash", "tool_input": {"command": "pkill -f \"pr-poll.sh Forge-AI/monorepo 28026\""}},
+    "payload": {"tool_name": "Bash", "tool_input": {"command": "pkill -f \"pr-poll.sh acme/app 28026\""}},
     "mandatory": true
   },
   {
@@ -284,13 +284,13 @@
   {
     "name": "cc-slack reply naming --no-watch",
     "event": "PreToolUse",
-    "payload": {"tool_name": "Bash", "tool_input": {"command": "AWS_PROFILE=core-auto /Users/yasyf/.claude/plugins/data/cc-slack-forge/bin/cc-slack reply --channel C09G3N98YM6 --thread 1790901035.467689 --no-watch --text '<@U0B0KH3CVPT> no, this was a permission gap ... each one'\"'\"'s default key, and <https://buildkite.com/forge/deploy/builds/1498|deploy 1498> stopped ...' 2>&1 | tail -2", "description": "Reply in the deploy thread"}},
+    "payload": {"tool_name": "Bash", "tool_input": {"command": "AWS_PROFILE=acme-auto /Users/dev/.claude/plugins/data/cc-slack-acme/bin/cc-slack reply --channel C0123ABCDE --thread 1700000001.000100 --no-watch --text '<@U0123ABCDE> fixed the config mismatch on each service'\"'\"'s default key, and <https://ci.example.com/acme/deploy/builds/1498|deploy 1498> completed.' 2>&1 | tail -2", "description": "Reply in the deploy thread"}},
     "mandatory": false
   },
   {
     "name": "cc-slack reply naming --no-watch as a permission request",
     "event": "PermissionRequest",
-    "payload": {"tool_name": "Bash", "tool_input": {"command": "AWS_PROFILE=core-auto /Users/yasyf/.claude/plugins/data/cc-slack-forge/bin/cc-slack reply --channel C09G3N98YM6 --thread 1790901035.467689 --no-watch --text '<@U0B0KH3CVPT> no, this was a permission gap ... each one'\"'\"'s default key, and <https://buildkite.com/forge/deploy/builds/1498|deploy 1498> stopped ...' 2>&1 | tail -2"}},
+    "payload": {"tool_name": "Bash", "tool_input": {"command": "AWS_PROFILE=acme-auto /Users/dev/.claude/plugins/data/cc-slack-acme/bin/cc-slack reply --channel C0123ABCDE --thread 1700000001.000100 --no-watch --text '<@U0123ABCDE> fixed the config mismatch on each service'\"'\"'s default key, and <https://ci.example.com/acme/deploy/builds/1498|deploy 1498> completed.' 2>&1 | tail -2"}},
     "mandatory": false
   },
   {

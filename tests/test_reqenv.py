@@ -164,6 +164,79 @@ class TestProvider:
                 reqenv.provider()
 
 
+class TestSessionEnv:
+    @pytest.mark.parametrize(
+        ("env", "expected"),
+        [
+            pytest.param({}, "CLAUDE_CODE_SESSION_ID", id="default"),
+            pytest.param({"CLAUDECODE": "1"}, "CLAUDE_CODE_SESSION_ID", id="claude_env"),
+            pytest.param({"CAPT_HOOK_PROVIDER": "claude"}, "CLAUDE_CODE_SESSION_ID", id="explicit_claude"),
+            pytest.param({"PI_SESSION_ID": "pi-1"}, "PI_SESSION_ID", id="pi_session_env"),
+            pytest.param({"AI_AGENT": "pi"}, "PI_SESSION_ID", id="pi_ai_agent"),
+            pytest.param({"CAPT_HOOK_PROVIDER": "pi"}, "PI_SESSION_ID", id="explicit_pi"),
+        ],
+    )
+    def test_session_env_var_matches_harness(self, env: dict[str, str], expected: str) -> None:
+        with reqenv.use_request(overrides(env)):
+            assert reqenv.session_env_var() == expected
+
+    def test_session_env_var_respects_explicit_provider_argument(self) -> None:
+        with reqenv.use_request(overrides({"CLAUDECODE": "1"})):
+            assert reqenv.session_env_var("pi") == "PI_SESSION_ID"
+            assert reqenv.session_env_var("claude") == "CLAUDE_CODE_SESSION_ID"
+
+    @pytest.mark.parametrize(
+        ("env", "environment", "expected"),
+        [
+            pytest.param({}, " HOME=/Users/dev CLAUDE_CODE_SESSION_ID=s1 CLAUDECODE=1", {"s1"}, id="claude_default"),
+            pytest.param(
+                {"CLAUDECODE": "1"},
+                " CLAUDE_CODE_SESSION_ID=s1 PI_SESSION_ID=p1",
+                {"s1"},
+                id="claude_ignores_pi_var",
+            ),
+            pytest.param(
+                {"CAPT_HOOK_PROVIDER": "claude"},
+                " HOME=/Users/dev PI_SESSION_ID=p1 PI_CODING_AGENT=1",
+                set(),
+                id="claude_does_not_match_pi_only",
+            ),
+            pytest.param(
+                {"CAPT_HOOK_PROVIDER": "pi"},
+                " HOME=/Users/dev PI_SESSION_ID=p1 PI_CODING_AGENT=1",
+                {"p1"},
+                id="pi",
+            ),
+            pytest.param(
+                {"PI_CODING_AGENT": "1"},
+                " CLAUDE_CODE_SESSION_ID=s1 PI_SESSION_ID=p1",
+                {"p1"},
+                id="pi_inferred_ignores_claude_var",
+            ),
+            pytest.param(
+                {"CAPT_HOOK_PROVIDER": "pi", "CLAUDECODE": "1"},
+                " CLAUDE_CODE_SESSION_ID=s1 PI_SESSION_ID=p1",
+                {"p1"},
+                id="pi_started_from_claude_ignores_claude_var",
+            ),
+            pytest.param(
+                {"CAPT_HOOK_PROVIDER": "pi"},
+                " HOME=/Users/dev CLAUDE_CODE_SESSION_ID=s1 CLAUDECODE=1",
+                set(),
+                id="pi_does_not_match_claude_only",
+            ),
+            pytest.param({}, " XCLAUDE_CODE_SESSION_ID=s1", set(), id="claude_prefixed_name"),
+            pytest.param({"CAPT_HOOK_PROVIDER": "pi"}, " XPI_SESSION_ID=p1", set(), id="pi_prefixed_name"),
+            pytest.param({}, "", set(), id="empty"),
+        ],
+    )
+    def test_session_env_ids_matches_only_active_harness_var(
+        self, env: dict[str, str], environment: str, expected: set[str]
+    ) -> None:
+        with reqenv.use_request(overrides(env)):
+            assert reqenv.session_env_ids(environment) == expected
+
+
 class TestEnvMap:
     def test_unbound_is_the_process_environ(self) -> None:
         assert reqenv.env_map() is os.environ
