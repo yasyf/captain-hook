@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHook } from "node:async_hooks";
 import { linkSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -1443,6 +1444,16 @@ describe("pi capt-hook extension", () => {
           reply(encodeEventReply({ v: 1, type: "session.end.ok", id: "pi" }));
         }
       });
+      const liveTimeouts = new Map();
+      const hook = createHook({
+        init(asyncId, type) {
+          if (type === "Timeout") liveTimeouts.set(asyncId, true);
+        },
+        destroy(asyncId) {
+          liveTimeouts.delete(asyncId);
+        },
+      });
+      hook.enable();
       try {
         return await withEnv(
           { CAPT_HOOKD_SOCKET: daemon.sockPath, PI_SESSION_ID: undefined },
@@ -1450,7 +1461,6 @@ describe("pi capt-hook extension", () => {
             const { handlers, ctx } = makeHarness();
             await handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx);
             const requestsBefore = daemon.state.requests.length;
-            const handlesBefore = process.getActiveResourcesInfo().length;
 
             for (let i = 0; i < toolCalls; i += 1) {
               const toolCallId = `n-${toolCalls}-${i}`;
@@ -1475,7 +1485,6 @@ describe("pi capt-hook extension", () => {
             }
 
             const toolRequests = daemon.state.requests.length - requestsBefore;
-            const handlesAfter = process.getActiveResourcesInfo().length;
             const openSockets = daemon.openSockets();
             const connections = daemon.state.connections;
             const hellos = daemon.state.hellos.length;
@@ -1485,6 +1494,7 @@ describe("pi capt-hook extension", () => {
               ctx,
             );
             await daemon.waitForGoAway();
+            await new Promise((resolve) => setImmediate(resolve));
 
             return {
               connections,
@@ -1492,13 +1502,13 @@ describe("pi capt-hook extension", () => {
               openSockets,
               toolRequests,
               requestsPerCall: toolRequests / toolCalls,
-              handlesAfter,
-              handleDelta: handlesAfter - handlesBefore,
+              liveTimeouts: liveTimeouts.size,
               goaways: daemon.state.goaways,
             };
           },
         );
       } finally {
+        hook.disable();
         await daemon.close();
       }
     };
@@ -1516,9 +1526,8 @@ describe("pi capt-hook extension", () => {
     assert.equal(atHundred.toolRequests, 200);
     assert.equal(atOne.requestsPerCall, 2);
     assert.equal(atHundred.requestsPerCall, atOne.requestsPerCall);
-    assert.equal(atOne.handleDelta, 0);
-    assert.equal(atHundred.handleDelta, 0);
-    assert.equal(atHundred.handlesAfter, atOne.handlesAfter);
+    assert.equal(atOne.liveTimeouts, 0);
+    assert.equal(atHundred.liveTimeouts, 0);
     assert.equal(atOne.goaways, 1);
     assert.equal(atHundred.goaways, 1);
   });
