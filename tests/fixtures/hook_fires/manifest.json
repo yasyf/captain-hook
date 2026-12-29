@@ -73,7 +73,7 @@
     {
      "line": 19,
      "kind": "is_error_tool_result",
-     "content": "Claude requested permissions to edit /Users/yasyf/.cc-pool/accounts/acct-05/projects/-private-tmp-capt-hook-fixture-lab/memory/feedback_summary_format.md which is a sensitive file.",
+     "content": "Claude requested permissions to edit /Users/dev/.claude-pool/accounts/acct-05/projects/-private-tmp-capt-hook-fixture-lab/memory/feedback_summary_format.md which is a sensitive file.",
      "tool_use_id": "toolu_01CCEAiXQNZofoSCDjwoRjXi"
     }
    ],
@@ -97,7 +97,7 @@
      "session_id": "138ec4dc-7afd-4ad1-93cb-d53ac511c55c",
      "source": "captain-hook",
      "kind": "status_nudge:nudge_c424798f",
-     "source_file": "/Users/yasyf/.cache/uv/archive-v0/grvA_SCLPI7A81S0/lib/python3.13/site-packages/captain_hook/primitives/nudge.py",
+     "source_file": "/Users/dev/.cache/uv/archive-v0/grvA_SCLPI7A81S0/lib/python3.13/site-packages/captain_hook/primitives/nudge.py",
      "event": "PreToolUse",
      "action": "warn",
      "message": "Remember to use the project's task tracker before running status checks.",
@@ -108,7 +108,7 @@
      "session_id": "138ec4dc-7afd-4ad1-93cb-d53ac511c55c",
      "source": "captain-hook",
      "kind": "stop_reminder:gate_e76ccd07",
-     "source_file": "/Users/yasyf/.cache/uv/archive-v0/grvA_SCLPI7A81S0/lib/python3.13/site-packages/captain_hook/primitives/nudge.py",
+     "source_file": "/Users/dev/.cache/uv/archive-v0/grvA_SCLPI7A81S0/lib/python3.13/site-packages/captain_hook/primitives/nudge.py",
      "event": "Stop",
      "action": "block",
      "message": "Before you finish: leave a one-line summary of what changed in your final message.",
@@ -210,13 +210,13 @@
     {
      "line": 47,
      "kind": "is_error_tool_result",
-     "content": "Claude requested permissions to edit /Users/yasyf/.cc-pool/accounts/acct-05/projects/-private-tmp-capt-hook-fixture-lab/memory/feedback_hook_feedback.md which is a sensitive file.",
+     "content": "Claude requested permissions to edit /Users/dev/.claude-pool/accounts/acct-05/projects/-private-tmp-capt-hook-fixture-lab/memory/feedback_hook_feedback.md which is a sensitive file.",
      "tool_use_id": "toolu_014KQmzE8R18JMmMCBbUNF6F"
     },
     {
      "line": 51,
      "kind": "is_error_tool_result",
-     "content": "Claude requested permissions to edit /Users/yasyf/.cc-pool/accounts/acct-05/projects/-private-tmp-capt-hook-fixture-lab/memory/feedback_hook_feedback.md which is a sensitive file.",
+     "content": "Claude requested permissions to edit /Users/dev/.claude-pool/accounts/acct-05/projects/-private-tmp-capt-hook-fixture-lab/memory/feedback_hook_feedback.md which is a sensitive file.",
      "tool_use_id": "toolu_01De8sTPeZuTL2AfqVuz1xq7"
     }
    ],
@@ -246,7 +246,7 @@
      "session_id": "abe07c81-8be4-495d-a594-9c5ef86f045b",
      "source": "captain-hook",
      "kind": "status_nudge:nudge_c424798f",
-     "source_file": "/Users/yasyf/.cache/uv/archive-v0/grvA_SCLPI7A81S0/lib/python3.13/site-packages/captain_hook/primitives/nudge.py",
+     "source_file": "/Users/dev/.cache/uv/archive-v0/grvA_SCLPI7A81S0/lib/python3.13/site-packages/captain_hook/primitives/nudge.py",
      "event": "PreToolUse",
      "action": "warn",
      "message": "Remember to use the project's task tracker before running status checks.",
@@ -257,7 +257,7 @@
      "session_id": "abe07c81-8be4-495d-a594-9c5ef86f045b",
      "source": "captain-hook",
      "kind": "status_nudge:nudge_c424798f",
-     "source_file": "/Users/yasyf/.cache/uv/archive-v0/grvA_SCLPI7A81S0/lib/python3.13/site-packages/captain_hook/primitives/nudge.py",
+     "source_file": "/Users/dev/.cache/uv/archive-v0/grvA_SCLPI7A81S0/lib/python3.13/site-packages/captain_hook/primitives/nudge.py",
      "event": "PreToolUse",
      "action": "warn",
      "message": "Remember to use the project's task tracker before running status checks.",
@@ -268,7 +268,7 @@
      "session_id": "abe07c81-8be4-495d-a594-9c5ef86f045b",
      "source": "captain-hook",
      "kind": "status_nudge:nudge_c424798f",
-     "source_file": "/Users/yasyf/.cache/uv/archive-v0/grvA_SCLPI7A81S0/lib/python3.13/site-packages/captain_hook/primitives/nudge.py",
+     "source_file": "/Users/dev/.cache/uv/archive-v0/grvA_SCLPI7A81S0/lib/python3.13/site-packages/captain_hook/primitives/nudge.py",
      "event": "PreToolUse",
      "action": "warn",
      "message": "Remember to use the project's task tracker before running status checks.",
@@ -279,7 +279,7 @@
      "session_id": "abe07c81-8be4-495d-a594-9c5ef86f045b",
      "source": "captain-hook",
      "kind": "stop_reminder:gate_e76ccd07",
-     "source_file": "/Users/yasyf/.cache/uv/archive-v0/grvA_SCLPI7A81S0/lib/python3.13/site-packages/captain_hook/primitives/nudge.py",
+     "source_file": "/Users/dev/.cache/uv/archive-v0/grvA_SCLPI7A81S0/lib/python3.13/site-packages/captain_hook/primitives/nudge.py",
      "event": "Stop",
      "action": "block",
      "message": "Before you finish: leave a one-line summary of what changed in your final message.",
@@ -321,7 +321,7 @@
     {
      "line": 27,
      "kind": "is_error_tool_result",
-     "content": "Claude requested permissions to edit /Users/yasyf/.cc-pool/accounts/acct-05/projects/-private-tmp-capt-hook-fixture-lab/memory/feedback_summary_style.md which is a sensitive file.",
+     "content": "Claude requested permissions to edit /Users/dev/.claude-pool/accounts/acct-05/projects/-private-tmp-capt-hook-fixture-lab/memory/feedback_summary_style.md which is a sensitive file.",
      "tool_use_id": "toolu_01Ghf4PRmpKZ2wThGTjeUMXC"
     }
    ],
@@ -362,7 +362,7 @@
      "session_id": "e8c0f647-76cd-4e79-a9c3-e8d8c660aa2a",
      "source": "captain-hook",
      "kind": "stop_reminder:gate_e76ccd07",
-     "source_file": "/Users/yasyf/.cache/uv/archive-v0/grvA_SCLPI7A81S0/lib/python3.13/site-packages/captain_hook/primitives/nudge.py",
+     "source_file": "/Users/dev/.cache/uv/archive-v0/grvA_SCLPI7A81S0/lib/python3.13/site-packages/captain_hook/primitives/nudge.py",
      "event": "Stop",
      "action": "block",
      "message": "Before you finish: leave a one-line summary of what changed in your final message.",
@@ -391,7 +391,7 @@
     {
      "line": 16,
      "kind": "is_error_tool_result",
-     "content": "Claude requested permissions to edit /Users/yasyf/.cc-pool/accounts/acct-05/projects/-private-tmp-capt-hook-fixture-lab/memory/feedback_end_summary.md which is a sensitive file.",
+     "content": "Claude requested permissions to edit /Users/dev/.claude-pool/accounts/acct-05/projects/-private-tmp-capt-hook-fixture-lab/memory/feedback_end_summary.md which is a sensitive file.",
      "tool_use_id": "toolu_01MTzDB93tBgGJYU52ibEEQM"
     }
    ],
@@ -409,7 +409,7 @@
      "session_id": "fda6a786-a86e-4c41-bc10-21b7b0195ccb",
      "source": "captain-hook",
      "kind": "stop_reminder:gate_e76ccd07",
-     "source_file": "/Users/yasyf/.cache/uv/archive-v0/grvA_SCLPI7A81S0/lib/python3.13/site-packages/captain_hook/primitives/nudge.py",
+     "source_file": "/Users/dev/.cache/uv/archive-v0/grvA_SCLPI7A81S0/lib/python3.13/site-packages/captain_hook/primitives/nudge.py",
      "event": "Stop",
      "action": "block",
      "message": "Before you finish: leave a one-line summary of what changed in your final message.",

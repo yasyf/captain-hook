@@ -37,19 +37,19 @@ REWRITTEN = (
     "without a lock. So a read can see a half-written document and fail to parse it. You can reproduce it by "
     "running the suite with forty workers."
 )
-INSTALLATIONS = "https://github.com/organizations/Forge-AI/settings/installations"
-WEBHOOKS = "https://github.com/organizations/Forge-AI/settings/hooks"
+INSTALLATIONS = "https://github.com/organizations/acme/settings/installations"
+WEBHOOKS = "https://github.com/organizations/acme/settings/hooks"
 STEPS = (
     "The GitHub app needs two settings changed before the webhook can reach the receiver, and both live on pages "
     "only an organization owner can open, so I could not change them myself from this session.\n\n"
-    f"1. Open {INSTALLATIONS} and grant the app access to the `monorepo` repository.\n"
+    f"1. Open {INSTALLATIONS} and grant the app access to the `app` repository.\n"
     f"2. Open {WEBHOOKS} and set the webhook secret to the value in `GH_WEBHOOK_SECRET`.\n\n"
     "Once both are saved, the next push should deliver an event within a minute."
 )
 STEPS_REWRITTEN = (
     "The GitHub app needs two settings changed. Only then can the webhook reach the receiver. Both live on pages "
     "only an organization owner can open. So I could not change them myself from this session.\n\n"
-    f"1. Open {INSTALLATIONS} and grant the app access to the `monorepo` repository.\n"
+    f"1. Open {INSTALLATIONS} and grant the app access to the `app` repository.\n"
     f"2. Open {WEBHOOKS} and set the webhook secret to the value in `GH_WEBHOOK_SECRET`.\n\n"
     "Once both are saved, the next push should deliver an event within a minute."
 )

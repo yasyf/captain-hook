@@ -6,8 +6,8 @@
     "event": "tool_call",
     "payload": {
       "sessionId": "01a27ec9-670e-7379-bf6f-2217a32945fa",
-      "sessionFile": "/Users/yasyf/.vcache/scratch/pi-s0-rpc/sessions/2026-12-16T12-17-38-063Z_01a27ec9-670e-7379-bf6f-2217a32945fa.jsonl",
-      "cwd": "/Users/yasyf/Code/pi-core-spike",
+      "sessionFile": "/Users/dev/work/pi-s0-rpc/sessions/2026-12-16T12-17-38-063Z_01a27ec9-670e-7379-bf6f-2217a32945fa.jsonl",
+      "cwd": "/Users/dev/Code/example-project",
       "toolCallId": "toolu_01JV4Vu9Cj91D6ub5qsUgSs4",
       "toolName": "read",
       "input": {
@@ -25,16 +25,16 @@
       "harness": "pi",
       "harness_version": "1.10.0",
       "session_id": "01a27ec9-670e-7379-bf6f-2217a32945fa",
-      "cwd": "/Users/yasyf/Code/pi-core-spike",
-      "root": "/Users/yasyf/Code/pi-core-spike",
-      "transcript_path": "/Users/yasyf/.vcache/scratch/pi-s0-rpc/sessions/2026-12-16T12-17-38-063Z_01a27ec9-670e-7379-bf6f-2217a32945fa.jsonl",
+      "cwd": "/Users/dev/Code/example-project",
+      "root": "/Users/dev/Code/example-project",
+      "transcript_path": "/Users/dev/work/pi-s0-rpc/sessions/2026-12-16T12-17-38-063Z_01a27ec9-670e-7379-bf6f-2217a32945fa.jsonl",
       "timestamp_ms": 1797423464079,
       "client_pid": 57474,
       "client_ppid": 57400,
       "deadline_unix_ms": 1797423494079,
       "env": {
         "PI_SESSION_ID": "01a27ec9-670e-7379-bf6f-2217a32945fa",
-        "PI_PROJECT_DIR": "/Users/yasyf/Code/pi-core-spike"
+        "PI_PROJECT_DIR": "/Users/dev/Code/example-project"
       },
       "mandatory": true,
       "native_event": "tool_call"

@@ -6,8 +6,8 @@
     "event": "tool_result",
     "payload": {
       "sessionId": "01a27ec9-670e-7379-bf6f-2217a32945fa",
-      "sessionFile": "/Users/yasyf/.vcache/scratch/pi-s0-rpc/sessions/2026-12-16T12-17-38-063Z_01a27ec9-670e-7379-bf6f-2217a32945fa.jsonl",
-      "cwd": "/Users/yasyf/Code/pi-core-spike",
+      "sessionFile": "/Users/dev/work/pi-s0-rpc/sessions/2026-12-16T12-17-38-063Z_01a27ec9-670e-7379-bf6f-2217a32945fa.jsonl",
+      "cwd": "/Users/dev/Code/example-project",
       "toolCallId": "toolu_019DSsEehKyNGVnzAW2HjYTr",
       "toolName": "bash",
       "input": {
@@ -38,9 +38,9 @@
       "harness": "pi",
       "harness_version": "1.10.0",
       "session_id": "01a27ec9-670e-7379-bf6f-2217a32945fa",
-      "cwd": "/Users/yasyf/Code/pi-core-spike",
-      "root": "/Users/yasyf/Code/pi-core-spike",
-      "transcript_path": "/Users/yasyf/.vcache/scratch/pi-s0-rpc/sessions/2026-12-16T12-17-38-063Z_01a27ec9-670e-7379-bf6f-2217a32945fa.jsonl",
+      "cwd": "/Users/dev/Code/example-project",
+      "root": "/Users/dev/Code/example-project",
+      "transcript_path": "/Users/dev/work/pi-s0-rpc/sessions/2026-12-16T12-17-38-063Z_01a27ec9-670e-7379-bf6f-2217a32945fa.jsonl",
       "timestamp_ms": 1797423467388,
       "client_pid": 57474,
       "native_event": "tool_result"

@@ -33,7 +33,7 @@ class TestLoad:
 
     def test_fetches_from_local_claude_projects_and_caches(self, tmp_path: Path) -> None:
         claude = tmp_path / "claude"
-        slug = claude / "-Users-yasyf-some-workspace"
+        slug = claude / "-Users-dev-some-workspace"
         slug.mkdir(parents=True)
         source = slug / f"{UUID}.jsonl"
         source.write_text('{"type":"user","message":{"content":[{"type":"text","text":"hi"}]}}\n')
@@ -46,7 +46,7 @@ class TestLoad:
 
     def test_subsequent_load_uses_cache_not_source(self, tmp_path: Path) -> None:
         claude = tmp_path / "claude"
-        slug = claude / "-Users-yasyf-w"
+        slug = claude / "-Users-dev-w"
         slug.mkdir(parents=True)
         source = slug / f"{UUID}.jsonl"
         source.write_text('{"line":"original"}\n')

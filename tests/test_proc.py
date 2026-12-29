@@ -42,7 +42,7 @@ from captain_hook.util.proc import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-HOOK_CMD = "/private/tmp/claude-501/-Users-yasyf-Code-captain-hook/wt/.venv/bin/capt-hook run PermissionRequest"
+HOOK_CMD = "/private/tmp/claude-501/-Users-dev-Code-captain-hook/wt/.venv/bin/capt-hook run PermissionRequest"
 SHELL_CMD = "/bin/zsh -c eval capt-hook && pwd -P >| /tmp/claude-d9da-cwd"
 PS_TABLE = (
     "    1     0     1    0 Wed Sep 30 05:54:44 2026 /sbin/launchd\n"
@@ -427,8 +427,8 @@ class TestClaudeSkipPermissions:
             [
                 HOOK_CMD,
                 SHELL_CMD,
-                "/Users/yasyf/.claude/plugins/cache/cc-review/bin/cc-review mcp-channel",
-                "/Users/yasyf/.local/bin/claude --allow-dangerously-skip-permissions --permission-mode plan",
+                "/Users/dev/.claude/plugins/cache/cc-review/bin/cc-review mcp-channel",
+                "/Users/dev/.local/bin/claude --allow-dangerously-skip-permissions --permission-mode plan",
             ],
         )
         assert claude_skip_permissions() is True

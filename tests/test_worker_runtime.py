@@ -879,7 +879,7 @@ def test_worker_survives_a_root_deleted_under_it(tmp_path: Path) -> None:
     ``worker_log_key`` resolved the root through ``os.getcwd()``, which raises
     ``FileNotFoundError`` once that directory is gone, so every dispatch from such a session
     killed its worker before ``WorkerService`` ever ran — observed 2026-09-02 crash-looping
-    against ``~/.orca/workspaces/monorepo-old``, which took the host's socket down with it.
+    against ``~/.orca/workspaces/acme-old``, which took the host's socket down with it.
     """
     import os
     import subprocess

@@ -85,7 +85,7 @@ MAC = table(
     row(
         900,
         1,
-        "/Users/yasyf/Applications/Captain Hook.app/Contents/Helpers/capt-hookd serve",
+        "/Users/dev/Applications/Captain Hook.app/Contents/Helpers/capt-hookd serve",
         started="2026-09-30T05:55:00",
     ),
     row(1445, 1, "/Applications/Orca.app/Contents/MacOS/Orca", started="2026-09-30T05:58:20"),
@@ -99,7 +99,7 @@ MAC = table(
     row(
         14545,
         1743,
-        "/usr/bin/login -flpq yasyf /bin/bash --noprofile --norc -p -c orca-tcc-login",
+        "/usr/bin/login -flpq dev /bin/bash --noprofile --norc -p -c orca-tcc-login",
         uid=0,
         started="2026-09-30T06:01:00",
     ),
@@ -111,7 +111,7 @@ MAC = table(
     row(
         5988,
         1743,
-        "/usr/bin/login -flpq yasyf /bin/bash --noprofile --norc -p -c orca-tcc-login",
+        "/usr/bin/login -flpq dev /bin/bash --noprofile --norc -p -c orca-tcc-login",
         uid=0,
         started="2026-09-30T05:59:00",
     ),
@@ -123,7 +123,7 @@ MAC = table(
     row(
         8300,
         1743,
-        "/usr/bin/login -flpq yasyf /bin/bash --noprofile --norc -p -c orca-tcc-login",
+        "/usr/bin/login -flpq dev /bin/bash --noprofile --norc -p -c orca-tcc-login",
         uid=0,
         started="2026-09-30T06:04:00",
     ),
@@ -156,7 +156,7 @@ TWO_AGENT_TERMINALS = table(
     row(17002, 17001, "codex --dangerously-bypass-approvals-and-sandbox", started="2026-09-30T06:53:05"),
 )
 CODEX_HOOK = 8320
-CODEX_WATCH = "ccx vcs pr watch Forge-AI/monorepo#51766 --until landed"
+CODEX_WATCH = "ccx vcs pr watch acme/app#51766 --until landed"
 CODEX_DAEMON_HOOK = 28400
 CODEX_LANE = table(
     *TWO_AGENT_TERMINALS.rows.values(),
@@ -1984,7 +1984,7 @@ class TestTerminalClose:
             f"{ORCA_GC} --run run_7715a23a5657 --dispatch ctx_d83bbb927995",
             f"{ORCA_GC} --run run_7715a23a5657 --dispatch ctx_1 --dispatch ctx_2",
             f"/Users/dev/.claude/plugins/cache/skills/long-running/0.7.1/bin/{ORCA_GC} --run run_1",
-            f"cd /Users/dev/monorepo && {ORCA_GC} --run run_1 --dispatch ctx_1 2>&1 | tail -20",
+            f"cd /Users/dev/acme && {ORCA_GC} --run run_1 --dispatch ctx_1 2>&1 | tail -20",
         ],
     )
     def test_the_roots_orca_gc_run_is_not_refused(
@@ -2543,7 +2543,7 @@ class TestOwnerNamedLifts:
 ORCA_SERVER = 3853
 ORCA_SERVER_TABLE = table(
     *MAC.rows.values(),
-    row(77636, 1, "bash /Users/yasyf/.local/bin/orca-serve-supervisor --pairing-address 100.113.56.52"),
+    row(77636, 1, "bash /Users/dev/.local/bin/orca-serve-supervisor --pairing-address 100.64.0.1"),
     row(
         3832,
         77636,
@@ -2553,13 +2553,11 @@ ORCA_SERVER_TABLE = table(
     row(
         ORCA_SERVER,
         3832,
-        "/Applications/Orca.app/Contents/MacOS/Orca --user-data-dir=/Users/yasyf/Library/Application Support/orca "
+        "/Applications/Orca.app/Contents/MacOS/Orca --user-data-dir=/Users/dev/Library/Application Support/orca "
         "--serve --serve-pairing-address 100.1.1.1",
     ),
 )
-SERVER_ORDER = (
-    "Also restart the orca server (app server, with the launch daemon, not sipervisor or any sessions or agents)"
-)
+SERVER_ORDER = "Also restart the app daemon (via launchd, not supervisor or any live sessions)"
 
 
 def ordered_turns(words: str, said: datetime) -> list[dict[str, Any]]:

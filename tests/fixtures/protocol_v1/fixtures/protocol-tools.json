@@ -6,7 +6,7 @@
       "v": 1,
       "type": "tools.list",
       "id": "tl-1",
-      "cwd": "/Users/yasyf/Code/pi-core-spike",
+      "cwd": "/Users/dev/Code/example-project",
       "session_id": "01a27f6a-0cc4-76cb-b549-24642e3367ab"
     },
     {
@@ -103,7 +103,7 @@
       "context": {
         "harness": "pi",
         "session_id": "01a27f6a-0cc4-76cb-b549-24642e3367ab",
-        "cwd": "/Users/yasyf/.vcache/scratch/pi-stack-live/repo",
+        "cwd": "/Users/dev/work/pi-stack-live/repo",
         "tool_call_id": "toolu_019DSsEehKyNGVnzAW2HjYTr",
         "client_pid": 57474,
         "deadline_unix_ms": 1797434121200,
@@ -157,7 +157,7 @@
       "context": {
         "harness": "pi",
         "session_id": "01a27f6a-0cc4-76cb-b549-24642e3367ab",
-        "cwd": "/Users/yasyf/.vcache/scratch/pi-stack-live/repo"
+        "cwd": "/Users/dev/work/pi-stack-live/repo"
       }
     },
     {
