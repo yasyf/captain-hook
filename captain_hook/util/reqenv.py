@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import threading
 import time
 from contextlib import contextmanager
@@ -16,6 +17,13 @@ if TYPE_CHECKING:
 
     from captain_hook.types import HookResult
     from captain_hook.util.proc import ProcessRow
+
+SESSION_ENV_VARS: dict[Provider, str] = {
+    "claude": "CLAUDE_CODE_SESSION_ID",
+    "pi": "PI_SESSION_ID",
+}
+SESSION_ENV_KEYS: tuple[str, ...] = tuple(dict.fromkeys(SESSION_ENV_VARS.values()))
+SESSION_ENV_RE = re.compile(rf"(?<!\S)(?:{'|'.join(SESSION_ENV_KEYS)})=(\S*)")
 
 
 @dataclass(slots=True)
@@ -259,6 +267,15 @@ def provider() -> Provider | None:
 
 def is_explicit_provider() -> bool:
     return getenv("CAPT_HOOK_PROVIDER", _UNSET) is not _UNSET
+
+
+def session_env_var(active_provider: Provider | None = None) -> str:
+    resolved = provider() if active_provider is None else active_provider
+    return SESSION_ENV_VARS.get(resolved or "claude", "CLAUDE_CODE_SESSION_ID")
+
+
+def session_env_ids(environment: str) -> set[str]:
+    return set(SESSION_ENV_RE.findall(environment))
 
 
 def env_map() -> Mapping[str, str]:

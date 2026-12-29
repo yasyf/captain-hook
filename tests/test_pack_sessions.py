@@ -449,10 +449,17 @@ class TestCodexSessionChildren:
 
 
 class TestSessionStartedChildren:
+    @pytest.mark.parametrize(
+        "shown",
+        [
+            pytest.param(" HOME=/Users/dev CLAUDE_CODE_SESSION_ID=s1 CLAUDECODE=1", id="claude"),
+            pytest.param(" HOME=/Users/dev PI_SESSION_ID=s1 PI_CODING_AGENT=1", id="pi"),
+        ],
+    )
     def test_a_child_carrying_this_sessions_id_may_be_killed(
-        self, general_pack: None, environs: dict[int, str], tmp_path: Path
+        self, general_pack: None, environs: dict[int, str], tmp_path: Path, shown: str
     ) -> None:
-        environs[31337] = " HOME=/Users/dev CLAUDE_CODE_SESSION_ID=s1 CLAUDECODE=1"
+        environs[31337] = shown
         assert decide("kill 31337", tmp_path) is None
         assert decide("kill -9 31337", tmp_path) is None
         assert decide("renice -n 5 -p 31337", tmp_path) is None
@@ -464,13 +471,19 @@ class TestSessionStartedChildren:
         assert decide("kill 7777", tmp_path) is None
         assert decide("kill 7777", tmp_path, client_ppid=424242) is None
 
+    @pytest.mark.parametrize("var", ["CLAUDE_CODE_SESSION_ID", "PI_SESSION_ID"])
     def test_a_reparented_watcher_is_killable_only_for_its_own_session(
-        self, general_pack: None, environs: dict[int, str], fake_table: dict[str, ProcessTable | None], tmp_path: Path
+        self,
+        general_pack: None,
+        environs: dict[int, str],
+        fake_table: dict[str, ProcessTable | None],
+        tmp_path: Path,
+        var: str,
     ) -> None:
         own_watcher = row(51200, 1, "gh pr checks 745 --watch --interval 60", started="2026-09-30T06:31:00")
         other_watcher = row(51201, 1, "gh pr checks 746 --watch --interval 60", started="2026-09-30T06:31:00")
-        environs[51200] = " CLAUDE_CODE_SESSION_ID=s1"
-        environs[51201] = " CLAUDE_CODE_SESSION_ID=s2"
+        environs[51200] = f" {var}=s1"
+        environs[51201] = f" {var}=s2"
         fake_table["table"] = table(*MAC.rows.values(), own_watcher, other_watcher)
         assert decide("kill 51200", tmp_path) is None
         assert "no agent ancestor to vouch for it" in (decide("kill 51201", tmp_path) or "")
@@ -479,9 +492,13 @@ class TestSessionStartedChildren:
         "shown",
         [
             pytest.param(" CLAUDE_CODE_SESSION_ID=s2", id="another_session"),
+            pytest.param(" PI_SESSION_ID=s2", id="another_pi_session"),
             pytest.param(" CLAUDE_CODE_SESSION_ID=s1 CLAUDE_CODE_SESSION_ID=s2", id="two_sessions"),
+            pytest.param(" CLAUDE_CODE_SESSION_ID=s1 PI_SESSION_ID=s2", id="mixed_harness_sessions"),
             pytest.param(" XCLAUDE_CODE_SESSION_ID=s1", id="another_variable"),
+            pytest.param(" XPI_SESSION_ID=s1", id="another_pi_variable"),
             pytest.param(" CLAUDE_CODE_SESSION_ID=s10", id="id_prefix"),
+            pytest.param(" PI_SESSION_ID=s10", id="pi_id_prefix"),
             pytest.param("", id="no_session"),
         ],
     )
@@ -776,6 +793,18 @@ class TestSpawnRecords:
         session = launch("sleep 5 &", tmp_path, fake_table, ProcessRow(4300, 115, 4300, 501, now, "sleep 5"))
         assert "runs under claude 14462" in (killing(4300, tmp_path, session) or "")
 
+    def test_a_detached_process_carrying_another_pi_session_is_not_recorded(
+        self,
+        general_pack: None,
+        environs: dict[int, str],
+        fake_table: dict[str, ProcessTable | None],
+        tmp_path: Path,
+    ) -> None:
+        environs[51159] = " PI_SESSION_ID=other-pi"
+        session = launch(LAUNCH, tmp_path, fake_table, orphan(51159), orphan(51161))
+        assert killing(51161, tmp_path, session) is None
+        assert "no agent ancestor to vouch for it" in (killing(51159, tmp_path, session) or "")
+
 
 class TestScratchOrphans:
     def scratch(self, started: datetime, ppid: int = 1) -> ProcessRow:
@@ -855,6 +884,7 @@ class TestDriveLeftovers:
         ("pid", "shown"),
         [
             pytest.param(52000, " CLAUDE_CODE_SESSION_ID=r0", id="desk_runner_from_an_earlier_root"),
+            pytest.param(52000, " PI_SESSION_ID=r0", id="pi_desk_runner_from_an_earlier_root"),
             pytest.param(52001, " CLAUDE_CODE_SESSION_ID=r0", id="live_desk_runner_child"),
             pytest.param(52002, " CLAUDE_CODE_SESSION_ID=w7 CLAUDE_LONG_RUNNING_DRIVE=d1", id="orca_worker_orphan"),
             pytest.param(52003, " CLAUDE_LONG_RUNNING_DRIVE=d1", id="dev_server_in_an_ended_lanes_terminal"),
@@ -898,9 +928,11 @@ class TestDriveLeftovers:
         "shown",
         [
             pytest.param(" CLAUDE_CODE_SESSION_ID=r9", id="another_drives_root"),
+            pytest.param(" PI_SESSION_ID=r9", id="another_drives_pi_root"),
             pytest.param(" CLAUDE_LONG_RUNNING_DRIVE=d2", id="another_drive"),
             pytest.param(" CLAUDE_CODE_SESSION_ID=r0 CLAUDE_LONG_RUNNING_DRIVE=d2", id="mixed"),
             pytest.param(" CLAUDE_CODE_SESSION_ID=r0 CLAUDE_CODE_SESSION_ID=r9", id="two_sessions"),
+            pytest.param(" CLAUDE_CODE_SESSION_ID=r0 PI_SESSION_ID=r9", id="mixed_harness_two_sessions"),
             pytest.param("", id="no_identity"),
         ],
     )

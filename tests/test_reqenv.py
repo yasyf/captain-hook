@@ -164,6 +164,41 @@ class TestProvider:
                 reqenv.provider()
 
 
+class TestSessionEnv:
+    @pytest.mark.parametrize(
+        ("env", "expected"),
+        [
+            ({}, "CLAUDE_CODE_SESSION_ID"),
+            ({"CLAUDECODE": "1"}, "CLAUDE_CODE_SESSION_ID"),
+            ({"CAPT_HOOK_PROVIDER": "claude"}, "CLAUDE_CODE_SESSION_ID"),
+            ({"PI_SESSION_ID": "pi-1"}, "PI_SESSION_ID"),
+            ({"AI_AGENT": "pi"}, "PI_SESSION_ID"),
+            ({"CAPT_HOOK_PROVIDER": "pi"}, "PI_SESSION_ID"),
+        ],
+    )
+    def test_session_env_var_matches_harness(self, env: dict[str, str], expected: str) -> None:
+        with reqenv.use_request(overrides(env)):
+            assert reqenv.session_env_var() == expected
+
+    def test_session_env_var_respects_explicit_provider_argument(self) -> None:
+        with reqenv.use_request(overrides({"CLAUDECODE": "1"})):
+            assert reqenv.session_env_var("pi") == "PI_SESSION_ID"
+            assert reqenv.session_env_var("claude") == "CLAUDE_CODE_SESSION_ID"
+
+    @pytest.mark.parametrize(
+        ("environment", "expected"),
+        [
+            (" HOME=/Users/dev CLAUDE_CODE_SESSION_ID=s1 CLAUDECODE=1", {"s1"}),
+            (" HOME=/Users/dev PI_SESSION_ID=p1 PI_CODING_AGENT=1", {"p1"}),
+            (" CLAUDE_CODE_SESSION_ID=s1 PI_SESSION_ID=p1", {"s1", "p1"}),
+            (" XCLAUDE_CODE_SESSION_ID=s1 XPI_SESSION_ID=p1", set()),
+            ("", set()),
+        ],
+    )
+    def test_session_env_ids_reads_claude_and_pi_vars(self, environment: str, expected: set[str]) -> None:
+        assert reqenv.session_env_ids(environment) == expected
+
+
 class TestEnvMap:
     def test_unbound_is_the_process_environ(self) -> None:
         assert reqenv.env_map() is os.environ
