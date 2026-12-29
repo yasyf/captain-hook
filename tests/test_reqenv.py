@@ -62,6 +62,25 @@ class TestWhitelist:
         assert not reqenv.is_whitelisted(key)
 
 
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({}, False),
+        ({"PI_CODING_AGENT_MODE": "tui"}, False),
+        ({"PI_CODING_AGENT_MODE": "rpc"}, True),
+        ({"PI_CODING_AGENT_MODE": "json"}, True),
+        ({"PI_CODING_AGENT_MODE": "print"}, True),
+        ({"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}, True),
+    ],
+)
+def test_request_mode_determines_headless_execution(
+    env: dict[str, str], expected: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PI_CODING_AGENT_MODE", "json")
+    with reqenv.use_request(overrides(env)):
+        assert reqenv.is_headless() is expected
+
+
 class TestGetenv:
     def test_unbound_reads_process_environ(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("CLAUDE_PROJECT_DIR", "/cold")

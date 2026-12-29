@@ -384,5 +384,8 @@ def publish[T](fn: Callable[[], T]) -> T:
 
 
 def is_headless() -> bool:
-    """True in a headless ``claude -p`` / SDK run (``CLAUDE_CODE_ENTRYPOINT`` in the ``sdk-*`` family)."""
-    return (getenv("CLAUDE_CODE_ENTRYPOINT") or "").startswith("sdk")
+    return (getenv("CLAUDE_CODE_ENTRYPOINT") or "").startswith("sdk") or getenv("PI_CODING_AGENT_MODE") in (
+        "rpc",
+        "json",
+        "print",
+    )
