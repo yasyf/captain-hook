@@ -384,8 +384,4 @@ def publish[T](fn: Callable[[], T]) -> T:
 
 
 def is_headless() -> bool:
-    return (getenv("CLAUDE_CODE_ENTRYPOINT") or "").startswith("sdk") or getenv("PI_CODING_AGENT_MODE") in (
-        "rpc",
-        "json",
-        "print",
-    )
+    return getenv("PI_CODING_AGENT_MODE", "tui") != "tui" or (getenv("CLAUDE_CODE_ENTRYPOINT") or "").startswith("sdk")

@@ -280,7 +280,7 @@ class FreshSession(CustomCondition):
 
 
 class Headless(CustomCondition):
-    """Matches a headless ``claude -p`` / SDK run (``CLAUDE_CODE_ENTRYPOINT`` in the ``sdk-*`` family).
+    """Matches a headless run: a ``claude -p`` / SDK run (``CLAUDE_CODE_ENTRYPOINT`` in the ``sdk-*`` family) or a pi session in any mode but ``tui``.
 
     Example:
         >>> llm_gate("Check docs freshness", skip_if=[Headless()], events=Event.Stop)

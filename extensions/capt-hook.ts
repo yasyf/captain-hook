@@ -65,15 +65,12 @@ export function findSocketPath(): string | null {
   }
 }
 
-export function scopedEnv(
-  mode: ExtensionContext["mode"],
-  env: NodeJS.ProcessEnv = process.env,
-): Record<string, string> {
+export function scopedEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
     if (v !== undefined && SCOPED_ENV_RE.test(k)) out[k] = v;
   }
-  return { ...out, CAPT_HOOK_PROVIDER: "pi", PI_CODING_AGENT_MODE: mode };
+  return { ...out, CAPT_HOOK_PROVIDER: "pi" };
 }
 
 export function encodePacket(
@@ -235,7 +232,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
         event,
         root: process.env.PI_PROJECT_DIR || ctx.cwd,
         cwd: ctx.cwd,
-        env: scopedEnv(ctx.mode),
+        env: { ...scopedEnv(), PI_CODING_AGENT_MODE: ctx.mode },
         payload_raw: JSON.stringify({
           ...(raw as Record<string, unknown>),
           session_id: ctx.sessionManager.getSessionId(),

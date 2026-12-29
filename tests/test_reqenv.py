@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from captain_hook.turn import unmarked_origin
 from captain_hook.util import reqenv
 
 
@@ -79,6 +80,14 @@ def test_request_mode_determines_headless_execution(
     monkeypatch.setenv("PI_CODING_AGENT_MODE", "json")
     with reqenv.use_request(overrides(env)):
         assert reqenv.is_headless() is expected
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"), [("tui", "typed"), ("json", "sdk_brief"), ("print", "sdk_brief"), ("rpc", "sdk_brief")]
+)
+def test_pi_prompt_without_marker_is_owner_typed_only_in_tui(mode: str, expected: str) -> None:
+    with reqenv.use_request(overrides({"PI_CODING_AGENT_MODE": mode})):
+        assert unmarked_origin(first=False, has_root=False) == expected
 
 
 class TestGetenv:

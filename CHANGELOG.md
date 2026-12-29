@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **pi sessions in `json`, `print` and `rpc` mode count as headless.** The pi bridge now sends the session's real mode on every hook request, so a headless pi prompt that pi tags as interactive is no longer recorded as the owner's words.
+
 ### Added
 
 - **The steering pack asks for a lasting fix when a correction got a one-off.** At `Stop`, TypeSafe Jev

@@ -202,24 +202,21 @@ describe("pi capt-hook extension", () => {
     }
   });
 
-  for (const mode of ["tui", "rpc", "json", "print"])
-    it(`forwards authoritative ${mode} mode with the scoped environment`, () => {
-      const out = scopedEnv(mode, {
-        PI_PROJECT_DIR: "/proj",
-        CAPT_HOOK_PROVIDER: "claude",
-        PI_CODING_AGENT_MODE: "tui",
-        XDG_CACHE_HOME: "/cache",
-        XDG_CACHE_HOME_EXTRA: "/drop-prefix",
-        AWS_SECRET_ACCESS_KEY: "secret",
-        UNRELATED_VAR: "drop",
-      });
-      assert.deepEqual(out, {
-        PI_PROJECT_DIR: "/proj",
-        CAPT_HOOK_PROVIDER: "pi",
-        PI_CODING_AGENT_MODE: mode,
-        XDG_CACHE_HOME: "/cache",
-      });
+  it("filters scoped environment and forces CAPT_HOOK_PROVIDER=pi", () => {
+    const out = scopedEnv({
+      PI_PROJECT_DIR: "/proj",
+      CAPT_HOOK_PROVIDER: "claude",
+      XDG_CACHE_HOME: "/cache",
+      XDG_CACHE_HOME_EXTRA: "/drop-prefix",
+      AWS_SECRET_ACCESS_KEY: "secret",
+      UNRELATED_VAR: "drop",
     });
+    assert.deepEqual(out, {
+      PI_PROJECT_DIR: "/proj",
+      CAPT_HOOK_PROVIDER: "pi",
+      XDG_CACHE_HOME: "/cache",
+    });
+  });
 
   it("carries the execution mode on input, tool and session lifecycle requests", async () => {
     const daemon = await startMockDaemon(({ reply }) =>
@@ -227,9 +224,9 @@ describe("pi capt-hook extension", () => {
     );
     try {
       await withEnv(
-        { CAPT_HOOKD_SOCKET: daemon.sockPath, PI_CODING_AGENT_MODE: "tui" },
+        { CAPT_HOOKD_SOCKET: daemon.sockPath, PI_CODING_AGENT_MODE: "json" },
         async () => {
-          for (const mode of ["rpc", "json", "print"]) {
+          for (const mode of ["tui", "rpc", "json", "print"]) {
             const { handlers, ctx } = makeHarness({ mode });
             for (const event of ["session_start", "input", "tool_result", "session_shutdown"]) {
               await handlers.get(event)({ type: event }, ctx);
@@ -237,7 +234,7 @@ describe("pi capt-hook extension", () => {
           }
           assert.deepEqual(
             daemon.state.requests.map(({ req }) => [req.event, req.env.PI_CODING_AGENT_MODE]),
-            ["rpc", "json", "print"].flatMap((mode) =>
+            ["tui", "rpc", "json", "print"].flatMap((mode) =>
               ["session_start", "input", "tool_result", "session_shutdown"].map((event) => [
                 event,
                 mode,
@@ -826,7 +823,7 @@ describe("pi capt-hook extension", () => {
     }
   });
 
-  it("confirms ask decisions through ctx.ui.confirm when UI is present and mode is unset", async () => {
+  it("confirms ask decisions through ctx.ui.confirm when UI is present in tui mode", async () => {
     const daemon = await startMockDaemon(({ req, reply }) => {
       if (req.event === "tool_call") {
         reply(
