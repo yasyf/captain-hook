@@ -250,13 +250,13 @@ def render(
 
 
 def page_name(repo: RepoKey) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", str(repo).rsplit("/", 1)[-1].lower()).strip("-")
+    slug = re.sub(r"[^a-z0-9._/-]+", "-", repo.lower()).replace("/", "_").strip("-_")
     return f"capt-hook-{slug}-status" if slug else "capt-hook-status"
 
 
 def page_hint(repo: RepoKey) -> str:
-    name = page_name(repo)
-    return f"Page: capt-hook status --page {name}.page.json && cc-present show {name}.page.json --session {name}"
+    status, name = f"capt-hook status --repo {shlex.quote(repo)}", page_name(repo)
+    return f"Page: {status} --page {name}.page.json && cc-present show {name}.page.json --session {name}"
 
 
 def closeness(view: CandidateView, settings: ReviewSettings) -> tuple[int, float, int, int]:

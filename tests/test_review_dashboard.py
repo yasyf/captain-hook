@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shlex
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from io import StringIO
@@ -1035,6 +1036,26 @@ class TestStatusCommand:
         assert result.exit_code == 0, result.output
         assert result.output.splitlines()[-1] == page_hint(REPO)
         assert f"--session {page_name(REPO)}" in result.output.splitlines()[-1]
+
+    def test_piped_page_command_renders_the_repo_status_was_asked_for(
+        self, git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asyncio.run(seed_db("watching"))
+        monkeypatch.chdir(tmp_path)
+        other = "github.com/acme/scratch"
+        hint = top_status("--no-sync", "--repo", other, root=git_repo).output.splitlines()[-1]
+        command = shlex.split(hint.removeprefix("Page: ").partition(" && ")[0])
+        assert command[:2] == ["capt-hook", "status"]
+        result = top_status("--no-sync", *command[2:], root=git_repo)
+        assert result.exit_code == 0, result.output
+        doc = json.loads((tmp_path / command[-1]).read_text(encoding="utf-8"))
+        assert doc["title"].startswith(f"Hook reviewer ({other}):")
+
+    def test_page_names_separate_repos_that_share_a_last_segment(self) -> None:
+        repos = ("github.com/a/app", "github.com/b/app", "gitlab.com/a/app", "github.com/a-b/app", "github.com/a/b-app")
+        names = [page_name(RepoKey(repo)) for repo in repos]
+        assert names[0] == "capt-hook-github.com_a_app-status"
+        assert len(set(names)) == len(repos)
 
     def test_terminal_status_omits_piped_page_hint(self, git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         asyncio.run(seed_db("watching"))
