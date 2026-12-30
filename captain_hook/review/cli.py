@@ -190,8 +190,9 @@ def triage(limit: int | None) -> None:
 @review.command(name="status")
 @click.option("--repo", "repo_", default=None, help="Repo key (default: the current repo)")
 @click.option("--sync/--no-sync", default=True, help="Refresh open PR states from GitHub in the background")
+@click.option("--page", type=click.Path(dir_okay=False, path_type=Path), default=None, help="Write a cc-ui page JSON")
 @click.pass_obj
-def status(state: CliState, repo_: str | None, sync: bool) -> None:
+def status(state: CliState, repo_: str | None, sync: bool, page: Path | None) -> None:
     """Show the tracked corrections, their progress toward a PR, and open PR status."""
     from captain_hook.app import _state
     from captain_hook.packs.plugins import wired
@@ -203,6 +204,7 @@ def status(state: CliState, repo_: str | None, sync: bool) -> None:
         sync=sync,
         wired=wired(state.root),
         load_errors=list(_state.load_errors),
+        page=page,
     )
 
 
