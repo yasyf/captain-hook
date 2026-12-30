@@ -44,14 +44,11 @@ def trash_binary() -> str | None:
 
 
 def advice_operand(target: Target, base_cwd: Path | None) -> str | None:
-    value, raw = target.value, target.raw
-    whole_quoted = len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "'\""
-    if not value or target.has_glob or target.is_fs_root or target.is_home or ("{" in value and not whole_quoted):
+    value = target.value
+    if not value or target.has_glob or target.is_fs_root or target.is_home or value.startswith("~") or "{" in value:
         return None
-    if value.startswith("~"):
-        path = p if raw.startswith("~") and (p := os.path.expanduser(value)).startswith("/") else None
-    elif value.startswith("/") or target.cwd == base_cwd:
-        path = value if value.startswith(("/", "./")) else f"./{value}"
+    if value.startswith("/") or target.cwd == base_cwd:
+        path: str | None = value if value.startswith(("/", "./")) else f"./{value}"
     else:
         path = str(target.path) if target.path else None
     return "'" + path.replace("'", "'\"'\"'") + "'" if path else None

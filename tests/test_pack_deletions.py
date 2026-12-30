@@ -611,22 +611,34 @@ class TestRmTrashRewrite:
             "put new throwaway files under `/tmp`, where `rm` is allowed."
         )
 
-    def test_unverified_operand_falls_back_to_quoted_path_placeholder(
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("rm $FOO", id="unverified-var"),
+            pytest.param('rm ~"/foo"', id="mixed-quoted-tilde"),
+            pytest.param('X="~/foo"; rm $X', id="var-produced-tilde"),
+            pytest.param("rm 'x'{a,b}'x'", id="mixed-quoted-braces"),
+        ],
+    )
+    def test_ambiguous_operand_falls_back_to_quoted_path_placeholder(
         self,
         isolate_modules: None,
         monkeypatch: pytest.MonkeyPatch,
         no_scratch: None,
         tmp_path: Path,
+        command: str,
     ) -> None:
         monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
         monkeypatch.setattr(
             "captain_hook.util.fs.resolve_binary", lambda name, **kw: "/opt/fake/gio" if name == "gio" else None
         )
         discover_pack("general", PACKS_DIR / "general" / "hooks")
-        result = self.decision("rm $FOO", tmp_path, tmp_path)
+        result = self.decision(command, tmp_path, tmp_path)
         assert result is not None
         output = result["hookSpecificOutput"]
         assert output["permissionDecision"] == "deny"
+        assert "updatedInput" not in output
         assert output["permissionDecisionReason"] == (
             "`rm` cannot be undone outside a git/jj repository. "
             "Run `/opt/fake/gio trash '<path>'` with a quoted absolute or `./`-prefixed path instead, and "
