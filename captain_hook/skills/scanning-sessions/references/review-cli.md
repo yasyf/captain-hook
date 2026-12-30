@@ -84,14 +84,16 @@ split` line names two canonical slugs whose evidence nearly coincides — the ju
 have minted two names for one rule — with their cosine similarity; nothing merges
 automatically.
 
-### `review status [--repo <key>] [--no-sync]`
+### `review status [--repo <key>] [--no-sync] [--page <file>]`
 
 The rich human dashboard (also `capt-hook status`): the funnel of tracked candidates by
 lifecycle stage, topped by a reviewer-health line. When the detached reviewer is
 healthy that line carries a judge segment — `judge: N pending · last verdict <age>`,
 where `N` is the judge-worthy backlog at each lane's current prompt version — and, when the
 pass surfaced any, an `S possible slug splits` count. `--no-sync` skips the background
-`gh` refresh of open PRs.
+`gh` refresh of open PRs. `--page <file>` writes the same status as a cc-ui page JSON
+file (health, stage counts, and the 20 corrections closest to a PR); publish and refresh
+it with `cc-present show <file>.page.json --session <page-name>` (never the session id).
 
 ### `review list [--repo <key>]`
 

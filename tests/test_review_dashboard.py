@@ -19,13 +19,17 @@ from rich.console import Console
 from captain_hook.app import LoadError
 from captain_hook.cli import cli
 from captain_hook.review.dashboard import (
+    PAGE_ROW_LIMIT,
     REJECTED_COLLAPSE_N,
     Stage,
     brain_segment,
     lead_detail,
+    page_hint,
+    page_name,
     pr_description,
     progress_text,
     render,
+    render_page,
     stage_of,
     targets,
 )
@@ -1024,3 +1028,95 @@ class TestStatusCommand:
         result = review_status(root=tmp_path)
         assert result.exit_code != 0
         assert "is not a git repo with an 'origin' remote" in result.output
+
+    def test_piped_status_ends_with_page_command_and_fixed_page_name(self, git_repo: Path) -> None:
+        asyncio.run(seed_db("watching"))
+        result = top_status("--no-sync", root=git_repo)
+        assert result.exit_code == 0, result.output
+        assert result.output.splitlines()[-1] == page_hint(REPO)
+        assert f"--session {page_name(REPO)}" in result.output.splitlines()[-1]
+
+    def test_terminal_status_omits_piped_page_hint(self, git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        asyncio.run(seed_db("watching"))
+        monkeypatch.setattr("rich.console.Console.is_terminal", property(lambda _self: True))
+        result = top_status("--no-sync", root=git_repo)
+        assert result.exit_code == 0, result.output
+        assert "--page" not in result.output
+
+    def test_status_page_writes_valid_doc_and_syncs_merged_pr(
+        self, git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asyncio.run(seed_db("pr_open"))
+        monkeypatch.setattr(
+            "captain_hook.review.sync.gh_pr_state", lambda _url: PrState("MERGED", "2026-07-08T15:06:25Z")
+        )
+        out = tmp_path / "nested" / "reviewer.page.json"
+        result = top_status("--page", str(out), root=git_repo)
+        assert result.exit_code == 0, result.output
+        assert f"cc-present show {out} --session {page_name(REPO)}" in result.output
+        doc = json.loads(out.read_text(encoding="utf-8"))
+        stages = {row[0]["text"]: int(row[1]) for row in doc["blocks"][-2]["rows"]}
+        assert stages["PR OPEN"] == 0 and stages["ACCEPTED"] == 1
+
+
+class TestStatusPage:
+    def test_page_leads_with_open_prs_ranks_closest_watching_and_caps_rows(self) -> None:
+        views = [
+            view(id=i, status="watching", sessions=1, days=0, summary=f"far {i}") for i in range(1, PAGE_ROW_LIMIT + 10)
+        ] + [
+            view(id=100, status="watching", sessions=2, days=2, summary="almost ready"),
+            view(id=101, status="watching", eligible=True, sessions=3, days=2, summary="ready now"),
+            view(
+                id=102,
+                status="pr_open",
+                pr_url="https://github.com/yasyf/scratch/pull/99",
+                pr_opened_at=datetime.now(UTC).isoformat(),
+                summary="open hook",
+            ),
+        ]
+        doc = render_page(
+            views,
+            repo=REPO,
+            settings=ReviewSettings(),
+            watching=True,
+            health=ok_health(),
+            judge=NO_JUDGE,
+            open_prs={CandidateKind.CREATE: 1, CandidateKind.FIX: 0},
+        )
+        stage_table, rows_table = doc["blocks"][-2], doc["blocks"][-1]
+        assert isinstance(stage_table, dict) and isinstance(rows_table, dict)
+        counts = {r[0]["text"]: int(r[1]) for r in stage_table["rows"]}
+        assert (counts["PR OPEN"], counts["ELIGIBLE"], counts["WATCHING"]) == (1, 1, PAGE_ROW_LIMIT + 10)
+        rows = rows_table["rows"]
+        assert len(rows) == PAGE_ROW_LIMIT
+        assert [r[0] for r in rows[:3]] == ["#102", "#101", "#100"]
+        assert "https://github.com/yasyf/scratch/pull/99" in rows[0][3]
+
+    def test_page_surfaces_failing_reviewer_unwired_and_load_errors_without_clobbering_log(self) -> None:
+        health = SpawnHealth(
+            last=spawn_row(ok=False, error="OperationalError: database is locked"),
+            consecutive_failures=3,
+            failing_since="2026-06-01T00:00:00+00:00",
+        )
+        doc = render_page(
+            [],
+            repo=REPO,
+            settings=ReviewSettings(),
+            watching=True,
+            health=health,
+            judge=NO_JUDGE,
+            open_prs=NO_OPEN_PRS,
+            load_errors=[LoadError(source="/x/boom.py", exc=RuntimeError("kaboom"), pack="general")],
+            unwatched=["github.com/yasyf/other"],
+            wired=False,
+        )
+        glance = doc["glance"]
+        assert isinstance(glance, dict) and glance["tone"] == "bad"
+        blocks = doc["blocks"]
+        assert isinstance(blocks, list)
+        by_title = {b["title"]: b for b in blocks if isinstance(b, dict) and "title" in b}
+        assert {"Not wired", "Reviewer failing", "Unwatched repos", "Hook load failed"} <= by_title.keys()
+        assert "database is locked" in by_title["Reviewer failing"]["text"]
+        assert "spawn.log" in by_title["Reviewer failing"]["text"]
+        assert "[general] boom.py: RuntimeError: kaboom" in by_title["Hook load failed"]["text"]
+        assert blocks[-1]["kind"] == "callout"

@@ -955,24 +955,6 @@ def logs(session: str | None, tail: int | None) -> None:
 
 
 @cli.command()
-@click.option("--repo", "repo_", default=None, help="Repo key (default: the current repo)")
-@click.option("--sync/--no-sync", default=True, help="Refresh open PR states from GitHub in the background")
-@click.pass_obj
-def status(state: CliState, repo_: str | None, sync: bool) -> None:
-    """Show the corrections the session reviewer is tracking and the hook PRs they would open."""
-    from captain_hook.review.cli import resolve_repo
-    from captain_hook.review.dashboard import status_command
-
-    state.discover()
-    status_command(
-        resolve_repo(repo_, state.root),
-        sync=sync,
-        wired=plugins.wired(state.root),
-        load_errors=list(_state.load_errors),
-    )
-
-
-@cli.command()
 @click.option("--session", "session_id", required=True, help="Session id to inspect")
 @click.pass_obj
 def heartbeats(state: CliState, session_id: str) -> None:
@@ -1341,6 +1323,7 @@ def mcp() -> None:
 
 
 cli.add_command(review)
+cli.add_command(review.commands["status"], name="status")
 cli.add_command(helper)
 cli.add_command(update)
 cli.add_command(pause)
