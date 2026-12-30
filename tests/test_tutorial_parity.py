@@ -305,7 +305,7 @@ def test_rm_world_parity(
     case: dict[str, Any], trash: str | None, gio: str | None, rm_world_cwd: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Each rm_walk case is byte-equal between the real general-pack ``guard_rm`` — dispatched over a
-    materialized tmpdir of the declared filesystem, with ``trash_binary`` and ``gio_binary`` pinned to
+    materialized tmpdir of the declared filesystem, with ``trash_binary`` and ``lookup_binary`` pinned to
     the world's tools — and parity.mjs's world engine on the same declaration."""
     world = MATRIX["widgets"]["rm_walk"]["world"] | {"trash": trash, "gio": gio}
     saved = list(_state.hooks)
@@ -314,7 +314,7 @@ def test_rm_world_parity(
         discover_pack("general", PACKS_DIR / "general" / "hooks")
         deletions = sys.modules[next(h.handler.__module__ for h in _state.hooks if h.name == "guard_rm")]
         monkeypatch.setattr(deletions, "trash_binary", lambda: trash)
-        monkeypatch.setattr(deletions, "gio_binary", lambda: gio)
+        monkeypatch.setattr(deletions, "lookup_binary", lambda name: gio if name == "gio" else None)
         with isolated_state_root():
             evt = input_to_event(Event.PreToolUse, Input(**case["input"], cwd=str(rm_world_cwd)))
             real = normalize(dispatch(Event.PreToolUse, evt))
@@ -359,7 +359,7 @@ def test_rm_world_parity_extras(
         discover_pack("general", PACKS_DIR / "general" / "hooks")
         deletions = sys.modules[next(h.handler.__module__ for h in _state.hooks if h.name == "guard_rm")]
         monkeypatch.setattr(deletions, "trash_binary", lambda: trash)
-        monkeypatch.setattr(deletions, "gio_binary", lambda: gio)
+        monkeypatch.setattr(deletions, "lookup_binary", lambda name: gio if name == "gio" else None)
         with isolated_state_root():
             evt = input_to_event(Event.PreToolUse, Input(command=command, cwd=str(rm_world_cwd)))
             real = normalize(dispatch(Event.PreToolUse, evt))
