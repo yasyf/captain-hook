@@ -91,3 +91,27 @@ test("terminator mid-args drops -- and keeps operands", () => {
 test("bare -- with no operands passes", () => {
   assert.deepEqual(evaluateRmWorld(world, "rm --"), { action: "pass", message: null, rewritten: null });
 });
+
+test("gio advice uses quoted ./-prefixed operand without --", () => {
+  const gioWorld = { ...world, trash: null, gio: "/usr/bin/gio" };
+  assert.deepEqual(evaluateRmWorld(gioWorld, "rm -- -foo.txt"), {
+    action: "block",
+    message:
+      "`rm` cannot be undone outside a git/jj repository. " +
+      "Run `/usr/bin/gio trash './-foo.txt'` instead. " +
+      "Put new throwaway files under `/tmp`, where `rm` is allowed.",
+    rewritten: null,
+  });
+});
+
+test("neither trash nor gio names no missing command and mentions /tmp", () => {
+  const bareWorld = { ...world, trash: null, gio: null };
+  assert.deepEqual(evaluateRmWorld(bareWorld, "rm foo.txt"), {
+    action: "block",
+    message:
+      "`rm` cannot be undone outside a git/jj repository, and no trash utility is available on this host. " +
+      "Leave it in place, or ask the user to run the `rm` themselves. " +
+      "Put new throwaway files under `/tmp`, where `rm` is allowed.",
+    rewritten: null,
+  });
+});

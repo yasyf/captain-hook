@@ -4,7 +4,6 @@ import glob
 import os
 import shlex
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,24 +22,75 @@ if TYPE_CHECKING:
     from captain_hook.events import PreToolUseEvent
 
 SCRATCH_GLOB_LIMIT = 2000
+RECOVERABLE_NOTE = (
+    "Rewrote `rm` to `trash` because the target is outside any git/jj repository. Restore it from the Trash in Finder."
+)
+THROWAWAY_TIP = "Put new throwaway files under `/tmp`, where `rm` is allowed."
 
 
-@dataclass(frozen=True)
 class Recoverable:
-    block: HookResult
-    note: str
+    pass
+
+
+RECOVERABLE = Recoverable()
+
+
+def lookup_binary(name: str) -> str | None:
+    try:
+        return fs.resolve_binary(name)
+    except OSError:
+        return None
 
 
 def trash_binary() -> str | None:
-    return fs.resolve_binary("trash") if sys.platform == "darwin" else None
+    return lookup_binary("trash") if sys.platform == "darwin" else None
 
 
-def unrecoverable(evt: PreToolUseEvent) -> Recoverable:
-    return Recoverable(
-        evt.block("`rm` cannot be undone outside a git/jj repository. Run `trash <path>` instead."),
-        "Rewrote `rm` to `trash` because the target is outside any git/jj repository. "
-        "Restore it from the Trash in Finder.",
-    )
+def gio_binary() -> str | None:
+    return lookup_binary("gio")
+
+
+def shell_quote(value: str) -> str:
+    return "'" + value.replace("'", "'\"'\"'") + "'"
+
+
+def advice_operand(target: Target, base_cwd: Path | None) -> str | None:
+    value = target.value
+    quoted_whole = len(target.raw) >= 2 and target.raw[0] == target.raw[-1] and target.raw[0] in "'\""
+    if not value or target.has_glob or target.is_fs_root or target.is_home or ("{" in value and not quoted_whole):
+        return None
+    if value.startswith("/"):
+        path: str | None = value
+    elif value.startswith("~"):
+        path = (
+            expanded if target.raw.startswith("~") and (expanded := os.path.expanduser(value)).startswith("/") else None
+        )
+    elif target.cwd != base_cwd:
+        path = str(target.path) if target.path is not None else None
+    else:
+        path = value if value.startswith("./") else f"./{value}"
+    return shell_quote(path) if path else None
+
+
+def advice_operands(call: Call, base_cwd: Path | None) -> tuple[str, ...] | None:
+    if splits_a_word(call) or not call.targets:
+        return None
+    formatted = tuple(op for target in call.targets if (op := advice_operand(target, base_cwd)) is not None)
+    return formatted if len(formatted) == len(call.targets) else None
+
+
+def unrecoverable_block(evt: PreToolUseEvent, call: Call, *, trash: str | None) -> HookResult:
+    tool = shlex.quote(trash) if trash else f"{shlex.quote(gio)} trash" if (gio := gio_binary()) else None
+    if tool is None:
+        return evt.block(
+            "`rm` cannot be undone outside a git/jj repository, and no trash utility is available on this host. "
+            f"Leave it in place, or ask the user to run the `rm` themselves. {THROWAWAY_TIP}"
+        )
+    if operands := advice_operands(call, evt.cwd):
+        detail = f"Run `{tool} {' '.join(operands)}` instead."
+    else:
+        detail = f"Run `{tool} '<path>'` with a quoted absolute or `./`-prefixed path instead."
+    return evt.block(f"`rm` cannot be undone outside a git/jj repository. {detail} {THROWAWAY_TIP}")
 
 
 def check_resolved(evt: PreToolUseEvent, target: Target, *, rewritable: bool) -> HookResult | Recoverable | None:
@@ -70,7 +120,7 @@ def check_resolved(evt: PreToolUseEvent, target: Target, *, rewritable: bool) ->
                 f"'{token}' contains git/jj repositories, and deleting it destroys them with their history. "
                 "Delete a narrower path instead."
             )
-    return unrecoverable(evt)
+    return RECOVERABLE
 
 
 def literal_spelling(target: Target, cwd: Path | None) -> Target:
@@ -209,14 +259,15 @@ def guard_rm(evt: PreToolUseEvent) -> HookResult | None:
         match check_call(evt, call, rewritable=rewritable):
             case HookResult() as blocked:
                 return blocked
-            case Recoverable() as recovery:
+            case Recoverable():
                 if (
                     rewritable
+                    and trash is not None
                     and all(reemits_as_classified(target) for target in call.targets)
-                    and (rewritten := call.sub("rm", shlex.quote(trash), args=call.targets, note=recovery.note))
+                    and (rewritten := call.sub("rm", shlex.quote(trash), args=call.targets, note=RECOVERABLE_NOTE))
                     is not None
                 ):
                     result = rewritten
                     continue
-                return recovery.block
+                return unrecoverable_block(evt, call, trash=trash)
     return result
