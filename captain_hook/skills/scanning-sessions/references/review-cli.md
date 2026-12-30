@@ -93,7 +93,7 @@ where `N` is the judge-worthy backlog at each lane's current prompt version — 
 pass surfaced any, an `S possible slug splits` count. `--no-sync` skips the background
 `gh` refresh of open PRs. `--page <file>` writes the same status as a cc-ui page JSON
 file (health, stage counts, and the 20 corrections closest to a PR); publish and refresh
-it with `cc-present show <file>.page.json --session <page-name>` (never the session id).
+it with the `cc-present show` line it prints, whose `--session` name is fixed per repo.
 
 ### `review list [--repo <key>]`
 
