@@ -1109,16 +1109,35 @@ class TestStatusPage:
         counts = {r[0]["text"]: int(r[1]) for r in stage_table["rows"]}
         assert (counts["PR OPEN"], counts["ELIGIBLE"], counts["WATCHING"]) == (1, 1, PAGE_ROW_LIMIT + 10)
         rows = rows_table["rows"]
+        assert rows_table["columns"] == ["ID", "Summary", "Stage", "Progress / PR"]
         assert len(rows) == PAGE_ROW_LIMIT
         assert [r[0] for r in rows[:3]] == ["#102", "#101", "#100"]
+        assert "open hook" in rows[0][1]
         assert "https://github.com/yasyf/scratch/pull/99" in rows[0][3]
 
-    def test_page_surfaces_failing_reviewer_unwired_and_load_errors_without_clobbering_log(self) -> None:
+    def test_page_failing_reviewer_uses_readable_time_actionable_next_and_no_duplicate_alert(self) -> None:
+        failing_since = (datetime.now(UTC) - timedelta(hours=2, minutes=5)).isoformat()
         health = SpawnHealth(
             last=spawn_row(ok=False, error="OperationalError: database is locked"),
             consecutive_failures=3,
-            failing_since="2026-06-01T00:00:00+00:00",
+            failing_since=failing_since,
         )
+        wired_doc = render_page(
+            [],
+            repo=REPO,
+            settings=ReviewSettings(),
+            watching=True,
+            health=health,
+            judge=NO_JUDGE,
+            open_prs=NO_OPEN_PRS,
+        )
+        glance, wired_blocks = wired_doc["glance"], wired_doc["blocks"]
+        assert isinstance(glance, dict) and glance["tone"] == "bad" and isinstance(wired_blocks, list)
+        assert "database is locked" in glance["status"] and "2h ago" in glance["status"]
+        assert failing_since not in glance["status"]
+        assert "capt-hook status" in glance["next"] and "spawn.log" not in glance["next"]
+        assert all(b.get("title") != "Reviewer failing" for b in wired_blocks if isinstance(b, dict))
+
         doc = render_page(
             [],
             repo=REPO,
@@ -1131,13 +1150,10 @@ class TestStatusPage:
             unwatched=["github.com/yasyf/other"],
             wired=False,
         )
-        glance = doc["glance"]
-        assert isinstance(glance, dict) and glance["tone"] == "bad"
         blocks = doc["blocks"]
         assert isinstance(blocks, list)
         by_title = {b["title"]: b for b in blocks if isinstance(b, dict) and "title" in b}
-        assert {"Not wired", "Reviewer failing", "Unwatched repos", "Hook load failed"} <= by_title.keys()
-        assert "database is locked" in by_title["Reviewer failing"]["text"]
-        assert "spawn.log" in by_title["Reviewer failing"]["text"]
+        assert {"Not wired", "Unwatched repos", "Hook load failed"} <= by_title.keys()
+        assert "Reviewer failing" not in by_title
         assert "[general] boom.py: RuntimeError: kaboom" in by_title["Hook load failed"]["text"]
         assert blocks[-1]["kind"] == "callout"

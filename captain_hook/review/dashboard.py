@@ -127,7 +127,7 @@ def lead_detail(view: CandidateView, settings: ReviewSettings) -> str:
 
 
 def relative(stamp: str) -> str:
-    m = int((datetime.now(UTC) - datetime.fromisoformat(stamp)).total_seconds()) // 60
+    m = max(0, int((datetime.now(UTC) - datetime.fromisoformat(stamp)).total_seconds()) // 60)
     return f"{m}m ago" if m < 60 else f"{m // 60}h ago" if m < 1440 else f"{m // 1440}d ago"
 
 
@@ -147,11 +147,17 @@ def brain_segment(report: dict[str, object]) -> tuple[str, str] | None:
     return f"brain: exit {exit_code} · {seconds:.0f}s · {prs} PR{'' if prs == 1 else 's'}", "red" if failing else "dim"
 
 
-def health_parts(health: SpawnHealth, judge: JudgeHealth) -> tuple[str, str, str, tuple[str, str] | None]:
+def health_parts(
+    health: SpawnHealth, judge: JudgeHealth, *, page: bool = False
+) -> tuple[str, str, str, tuple[str, str] | None]:
     match health.last:
         case None:
             return "warn", "reviewer has never run", "check the SessionEnd hook wiring", None
         case {"ok": 0, "error": error}:
+            if page:
+                since = f" (started {relative(health.failing_since)})" if health.failing_since else ""
+                msg = f"Reviewer failing: {health.consecutive_failures} consecutive{since}  ·  {trim(str(error))}"
+                return "bad", msg, "Run `capt-hook status` on the host to check the reviewer log", None
             detail = f"{health.consecutive_failures} consecutive since {health.failing_since}  ·  {trim(str(error))}"
             return "bad", f"REVIEWER FAILING   {detail}", f"see {review_log_path()}", None
         case {"finished_at": fin} if datetime.now(UTC) - datetime.fromisoformat(str(fin)) > timedelta(days=7):
@@ -279,9 +285,8 @@ def render_page(
     wired: bool = True,
 ) -> dict[str, object]:
     counts = {stage: sum(1 for v in views if stage_of(v) is stage) for stage in Stage}
-    tone, raw_status, health_hint, brain = health_parts(health, judge)
-    status_text = raw_status.replace("   ", ": ", 1)
-    status_text = f"{status_text}  ·  {brain[0]}" if brain else status_text
+    tone, raw_status, health_hint, brain = health_parts(health, judge, page=True)
+    status_text = f"{raw_status}  ·  {brain[0]}" if brain else raw_status
     failing = bool(health.last and health.last.get("ok") == 0)
     next_step = health_hint
     if not wired or load_errors:
@@ -311,10 +316,6 @@ def render_page(
     alerts: list[dict[str, object]] = []
     if not wired:
         alerts.append({"kind": "risk", "tone": "bad", "title": "Not wired", "text": NOT_WIRED_MSG})
-    if failing:
-        alerts.append(
-            {"kind": "risk", "tone": "bad", "title": "Reviewer failing", "text": f"{status_text} ({health_hint})"}
-        )
     if unwatched:
         txt = f"Unwatched repos: {', '.join(unwatched)} — run `capt-hook review enable`."
         alerts.append({"kind": "callout", "tone": "warn", "title": "Unwatched repos", "text": txt})
@@ -336,10 +337,9 @@ def render_page(
     rows = [
         [
             f"#{v.row['id']}",
-            {"text": STAGE_INFO[st][0], "tone": STAGE_INFO[st][1]},
-            str(v.row["candidate_kind"]),
-            lead_detail(v, settings),
             pr_description(v),
+            {"text": STAGE_INFO[st][0], "tone": STAGE_INFO[st][1]},
+            lead_detail(v, settings),
         ]
         for v in shown
         if (st := stage_of(v))
@@ -353,7 +353,7 @@ def render_page(
         {
             "kind": "table",
             "title": tbl_title,
-            "columns": ["ID", "Stage", "Kind", "Progress / PR", "Summary"],
+            "columns": ["ID", "Summary", "Stage", "Progress / PR"],
             "rows": rows,
         }
         if rows
