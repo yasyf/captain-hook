@@ -24,9 +24,9 @@ if TYPE_CHECKING:
     from captain_hook.events import PreToolUseEvent
 
 SCRATCH_GLOB_LIMIT = 2000
-ASK_USER = "ask the user to run the `rm` themselves."
+ASK_USER = "ask the user to run the `rm` themselves"
 UNRECOVERABLE_PREFIX = "`rm` cannot be undone outside a git/jj repository"
-THROWAWAY_TIP = "Put new throwaway files under `/tmp`, where `rm` is allowed."
+THROWAWAY_TIP = "put new throwaway files under `/tmp`, where `rm` is allowed."
 RECOVERABLE_NOTE = (
     "Rewrote `rm` to `trash` because the target is outside any git/jj repository. Restore it from the Trash in Finder."
 )
@@ -62,14 +62,14 @@ def unrecoverable_reason(call: Call, base_cwd: Path | None, *, trash: str | None
     if tool is None:
         return (
             f"{UNRECOVERABLE_PREFIX}, and no trash utility is available on this host. "
-            f"Leave it in place, or {ASK_USER} {THROWAWAY_TIP}"
+            f"Leave it in place or {ASK_USER}; {THROWAWAY_TIP}"
         )
     ops = None if "\\\n" in call.source.raw else [op for t in call.targets if (op := advice_operand(t, base_cwd))]
     if ops and len(ops) == len(call.targets):
-        detail = f"Run `{tool} {' '.join(ops)}` instead."
+        detail = f"Run `{tool} {' '.join(ops)}` instead"
     else:
-        detail = f"Run `{tool} '<path>'` with a quoted absolute or `./`-prefixed path instead."
-    return f"{UNRECOVERABLE_PREFIX}. {detail} {THROWAWAY_TIP}"
+        detail = f"Run `{tool} '<path>'` with a quoted absolute or `./`-prefixed path instead"
+    return f"{UNRECOVERABLE_PREFIX}. {detail}, and {THROWAWAY_TIP}"
 
 
 def first_verdict(results: Iterable[str | bool]) -> str | bool:
@@ -88,7 +88,7 @@ def check_resolved(target: Target, *, rewritable: bool) -> str | bool:
     if target.is_repo_root:
         return (
             f"'{token}' is a git/jj repository root, and deleting it destroys the repo and its history. "
-            f"Delete a path inside it, or {ASK_USER}"
+            f"Delete a path inside it, or {ASK_USER}."
         )
     if target.in_repo:
         return False
@@ -96,9 +96,9 @@ def check_resolved(target: Target, *, rewritable: bool) -> str | bool:
         return True
     ask = ASK_USER.capitalize()
     if target.is_fs_root:
-        return f"'{token}' is the filesystem root, and deleting it destroys the system. {ask}"
+        return f"'{token}' is the filesystem root, and deleting it destroys the system. {ask}."
     if target.is_home:
-        return f"'{token}' is a home directory, and deleting it destroys every file the user owns. {ask}"
+        return f"'{token}' is a home directory, and deleting it destroys every file the user owns. {ask}."
     if (scan := Path(os.path.normpath(path))).is_dir(follow_symlinks=False) and contains_repo(scan):
         return (
             f"'{token}' contains git/jj repositories, and deleting it destroys them with their history. "

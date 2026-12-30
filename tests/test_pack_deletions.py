@@ -511,7 +511,7 @@ class TestRmTrashRewrite:
         assert "updatedInput" not in output
         reason = output["permissionDecisionReason"]
         assert "/tmp" in reason
-        match = re.search(r"Run `([^`]+)` instead\.", reason)
+        match = re.search(r"Run `([^`]+)` instead,", reason)
         assert match is not None, reason
         advised = match.group(1)
         assert " -- " not in advised
@@ -546,7 +546,7 @@ class TestRmTrashRewrite:
         result = self.decision("rm -- -f", work, tmp_path)
         assert result is not None
         reason = result["hookSpecificOutput"]["permissionDecisionReason"]
-        match = re.search(r"Run `([^`]+)` instead\.", reason)
+        match = re.search(r"Run `([^`]+)` instead,", reason)
         assert match is not None, reason
         subprocess.run(
             ["/bin/sh", "-c", match.group(1)],
@@ -579,8 +579,8 @@ class TestRmTrashRewrite:
         assert "updatedInput" not in output
         assert output["permissionDecisionReason"] == (
             "`rm` cannot be undone outside a git/jj repository, and no trash utility is available on this host. "
-            "Leave it in place, or ask the user to run the `rm` themselves. "
-            "Put new throwaway files under `/tmp`, where `rm` is allowed."
+            "Leave it in place or ask the user to run the `rm` themselves; "
+            "put new throwaway files under `/tmp`, where `rm` is allowed."
         )
         assert "`trash" not in output["permissionDecisionReason"]
         assert "`gio" not in output["permissionDecisionReason"]
@@ -607,8 +607,8 @@ class TestRmTrashRewrite:
         assert "updatedInput" not in output
         assert output["permissionDecisionReason"] == (
             "`rm` cannot be undone outside a git/jj repository, and no trash utility is available on this host. "
-            "Leave it in place, or ask the user to run the `rm` themselves. "
-            "Put new throwaway files under `/tmp`, where `rm` is allowed."
+            "Leave it in place or ask the user to run the `rm` themselves; "
+            "put new throwaway files under `/tmp`, where `rm` is allowed."
         )
 
     def test_unverified_operand_falls_back_to_quoted_path_placeholder(
@@ -629,8 +629,8 @@ class TestRmTrashRewrite:
         assert output["permissionDecision"] == "deny"
         assert output["permissionDecisionReason"] == (
             "`rm` cannot be undone outside a git/jj repository. "
-            "Run `/opt/fake/gio trash '<path>'` with a quoted absolute or `./`-prefixed path instead. "
-            "Put new throwaway files under `/tmp`, where `rm` is allowed."
+            "Run `/opt/fake/gio trash '<path>'` with a quoted absolute or `./`-prefixed path instead, and "
+            "put new throwaway files under `/tmp`, where `rm` is allowed."
         )
 
     def test_repo_root_still_blocks(

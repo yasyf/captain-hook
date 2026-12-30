@@ -98,8 +98,8 @@ test("gio advice uses quoted ./-prefixed operand without --", () => {
     action: "block",
     message:
       "`rm` cannot be undone outside a git/jj repository. " +
-      "Run `/usr/bin/gio trash './-foo.txt'` instead. " +
-      "Put new throwaway files under `/tmp`, where `rm` is allowed.",
+      "Run `/usr/bin/gio trash './-foo.txt'` instead, and " +
+      "put new throwaway files under `/tmp`, where `rm` is allowed.",
     rewritten: null,
   });
 });
@@ -110,8 +110,8 @@ test("neither trash nor gio names no missing command and mentions /tmp", () => {
     action: "block",
     message:
       "`rm` cannot be undone outside a git/jj repository, and no trash utility is available on this host. " +
-      "Leave it in place, or ask the user to run the `rm` themselves. " +
-      "Put new throwaway files under `/tmp`, where `rm` is allowed.",
+      "Leave it in place or ask the user to run the `rm` themselves; " +
+      "put new throwaway files under `/tmp`, where `rm` is allowed.",
     rewritten: null,
   });
 });

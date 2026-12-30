@@ -26,10 +26,10 @@ RM_WORLD_TESTS_MJS = SRC / "tests" / "rm_world.test.mjs"
 LLM_TESTS_MJS = SRC / "tests" / "llm.test.mjs"
 MATRIX = json.loads((SRC / "matrix.json").read_text())
 BUNDLE_SHA256 = {
-    "compiler.js": "8a9255561c76a597bc6ee0057dd47814d080202d0ebc7fb08d885c4b679884a3",
-    "editor.js": "ab7b478f258be2fd0706fc3aed3b53ea2ae26b89dfeb7daac7fa435a15767f58",
-    "emulator.js": "d53a242cd47b3c290291804a774711e4b377555a71450b25e49bdd2057775e97",
-    "llm.js": "1e99cdd0d8e91e0bb81537f99e4eed31b5283e1fe01c1c57e5c24dd91e045b38",
+    "compiler.js": "780eab21f714df6e300e250281d4a20fa10f0fddf38cc097e48a9bbabc3aa868",
+    "editor.js": "67860f572778a3781cbe8989d88c4383b0933a6e64bf80768f872f24d88a1234",
+    "emulator.js": "d3c441532581931e15ee75644dc9690380e22953011fde88f97890230c2e4c19",
+    "llm.js": "f1e9a1effca22fa3b1948e90bcb0841f4c66879f0cb58a17f8cdca294ebcc74d",
 }
 WLLAMA_WASM_SHA256 = "4197ce6d3dc9240c42ee52b4197dc99638875a06b0083901f8a57767338a0cfa"
 

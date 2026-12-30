@@ -36,7 +36,7 @@ const containsRepoBlock = (token: string): string =>
   `'${token}' contains git/jj repositories, and deleting it destroys them with their history. ` +
   "Delete a narrower path instead.";
 
-const THROWAWAY_TIP = "Put new throwaway files under `/tmp`, where `rm` is allowed.";
+const THROWAWAY_TIP = "put new throwaway files under `/tmp`, where `rm` is allowed.";
 const SHLEX_SAFE = /^[A-Za-z0-9_@%+=:,./-]+$/;
 
 function shlexQuote(value: string): string {
@@ -60,16 +60,16 @@ function unrecoverableBlock(world: WorldSpec, targets: RmTarget[], vfs: Vfs): st
   if (tool === null) {
     return (
       "`rm` cannot be undone outside a git/jj repository, and no trash utility is available on this host. " +
-      `Leave it in place, or ask the user to run the \`rm\` themselves. ${THROWAWAY_TIP}`
+      `Leave it in place or ask the user to run the \`rm\` themselves; ${THROWAWAY_TIP}`
     );
   }
   const operands = targets.map((t) => adviceOperand(t, vfs));
   if (operands.length > 0 && operands.every((op): op is string => op !== null)) {
-    return `\`rm\` cannot be undone outside a git/jj repository. Run \`${tool} ${operands.join(" ")}\` instead. ${THROWAWAY_TIP}`;
+    return `\`rm\` cannot be undone outside a git/jj repository. Run \`${tool} ${operands.join(" ")}\` instead, and ${THROWAWAY_TIP}`;
   }
   return (
     "`rm` cannot be undone outside a git/jj repository. " +
-    `Run \`${tool} '<path>'\` with a quoted absolute or \`./\`-prefixed path instead. ${THROWAWAY_TIP}`
+    `Run \`${tool} '<path>'\` with a quoted absolute or \`./\`-prefixed path instead, and ${THROWAWAY_TIP}`
   );
 }
 
