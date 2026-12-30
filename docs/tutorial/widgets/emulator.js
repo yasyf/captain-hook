@@ -1,4 +1,4 @@
-// capt-hook-widget src-sha256: e1c58bcc2561b802937fb57670c2f6a5dc072cc811394403720247d4074cdb66
+// capt-hook-widget src-sha256: 58d17ab05a2e93d652ae15597bd70a5863579f446455a9f8aba1a8c3521c466a
 
 // autocomplete.ts
 var counter = 0;
@@ -530,7 +530,31 @@ var globOverLimitBlock = (token) => `The glob '${token}' matches more than ${GLO
 var repoRootBlock = (token) => `'${token}' is a git/jj repository root, and deleting it destroys the repo and its history. Delete a path inside it, or ask the user to run the \`rm\` themselves.`;
 var fsRootBlock = (token) => `'${token}' is the filesystem root, and deleting it destroys the system. Ask the user to run the \`rm\` themselves.`;
 var containsRepoBlock = (token) => `'${token}' contains git/jj repositories, and deleting it destroys them with their history. Delete a narrower path instead.`;
-var UNRECOVERABLE_BLOCK = "`rm` cannot be undone outside a git/jj repository. Run `trash <path>` instead.";
+var THROWAWAY_TIP = "put new throwaway files under `/tmp`, where `rm` is allowed.";
+var SHLEX_SAFE = /^[A-Za-z0-9_@%+=:,./-]+$/;
+function shlexQuote(value) {
+  return value && SHLEX_SAFE.test(value) ? value : `'${value.replace(/'/g, `'"'"'`)}'`;
+}
+function shellQuote(value) {
+  return `'${value.replace(/'/g, `'"'"'`)}'`;
+}
+function adviceOperand(target, vfs) {
+  if (target.isGlob || !target.value) return null;
+  if (resolveTarget(target.value, vfs.cwd) === "/") return null;
+  const path = target.value.startsWith("/") || target.value.startsWith("./") ? target.value : `./${target.value}`;
+  return shellQuote(path);
+}
+function unrecoverableBlock(world, targets, vfs) {
+  const tool = world.trash !== null ? shlexQuote(world.trash) : world.gio !== null ? `${shlexQuote(world.gio)} trash` : null;
+  if (tool === null) {
+    return `\`rm\` cannot be undone outside a git/jj repository, and no trash utility is available on this host. Leave it in place or ask the user to run the \`rm\` themselves; ${THROWAWAY_TIP}`;
+  }
+  const operands = targets.map((t) => adviceOperand(t, vfs));
+  if (operands.length > 0 && operands.every((op) => op !== null)) {
+    return `\`rm\` cannot be undone outside a git/jj repository. Run \`${tool} ${operands.join(" ")}\` instead, and ${THROWAWAY_TIP}`;
+  }
+  return `\`rm\` cannot be undone outside a git/jj repository. Run \`${tool} '<path>'\` with a quoted absolute or \`./\`-prefixed path instead, and ${THROWAWAY_TIP}`;
+}
 var RECOVERABLE_NOTE = "Rewrote `rm` to `trash` because the target is outside any git/jj repository. Restore it from the Trash in Finder.";
 function norm(p) {
   const abs = p.startsWith("/");
@@ -929,7 +953,7 @@ function evaluateRmWorld(world, command) {
       };
       continue;
     }
-    return block(UNRECOVERABLE_BLOCK);
+    return block(unrecoverableBlock(world, targets, vfs));
   }
   return result ?? { action: "pass", message: null, rewritten: null };
 }

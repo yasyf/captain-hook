@@ -4,7 +4,6 @@ import glob
 import os
 import shlex
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -19,134 +18,121 @@ from captain_hook.util.shell import emit_token, unescape_shell
 from captain_hook.util.vcs import contains_repo
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from captain_hook.cmd import Call
     from captain_hook.events import PreToolUseEvent
 
 SCRATCH_GLOB_LIMIT = 2000
+ASK_USER = "ask the user to run the `rm` themselves"
+UNRECOVERABLE_PREFIX = "`rm` cannot be undone outside a git/jj repository"
+THROWAWAY_TIP = "put new throwaway files under `/tmp`, where `rm` is allowed."
+RECOVERABLE_NOTE = (
+    "Rewrote `rm` to `trash` because the target is outside any git/jj repository. Restore it from the Trash in Finder."
+)
 
 
-@dataclass(frozen=True)
-class Recoverable:
-    block: HookResult
-    note: str
+def lookup_binary(name: str) -> str | None:
+    try:
+        return fs.resolve_binary(name)
+    except OSError:
+        return None
 
 
 def trash_binary() -> str | None:
-    return fs.resolve_binary("trash") if sys.platform == "darwin" else None
+    return lookup_binary("trash") if sys.platform == "darwin" else None
 
 
-def unrecoverable(evt: PreToolUseEvent) -> Recoverable:
-    return Recoverable(
-        evt.block("`rm` cannot be undone outside a git/jj repository. Run `trash <path>` instead."),
-        "Rewrote `rm` to `trash` because the target is outside any git/jj repository. "
-        "Restore it from the Trash in Finder.",
-    )
-
-
-def check_resolved(evt: PreToolUseEvent, target: Target, *, rewritable: bool) -> HookResult | Recoverable | None:
-    if (path := target.path) is None or target.is_scratch:
+def advice_operand(target: Target, base_cwd: Path | None) -> str | None:
+    value = target.value
+    if not value or target.has_glob or target.is_fs_root or target.is_home or value.startswith("~") or "{" in value:
         return None
+    if value.startswith("/") or target.cwd == base_cwd:
+        path: str | None = value if value.startswith(("/", "./")) else f"./{value}"
+    else:
+        path = str(target.path) if target.path else None
+    return "'" + path.replace("'", "'\"'\"'") + "'" if path else None
+
+
+def unrecoverable_reason(call: Call, base_cwd: Path | None, *, trash: str | None) -> str:
+    tool = shlex.quote(trash) if trash else f"{shlex.quote(gio)} trash" if (gio := lookup_binary("gio")) else None
+    if tool is None:
+        return (
+            f"{UNRECOVERABLE_PREFIX}, and no trash utility is available on this host. "
+            f"Leave it in place or {ASK_USER}; {THROWAWAY_TIP}"
+        )
+    ops = None if "\\\n" in call.source.raw else [op for t in call.targets if (op := advice_operand(t, base_cwd))]
+    if ops and len(ops) == len(call.targets):
+        detail = f"Run `{tool} {' '.join(ops)}` instead"
+    else:
+        detail = f"Run `{tool} '<path>'` with a quoted absolute or `./`-prefixed path instead"
+    return f"{UNRECOVERABLE_PREFIX}. {detail}, and {THROWAWAY_TIP}"
+
+
+def first_verdict(results: Iterable[str | bool]) -> str | bool:
+    recoverable = False
+    for result in results:
+        if isinstance(result, str):
+            return result
+        recoverable = recoverable or result
+    return recoverable
+
+
+def check_resolved(target: Target, *, rewritable: bool) -> str | bool:
+    if (path := target.path) is None or target.is_scratch:
+        return False
     token = target.value or target.raw
     if target.is_repo_root:
-        return evt.block(
+        return (
             f"'{token}' is a git/jj repository root, and deleting it destroys the repo and its history. "
-            "Delete a path inside it, or ask the user to run the `rm` themselves."
+            f"Delete a path inside it, or {ASK_USER}."
         )
     if target.in_repo:
-        return None
-    if rewritable:
-        if target.is_fs_root:
-            return evt.block(
-                f"'{token}' is the filesystem root, and deleting it destroys the system. "
-                "Ask the user to run the `rm` themselves."
-            )
-        if target.is_home:
-            return evt.block(
-                f"'{token}' is a home directory, and deleting it destroys every file the user owns. "
-                "Ask the user to run the `rm` themselves."
-            )
-        if (scan := Path(os.path.normpath(path))).is_dir(follow_symlinks=False) and contains_repo(scan):
-            return evt.block(
-                f"'{token}' contains git/jj repositories, and deleting it destroys them with their history. "
-                "Delete a narrower path instead."
-            )
-    return unrecoverable(evt)
-
-
-def literal_spelling(target: Target, cwd: Path | None) -> Target:
-    return target if target.verified else Target(unescape_shell(target.raw), target.raw, cwd)
-
-
-def scratch_glob(target: Target) -> bool:
-    if target.value is None or (prefix := resolve_target(str(glob_prefix(Path(target.value))), target.cwd)) is None:
         return False
-    return is_scratch_path(prefix.resolve() / "_")
+    if not rewritable:
+        return True
+    ask = ASK_USER.capitalize()
+    if target.is_fs_root:
+        return f"'{token}' is the filesystem root, and deleting it destroys the system. {ask}."
+    if target.is_home:
+        return f"'{token}' is a home directory, and deleting it destroys every file the user owns. {ask}."
+    if (scan := Path(os.path.normpath(path))).is_dir(follow_symlinks=False) and contains_repo(scan):
+        return (
+            f"'{token}' contains git/jj repositories, and deleting it destroys them with their history. "
+            "Delete a narrower path instead."
+        )
+    return True
 
 
-def check_target(
-    evt: PreToolUseEvent, target: Target, cwd: Path | None, *, rewritable: bool
-) -> HookResult | Recoverable | None:
+def check_target(target: Target, cwd: Path | None, *, rewritable: bool) -> str | bool:
     if not target.verified and glob.has_magic(target.raw):
-        return evt.block(
+        return (
             f"The glob '{target.raw}' is built at run time, so no expansion can be checked before deleting. "
             "Expand it to explicit paths first."
         )
-    target = literal_spelling(target, cwd)
+    target = target if target.verified else Target(unescape_shell(target.raw), target.raw, cwd)
     if not target.has_glob:
-        return check_resolved(evt, target, rewritable=rewritable)
-    expansion = target.expand()
-    token = target.value or target.raw
+        return check_resolved(target, rewritable=rewritable)
+    expansion, token = target.expand(), target.value or target.raw
     if expansion.exhausted:
-        return evt.block(
+        return (
             f"The glob '{token}' is too broad to verify before deleting. "
             "Narrow the pattern or run `rm -r <dir>` on a specific directory."
         )
     if len(expansion) > GLOB_LIMIT:
-        if not scratch_glob(target):
-            return evt.block(
+        prefix = resolve_target(str(glob_prefix(Path(token))), target.cwd)
+        if prefix is None or not is_scratch_path(prefix.resolve() / "_"):
+            return (
                 f"The glob '{token}' matches more than {GLOB_LIMIT} files. "
                 f"Run `ls {token}`, then narrow the pattern or run `rm -r <dir>` on a named directory."
             )
         expansion = target.expand(limit=SCRATCH_GLOB_LIMIT)
         if expansion.exhausted or len(expansion) > SCRATCH_GLOB_LIMIT:
-            return evt.block(
+            return (
                 f"The glob '{token}' matches more than {SCRATCH_GLOB_LIMIT} files, too many to check before "
                 "deleting. Run `rm -r <dir>` on a named scratch directory instead."
             )
-    recovery: Recoverable | None = None
-    for match in expansion:
-        result = check_resolved(evt, Target(match, match, cwd), rewritable=rewritable)
-        match result:
-            case HookResult() as blocked:
-                return blocked
-            case Recoverable() as recoverable if recovery is None:
-                recovery = recoverable
-    return recovery
-
-
-def splits_a_word(call: Call) -> bool:
-    return "\\\n" in call.source.raw
-
-
-def check_call(evt: PreToolUseEvent, call: Call, *, rewritable: bool) -> HookResult | Recoverable | None:
-    if not call.targets.complete:
-        return evt.block(
-            "A command substitution supplies the `rm` targets, so no git/jj repository check can verify them. "
-            "Expand it to explicit paths first."
-        )
-    recovery: Recoverable | None = None
-    for target in call.targets:
-        match check_target(evt, target, call.cwd, rewritable=rewritable):
-            case HookResult() as blocked:
-                return blocked
-            case Recoverable() as recoverable if recovery is None:
-                recovery = recoverable
-    return recovery
-
-
-def reemits_as_classified(target: Target) -> bool:
-    token = target.value if target.value is not None else target.raw
-    return emit_token(token, plain_words=target.raw == target.value) is not None
+    return first_verdict(check_resolved(Target(m, m, cwd), rewritable=rewritable) for m in expansion)
 
 
 RECOVERABLE_RM: Block | Rewrite = Rewrite(pattern="trash") if trash_binary() else Block(pattern="repository")
@@ -205,18 +191,27 @@ def guard_rm(evt: PreToolUseEvent) -> HookResult | None:
     trash = trash_binary()
     result: HookResult | None = None
     for call in evt.cmd.calls("rm"):
-        rewritable = trash is not None and call.spliceable and not call.nested and not splits_a_word(call)
-        match check_call(evt, call, rewritable=rewritable):
-            case HookResult() as blocked:
-                return blocked
-            case Recoverable() as recovery:
-                if (
-                    rewritable
-                    and all(reemits_as_classified(target) for target in call.targets)
-                    and (rewritten := call.sub("rm", shlex.quote(trash), args=call.targets, note=recovery.note))
-                    is not None
-                ):
-                    result = rewritten
-                    continue
-                return recovery.block
+        if not call.targets.complete:
+            return evt.block(
+                "A command substitution supplies the `rm` targets, so no git/jj repository check can verify them. "
+                "Expand it to explicit paths first."
+            )
+        rewritable = trash is not None and call.spliceable and not call.nested and "\\\n" not in call.source.raw
+        verdict = first_verdict(check_target(target, call.cwd, rewritable=rewritable) for target in call.targets)
+        if isinstance(verdict, str):
+            return evt.block(verdict)
+        if not verdict:
+            continue
+        if (
+            rewritable
+            and trash is not None
+            and all(
+                emit_token(t.value if t.value is not None else t.raw, plain_words=t.raw == t.value) is not None
+                for t in call.targets
+            )
+            and (rewritten := call.sub("rm", shlex.quote(trash), args=call.targets, note=RECOVERABLE_NOTE)) is not None
+        ):
+            result = rewritten
+            continue
+        return evt.block(unrecoverable_reason(call, evt.cwd, trash=trash))
     return result

@@ -155,7 +155,8 @@
           "junk/g.log", "junk/h.log", "junk/i.log", "junk/j.log", "junk/k.log", "junk/l.log"
         ],
         "repos": ["vendor/lib"],
-        "trash": "/usr/bin/trash"
+        "trash": "/usr/bin/trash",
+        "gio": null
       },
       "cases": [
         { "id": "recoverable-rewrite", "check": "parity", "featured": true, "input": { "tool": "Bash", "command": "rm foo.txt" } },

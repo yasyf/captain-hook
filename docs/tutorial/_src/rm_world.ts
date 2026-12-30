@@ -36,7 +36,42 @@ const containsRepoBlock = (token: string): string =>
   `'${token}' contains git/jj repositories, and deleting it destroys them with their history. ` +
   "Delete a narrower path instead.";
 
-const UNRECOVERABLE_BLOCK = "`rm` cannot be undone outside a git/jj repository. Run `trash <path>` instead.";
+const THROWAWAY_TIP = "put new throwaway files under `/tmp`, where `rm` is allowed.";
+const SHLEX_SAFE = /^[A-Za-z0-9_@%+=:,./-]+$/;
+
+function shlexQuote(value: string): string {
+  return value && SHLEX_SAFE.test(value) ? value : `'${value.replace(/'/g, `'"'"'`)}'`;
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'"'"'`)}'`;
+}
+
+function adviceOperand(target: RmTarget, vfs: Vfs): string | null {
+  if (target.isGlob || !target.value) return null;
+  if (resolveTarget(target.value, vfs.cwd) === "/") return null;
+  const path = target.value.startsWith("/") || target.value.startsWith("./") ? target.value : `./${target.value}`;
+  return shellQuote(path);
+}
+
+function unrecoverableBlock(world: WorldSpec, targets: RmTarget[], vfs: Vfs): string {
+  const tool =
+    world.trash !== null ? shlexQuote(world.trash) : world.gio !== null ? `${shlexQuote(world.gio)} trash` : null;
+  if (tool === null) {
+    return (
+      "`rm` cannot be undone outside a git/jj repository, and no trash utility is available on this host. " +
+      `Leave it in place or ask the user to run the \`rm\` themselves; ${THROWAWAY_TIP}`
+    );
+  }
+  const operands = targets.map((t) => adviceOperand(t, vfs));
+  if (operands.length > 0 && operands.every((op): op is string => op !== null)) {
+    return `\`rm\` cannot be undone outside a git/jj repository. Run \`${tool} ${operands.join(" ")}\` instead, and ${THROWAWAY_TIP}`;
+  }
+  return (
+    "`rm` cannot be undone outside a git/jj repository. " +
+    `Run \`${tool} '<path>'\` with a quoted absolute or \`./\`-prefixed path instead, and ${THROWAWAY_TIP}`
+  );
+}
 
 const RECOVERABLE_NOTE =
   "Rewrote `rm` to `trash` because the target is outside any git/jj repository. " +
@@ -542,7 +577,7 @@ export function evaluateRmWorld(world: WorldSpec, command: string): Verdict {
       };
       continue;
     }
-    return block(UNRECOVERABLE_BLOCK);
+    return block(unrecoverableBlock(world, targets, vfs));
   }
   return result ?? { action: "pass", message: null, rewritten: null };
 }

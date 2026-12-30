@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
+import shutil
+import stat
+import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -439,21 +443,207 @@ class TestRmTrashRewrite:
             f"/opt/fake/trash {victim}",
         )
 
-    def test_no_trash_denies(
+    @staticmethod
+    def _write_tool_stub(path: Path, trash_dir: Path, *, mode: str) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        body = (
+            f"#!{sys.executable}\n"
+            "import shutil, sys\n"
+            "from pathlib import Path\n"
+            f"dest = Path({str(trash_dir)!r})\n"
+            f"mode = {mode!r}\n"
+            "args = sys.argv[1:]\n"
+            "if mode == 'gio':\n"
+            "    if not args or args[0] != 'trash':\n"
+            "        sys.exit(2)\n"
+            "    args = args[1:]\n"
+            "if not args:\n"
+            "    sys.exit(2)\n"
+            "for arg in args:\n"
+            "    if arg.startswith('-') and not (mode == 'gio' and arg == '--'):\n"
+            "        sys.exit(2)\n"
+            "    src = Path(arg)\n"
+            "    shutil.move(str(src), str(dest / src.name))\n"
+        )
+        path.write_text(body)
+        path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        return path
+
+    @pytest.mark.parametrize(
+        ("platform", "tool", "command", "target_name"),
+        [
+            pytest.param("darwin", "trash", "bash -c 'rm -- -victim.txt'", "-victim.txt", id="macos-trash-dash-rel"),
+            pytest.param("darwin", "trash", "bash -c \"rm '{work}/-abs.txt'\"", "-abs.txt", id="macos-trash-dash-abs"),
+            pytest.param("linux", "gio", "rm -- -victim.txt", "-victim.txt", id="linux-gio-dash-rel"),
+            pytest.param("linux", "gio", "rm -- --empty", "--empty", id="linux-gio-double-dash-flag"),
+            pytest.param("linux", "gio", "rm '{work}/-abs.txt'", "-abs.txt", id="linux-gio-dash-abs"),
+        ],
+    )
+    def test_advised_command_selects_only_intended_operand(
         self,
         isolate_modules: None,
+        monkeypatch: pytest.MonkeyPatch,
+        no_scratch: None,
+        tmp_path: Path,
+        platform: str,
+        tool: str,
+        command: str,
+        target_name: str,
+    ) -> None:
+        plugin_root = tmp_path / "plugin root"
+        fake_trash = tmp_path / "fake trash"
+        fake_trash.mkdir()
+        stub = self._write_tool_stub(plugin_root / "bin" / tool, fake_trash, mode=tool)
+        work = tmp_path / "work dir"
+        work.mkdir()
+        for name in ("-victim.txt", "--empty", "-abs.txt", "--", "keep.txt"):
+            (work / name).write_text(f"payload:{name}")
+
+        monkeypatch.setattr(sys, "platform", platform)
+        monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(plugin_root))
+        monkeypatch.setattr("shutil.which", lambda name: None)
+        discover_pack("general", PACKS_DIR / "general" / "hooks")
+
+        result = self.decision(command.format(work=work), work, tmp_path)
+        assert result is not None
+        output = result["hookSpecificOutput"]
+        assert output["permissionDecision"] == "deny"
+        assert "updatedInput" not in output
+        reason = output["permissionDecisionReason"]
+        assert "/tmp" in reason
+        match = re.search(r"Run `([^`]+)` instead,", reason)
+        assert match is not None, reason
+        advised = match.group(1)
+        assert " -- " not in advised
+        assert shlex.quote(str(stub)) in advised
+
+        run_cwd = tmp_path if "{work}" in command else work
+        subprocess.run(["/bin/sh", "-c", advised], cwd=run_cwd, env={"PATH": ""}, check=True)
+        assert not (work / target_name).exists()
+        assert (fake_trash / target_name).read_text() == f"payload:{target_name}"
+        for survivor in ("-victim.txt", "--empty", "-abs.txt", "--", "keep.txt"):
+            if survivor != target_name:
+                assert (work / survivor).read_text() == f"payload:{survivor}"
+
+    @pytest.mark.skipif(shutil.which("gio") is None, reason="gio absent on host")
+    def test_real_gio_advised_command_leaves_decoy_separator_intact(
+        self,
+        isolate_modules: None,
+        monkeypatch: pytest.MonkeyPatch,
+        no_scratch: None,
+        tmp_path: Path,
+    ) -> None:
+        work = tmp_path / "work dir"
+        work.mkdir()
+        for name in ("-f", "--", "keep.txt"):
+            (work / name).write_text(f"payload:{name}")
+        xdg_data = tmp_path / "xdg-data"
+
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.delenv("CLAUDE_PLUGIN_ROOT", raising=False)
+        discover_pack("general", PACKS_DIR / "general" / "hooks")
+
+        result = self.decision("rm -- -f", work, tmp_path)
+        assert result is not None
+        reason = result["hookSpecificOutput"]["permissionDecisionReason"]
+        match = re.search(r"Run `([^`]+)` instead,", reason)
+        assert match is not None, reason
+        subprocess.run(
+            ["/bin/sh", "-c", match.group(1)],
+            cwd=work,
+            env=os.environ | {"XDG_DATA_HOME": str(xdg_data)},
+            check=True,
+        )
+        assert not (work / "-f").exists()
+        assert (work / "--").read_text() == "payload:--"
+        assert (work / "keep.txt").read_text() == "payload:keep.txt"
+        assert (xdg_data / "Trash" / "files" / "-f").read_text() == "payload:-f"
+
+    @pytest.mark.parametrize("platform", ["linux", "darwin"])
+    def test_no_trash_denies_without_naming_missing_command(
+        self,
+        isolate_modules: None,
+        monkeypatch: pytest.MonkeyPatch,
         no_scratch: None,
         no_trash: None,
         tmp_path: Path,
+        platform: str,
     ) -> None:
+        monkeypatch.setattr(sys, "platform", platform)
         discover_pack("general", PACKS_DIR / "general" / "hooks")
         victim = tmp_path / "outside" / "victim.txt"
         result = self.decision(f"rm {victim}", Path("/"), tmp_path)
         assert result is not None
         output = result["hookSpecificOutput"]
         assert output["permissionDecision"] == "deny"
-        assert "repository" in output["permissionDecisionReason"]
         assert "updatedInput" not in output
+        assert output["permissionDecisionReason"] == (
+            "`rm` cannot be undone outside a git/jj repository, and no trash utility is available on this host. "
+            "Leave it in place or ask the user to run the `rm` themselves; "
+            "put new throwaway files under `/tmp`, where `rm` is allowed."
+        )
+        assert "`trash" not in output["permissionDecisionReason"]
+        assert "`gio" not in output["permissionDecisionReason"]
+
+    @pytest.mark.parametrize("platform", ["linux", "darwin"])
+    def test_lookup_error_at_import_and_dispatch_keeps_denial(
+        self,
+        isolate_modules: None,
+        monkeypatch: pytest.MonkeyPatch,
+        no_scratch: None,
+        tmp_path: Path,
+        platform: str,
+    ) -> None:
+        def unreadable(name: str, **kw: object) -> str | None:
+            raise PermissionError(name)
+
+        monkeypatch.setattr(sys, "platform", platform)
+        monkeypatch.setattr("captain_hook.util.fs.resolve_binary", unreadable)
+        discover_pack("general", PACKS_DIR / "general" / "hooks")
+        result = self.decision(f"rm {tmp_path / 'outside' / 'victim.txt'}", Path("/"), tmp_path)
+        assert result is not None
+        output = result["hookSpecificOutput"]
+        assert output["permissionDecision"] == "deny"
+        assert "updatedInput" not in output
+        assert output["permissionDecisionReason"] == (
+            "`rm` cannot be undone outside a git/jj repository, and no trash utility is available on this host. "
+            "Leave it in place or ask the user to run the `rm` themselves; "
+            "put new throwaway files under `/tmp`, where `rm` is allowed."
+        )
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            pytest.param("rm $FOO", id="unverified-var"),
+            pytest.param('rm ~"/foo"', id="mixed-quoted-tilde"),
+            pytest.param('X="~/foo"; rm $X', id="var-produced-tilde"),
+            pytest.param("rm 'x'{a,b}'x'", id="mixed-quoted-braces"),
+        ],
+    )
+    def test_ambiguous_operand_falls_back_to_quoted_path_placeholder(
+        self,
+        isolate_modules: None,
+        monkeypatch: pytest.MonkeyPatch,
+        no_scratch: None,
+        tmp_path: Path,
+        command: str,
+    ) -> None:
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setattr(
+            "captain_hook.util.fs.resolve_binary", lambda name, **kw: "/opt/fake/gio" if name == "gio" else None
+        )
+        discover_pack("general", PACKS_DIR / "general" / "hooks")
+        result = self.decision(command, tmp_path, tmp_path)
+        assert result is not None
+        output = result["hookSpecificOutput"]
+        assert output["permissionDecision"] == "deny"
+        assert "updatedInput" not in output
+        assert output["permissionDecisionReason"] == (
+            "`rm` cannot be undone outside a git/jj repository. "
+            "Run `/opt/fake/gio trash '<path>'` with a quoted absolute or `./`-prefixed path instead, and "
+            "put new throwaway files under `/tmp`, where `rm` is allowed."
+        )
 
     def test_repo_root_still_blocks(
         self,
@@ -1142,6 +1332,15 @@ def test_trash_binary(
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr("captain_hook.util.fs.resolve_binary", lambda name: resolved)
     assert trash_binary() == expected
+
+
+def test_trash_binary_lookup_error_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(name: str) -> str | None:
+        raise PermissionError(name)
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr("captain_hook.util.fs.resolve_binary", boom)
+    assert trash_binary() is None
 
 
 class TestIsScratchPath:

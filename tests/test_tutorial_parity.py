@@ -26,10 +26,10 @@ RM_WORLD_TESTS_MJS = SRC / "tests" / "rm_world.test.mjs"
 LLM_TESTS_MJS = SRC / "tests" / "llm.test.mjs"
 MATRIX = json.loads((SRC / "matrix.json").read_text())
 BUNDLE_SHA256 = {
-    "compiler.js": "7178a4172697ea74d7ee346f1195277fc3fd5610ebeb105268caa2b919d4ab41",
-    "editor.js": "023be9a54663e81a6fb3a5fa9fb2f70df5a3a14c2a85e30c87a04346452770e6",
-    "emulator.js": "3930ba1840c03ef14c47172bd40c2567eb83994fecf2f751775763f022d885a1",
-    "llm.js": "1954eca021ceb9c976f2b84b5b29f181d397d765048dfb1a01288a0b660a7bf5",
+    "compiler.js": "780eab21f714df6e300e250281d4a20fa10f0fddf38cc097e48a9bbabc3aa868",
+    "editor.js": "67860f572778a3781cbe8989d88c4383b0933a6e64bf80768f872f24d88a1234",
+    "emulator.js": "d3c441532581931e15ee75644dc9690380e22953011fde88f97890230c2e4c19",
+    "llm.js": "f1e9a1effca22fa3b1948e90bcb0841f4c66879f0cb58a17f8cdca294ebcc74d",
 }
 WLLAMA_WASM_SHA256 = "4197ce6d3dc9240c42ee52b4197dc99638875a06b0083901f8a57767338a0cfa"
 
@@ -228,12 +228,16 @@ def _widget_cases(mode: str) -> list[Any]:
 
 def _world_cases() -> list[Any]:
     """Every rm_walk case at the world's declared trash, plus the recoverable-rewrite case again with
-    trash absent — the one case whose verdict flips (rewrite ↔ unrecoverable block) on trash presence."""
+    trash absent, with and without gio — the one case whose verdict flips (rewrite ↔ unrecoverable block)
+    on trash presence and whose block advice turns on gio presence."""
     widget = MATRIX["widgets"]["rm_walk"]
-    trash = widget["world"]["trash"]
-    return [pytest.param(c, trash, id=f"{c['id']}:trash") for c in widget["cases"]] + [
-        pytest.param(c, None, id=f"{c['id']}:no-trash") for c in widget["cases"] if c["id"] == "recoverable-rewrite"
-    ]
+    world = widget["world"]
+    recoverable = [c for c in widget["cases"] if c["id"] == "recoverable-rewrite"]
+    return (
+        [pytest.param(c, world["trash"], world["gio"], id=f"{c['id']}:trash") for c in widget["cases"]]
+        + [pytest.param(c, None, None, id=f"{c['id']}:no-trash") for c in recoverable]
+        + [pytest.param(c, None, "/usr/bin/gio", id=f"{c['id']}:gio") for c in recoverable]
+    )
 
 
 @pytest.mark.parametrize("bundle", BUNDLES, ids=lambda b: b.outfile.name)
@@ -296,20 +300,21 @@ def rm_world_cwd() -> Iterator[Path]:
 
 
 @requires_node
-@pytest.mark.parametrize(("case", "trash"), _world_cases())
+@pytest.mark.parametrize(("case", "trash", "gio"), _world_cases())
 def test_rm_world_parity(
-    case: dict[str, Any], trash: str | None, rm_world_cwd: Path, monkeypatch: pytest.MonkeyPatch
+    case: dict[str, Any], trash: str | None, gio: str | None, rm_world_cwd: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Each rm_walk case is byte-equal between the real general-pack ``guard_rm`` — dispatched over a
-    materialized tmpdir of the declared filesystem, with ``trash_binary`` pinned to the world's trash —
-    and parity.mjs's world engine on the same declaration, across both trash-present and trash-absent."""
-    world = MATRIX["widgets"]["rm_walk"]["world"] | {"trash": trash}
+    materialized tmpdir of the declared filesystem, with ``trash_binary`` and ``lookup_binary`` pinned to
+    the world's tools — and parity.mjs's world engine on the same declaration."""
+    world = MATRIX["widgets"]["rm_walk"]["world"] | {"trash": trash, "gio": gio}
     saved = list(_state.hooks)
     try:
         _state.hooks.clear()
         discover_pack("general", PACKS_DIR / "general" / "hooks")
         deletions = sys.modules[next(h.handler.__module__ for h in _state.hooks if h.name == "guard_rm")]
         monkeypatch.setattr(deletions, "trash_binary", lambda: trash)
+        monkeypatch.setattr(deletions, "lookup_binary", lambda name: gio if name == "gio" else None)
         with isolated_state_root():
             evt = input_to_event(Event.PreToolUse, Input(**case["input"], cwd=str(rm_world_cwd)))
             real = normalize(dispatch(Event.PreToolUse, evt))
@@ -322,34 +327,39 @@ def test_rm_world_parity(
 
 # Faithfully-modelable review fixes the declared cases miss: completed no-arg wrappers and `--`.
 RM_WORLD_PARITY_EXTRAS = [
-    "exec rm -rf /",
-    "nice rm -rf /",
-    "doas rm -rf /",
-    "exec rm foo.txt",
-    "nice rm foo.txt",
-    "doas rm foo.txt",
-    "env FOO=1 rm foo.txt",
-    "rm -- -foo.txt",
-    "rm -- data.txt",
-    "rm foo.txt -- notes.md",
-    "rm -- -r junk/a.log",
-    "rm --",
+    ("exec rm -rf /", "/usr/bin/trash", None),
+    ("nice rm -rf /", "/usr/bin/trash", None),
+    ("doas rm -rf /", "/usr/bin/trash", None),
+    ("exec rm foo.txt", "/usr/bin/trash", None),
+    ("nice rm foo.txt", "/usr/bin/trash", None),
+    ("doas rm foo.txt", "/usr/bin/trash", None),
+    ("env FOO=1 rm foo.txt", "/usr/bin/trash", None),
+    ("rm -- -foo.txt", "/usr/bin/trash", None),
+    ("rm -- -foo.txt", None, "/usr/bin/gio"),
+    ("rm -- -foo.txt", None, None),
+    ("rm -- data.txt", "/usr/bin/trash", None),
+    ("rm foo.txt -- notes.md", "/usr/bin/trash", None),
+    ("rm foo.txt -- notes.md", None, "/usr/bin/gio"),
+    ("rm -- -r junk/a.log", "/usr/bin/trash", None),
+    ("rm --", "/usr/bin/trash", None),
 ]
 
 
 @requires_node
-@pytest.mark.parametrize("command", RM_WORLD_PARITY_EXTRAS)
-def test_rm_world_parity_extras(command: str, rm_world_cwd: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Byte-parity between the real ``guard_rm`` and the world engine for the terminator and completed
-    no-arg wrapper cases, at the world's declared trash — the axis the declared cases leave uncovered."""
-    world = MATRIX["widgets"]["rm_walk"]["world"]
-    trash = world["trash"]
+@pytest.mark.parametrize(("command", "trash", "gio"), RM_WORLD_PARITY_EXTRAS)
+def test_rm_world_parity_extras(
+    command: str, trash: str | None, gio: str | None, rm_world_cwd: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Byte-parity between the real ``guard_rm`` and the world engine for the terminator, completed
+    no-arg wrappers, and gio/no-trash advice cases."""
+    world = MATRIX["widgets"]["rm_walk"]["world"] | {"trash": trash, "gio": gio}
     saved = list(_state.hooks)
     try:
         _state.hooks.clear()
         discover_pack("general", PACKS_DIR / "general" / "hooks")
         deletions = sys.modules[next(h.handler.__module__ for h in _state.hooks if h.name == "guard_rm")]
         monkeypatch.setattr(deletions, "trash_binary", lambda: trash)
+        monkeypatch.setattr(deletions, "lookup_binary", lambda name: gio if name == "gio" else None)
         with isolated_state_root():
             evt = input_to_event(Event.PreToolUse, Input(command=command, cwd=str(rm_world_cwd)))
             real = normalize(dispatch(Event.PreToolUse, evt))
