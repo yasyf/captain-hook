@@ -312,7 +312,9 @@ def test_rm_world_parity(
         monkeypatch.setattr(deletions, "trash_binary", lambda: trash)
         with isolated_state_root():
             evt = input_to_event(Event.PreToolUse, Input(**case["input"], cwd=str(rm_world_cwd)))
-            real = normalize(dispatch(Event.PreToolUse, evt))
+            with monkeypatch.context() as mp:
+                mp.setattr(sys, "platform", "darwin")
+                real = normalize(dispatch(Event.PreToolUse, evt))
     finally:
         _state.hooks[:] = saved
     assert real == run_node_world(world, case["input"]["command"])

@@ -36,8 +36,13 @@ def trash_binary() -> str | None:
 
 
 def unrecoverable(evt: PreToolUseEvent) -> Recoverable:
+    advice = (
+        "Run `trash <path>` instead."
+        if sys.platform == "darwin"
+        else "Leave this path in place; keep throwaway files in `/tmp/<name>` where `rm` is allowed."
+    )
     return Recoverable(
-        evt.block("`rm` cannot be undone outside a git/jj repository. Run `trash <path>` instead."),
+        evt.block(f"`rm` cannot be undone outside a git/jj repository. {advice}"),
         "Rewrote `rm` to `trash` because the target is outside any git/jj repository. "
         "Restore it from the Trash in Finder.",
     )

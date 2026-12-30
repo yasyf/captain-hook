@@ -455,6 +455,42 @@ class TestRmTrashRewrite:
         assert "repository" in output["permissionDecisionReason"]
         assert "updatedInput" not in output
 
+    @pytest.mark.parametrize(
+        ("platform", "expected"),
+        [
+            pytest.param(
+                "darwin",
+                "`rm` cannot be undone outside a git/jj repository. Run `trash <path>` instead.",
+                id="darwin",
+            ),
+            pytest.param(
+                "linux",
+                "`rm` cannot be undone outside a git/jj repository. "
+                "Leave this path in place; keep throwaway files in `/tmp/<name>` where `rm` is allowed.",
+                id="linux",
+            ),
+        ],
+    )
+    def test_unrecoverable_refusal_text_by_platform(
+        self,
+        isolate_modules: None,
+        monkeypatch: pytest.MonkeyPatch,
+        no_scratch: None,
+        no_trash: None,
+        tmp_path: Path,
+        platform: str,
+        expected: str,
+    ) -> None:
+        discover_pack("general", PACKS_DIR / "general" / "hooks")
+        monkeypatch.setattr(sys, "platform", platform)
+        victim = tmp_path / "outside" / "victim.txt"
+        result = self.decision(f"rm {victim}", Path("/"), tmp_path)
+        assert result is not None
+        output = result["hookSpecificOutput"]
+        assert output["permissionDecision"] == "deny"
+        assert output["permissionDecisionReason"] == expected
+        assert "updatedInput" not in output
+
     def test_repo_root_still_blocks(
         self,
         isolate_modules: None,
