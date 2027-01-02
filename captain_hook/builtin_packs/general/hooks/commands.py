@@ -261,6 +261,7 @@ hook(
         "`git stash apply stash@{N}` and `git stash drop stash@{N}` with that literal ref (never pop)."
     ),
     block=True,
+    mandatory=True,
     tests={
         Input(command="git stash"): Block(),
         Input(command="git stash -u"): Block(),
