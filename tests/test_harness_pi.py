@@ -1022,7 +1022,7 @@ class TestPiWaitingCondition:
         finally:
             runtime.close()
 
-    def test_missed_startup_allows_only_genuinely_new_first_prompt_and_preserves_resume_missing_report(
+    def test_replayed_startup_allows_only_first_prompt_and_preserves_resume_missing_report(
         self, tmp_path: Path
     ) -> None:
         assert foreground_seconds("input") == GATE_WORK_SECONDS
@@ -1063,25 +1063,20 @@ class TestPiWaitingCondition:
             return json.loads(out.stdout)
 
         try:
-            missed_base = {
+            startup_base = {
                 "session_id": "pi-missed-1",
                 "transcript_path": str(tmp_path / "missed.jsonl"),
                 "cwd": str(tmp_path),
             }
-            call = adapter_for("pi").to_v1_request(
-                "input", missed_base | {"text": "hello", "startup_unborn": True}, root=str(tmp_path)
-            )
-            assert call.startup_unborn is True
-            assert_v1_schema(call.request)
-
-            first = send(1, "input", missed_base | {"text": "hello", "startup_unborn": True})
+            assert send(1, "session_start", startup_base | {"reason": "startup"})["type"] == "session.start.ok"
+            first = send(2, "input", startup_base | {"text": "hello"})
             assert first["type"] == "prompt.submit.ok"
             assert first["additional_context"] == "SYNC_RAN"
             assert "system_message" not in first
             assert sync_seen == [0]
             assert async_seen == [0]
 
-            later = send(2, "input", missed_base | {"text": "again", "startup_unborn": True})
+            later = send(3, "input", startup_base | {"text": "again"})
             assert "sync_float" in later.get("system_message", "")
             assert sync_seen == [0]
             assert async_seen == [0]
@@ -1091,8 +1086,8 @@ class TestPiWaitingCondition:
                 "transcript_path": str(tmp_path / "resume.jsonl"),
                 "cwd": str(tmp_path),
             }
-            assert send(3, "session_start", resume_base | {"reason": "resume"})["type"] == "session.start.ok"
-            resumed = send(4, "input", resume_base | {"text": "hello", "startup_unborn": True})
+            assert send(4, "session_start", resume_base | {"reason": "resume"})["type"] == "session.start.ok"
+            resumed = send(5, "input", resume_base | {"text": "hello"})
             assert "sync_float" in resumed.get("system_message", "")
             assert sync_seen == [0]
 
@@ -1101,10 +1096,8 @@ class TestPiWaitingCondition:
                 "transcript_path": str(tmp_path / "resume-missed.jsonl"),
                 "cwd": str(tmp_path),
             }
-            missed_resume = send(5, "input", missed_resume_base | {"text": "hello"})
+            missed_resume = send(6, "input", missed_resume_base | {"text": "hello"})
             assert "sync_float" in missed_resume.get("system_message", "")
-            later_after_resume = send(6, "input", missed_resume_base | {"text": "again", "startup_unborn": True})
-            assert "sync_float" in later_after_resume.get("system_message", "")
             assert sync_seen == [0]
         finally:
             runtime.close()

@@ -15,9 +15,7 @@ from typing import TYPE_CHECKING, overload
 
 from cc_transcript.filterspec import event_meta
 from cc_transcript.ids import SessionId
-from filelock import FileLock
 
-from captain_hook import session as session_mod
 from captain_hook.session import SessionSlot, ensure_session
 from captain_hook.state import RegisteredTranscript, RegisteredTranscripts, UnbornTranscript
 from captain_hook.util import reqenv
@@ -697,62 +695,19 @@ def registered_sources(
     )
 
 
-def _missing_file(path: str) -> bool:
-    try:
-        Path(path).stat()
-    except FileNotFoundError:
-        return True
-    except OSError:
-        return False
-    return False
-
-
-def spend_unborn(session_dir: Path | None) -> None:
-    if (slot_path := SessionSlot(session_dir, UnbornTranscript).path) is None:
-        return
-    slot_path.parent.mkdir(parents=True, exist_ok=True)
-    with FileLock(str(slot_path.with_name(slot_path.name + ".lock"))):
-        if slot_path.exists() and UnbornTranscript.model_validate_json(slot_path.read_text()).path is None:
-            return
-        session_mod.atomic_write(slot_path, UnbornTranscript().model_dump_json())
-
-
-def record_unborn(session_dir: Path | None, path: str, *, spend_if_present: bool = False) -> None:
+def record_unborn(session_dir: Path | None, path: str) -> None:
     try:
         Path(path).stat()
     except FileNotFoundError:
         with SessionSlot(session_dir, UnbornTranscript).strict_mutate() as unborn:
             unborn.path = path
-    elif spend_if_present:
-        spend_unborn(session_dir)
 
 
-def claim_unborn(
-    session_dir: Path | None,
-    path: str,
-    *,
-    allow_missed_startup: bool = False,
-    spend_absent: bool = False,
-) -> bool:
-    if (slot_path := SessionSlot(session_dir, UnbornTranscript).path) is None:
-        return False
-    slot_path.parent.mkdir(parents=True, exist_ok=True)
-    spent = UnbornTranscript().model_dump_json()
-    with FileLock(str(slot_path.with_name(slot_path.name + ".lock"))):
-        try:
-            unborn = UnbornTranscript.model_validate_json(slot_path.read_text())
-        except FileNotFoundError:
-            if not allow_missed_startup:
-                if spend_absent:
-                    session_mod.atomic_write(slot_path, spent)
-                return False
-            session_mod.atomic_write(slot_path, spent)
-            if not _missing_file(path):
-                return False
-        else:
-            if unborn.path != path:
-                return False
-            session_mod.atomic_write(slot_path, spent)
+def claim_unborn(session_dir: Path | None, path: str) -> bool:
+    with SessionSlot(session_dir, UnbornTranscript).strict_mutate() as unborn:
+        if unborn.path != path:
+            return False
+        unborn.path = None
     with SessionSlot(session_dir, RegisteredTranscripts).strict_mutate() as registered:
         return not registered.entries
 

@@ -1533,7 +1533,7 @@ describe("pi capt-hook extension", () => {
     assert.equal(atHundred.goaways, 1);
   });
 
-  it("gives startup and input a 15s deadline while keeping tool_call at 2s and flags only a genuinely new first input after failed startup", async () => {
+  it("replays missed new-session startup once on first input and keeps routine later inputs and tool_call at 2s", async () => {
     const dir = mkdtempSync(join(tmpdir(), "chpi-unborn-"));
     const existingFile = join(dir, "existing.jsonl");
     writeFileSync(existingFile, "{}\n");
@@ -1545,65 +1545,94 @@ describe("pi capt-hook extension", () => {
         reply(Buffer.from(JSON.stringify({ err: "cold worker startup timed out" }), "utf8"));
         return;
       }
-      const type =
-        req.event === "session_start"
-          ? "session.start.ok"
-          : req.event === "input"
-            ? "prompt.submit.ok"
-            : "tool.before.ok";
-      reply(encodeEventReply({ v: 1, type, id: "pi", action: "allow" }));
+      if (req.event === "session_start") {
+        reply(
+          encodeEventReply({
+            v: 1,
+            type: "session.start.ok",
+            id: "pi",
+            env: { PI_REPLAYED: "1" },
+            additional_context: "START_CTX",
+          }),
+        );
+      } else if (req.event === "input") {
+        reply(
+          encodeEventReply({
+            v: 1,
+            type: "prompt.submit.ok",
+            id: "pi",
+            action: "allow",
+            additional_context: "PROMPT_CTX",
+          }),
+        );
+      } else {
+        reply(encodeEventReply({ v: 1, type: "tool.before.ok", id: "pi", action: "allow" }));
+      }
     });
     try {
-      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath, PI_SESSION_ID: undefined }, async () => {
-        const { handlers, ctx } = makeHarness({ sessionId: "pi-new", sessionFile: absentFile });
-        failNextStart = true;
-        const startAt = Date.now();
-        await captureStderr(() =>
-          handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx),
-        );
-        const inputAt = Date.now();
-        await handlers.get("input")({ type: "input", text: "first", source: "rpc" }, ctx);
-        await handlers.get("input")({ type: "input", text: "second", source: "rpc" }, ctx);
-        const toolAt = Date.now();
-        await handlers.get("tool_call")(
-          { type: "tool_call", toolCallId: "t1", toolName: "bash", input: { command: "ls" } },
-          ctx,
-        );
-
-        const [startReq, firstInput, secondInput, toolReq] = daemon.state.requests;
-        assert.ok(startReq.req.deadline_unix_ms - startAt >= 10_000);
-        assert.ok(firstInput.req.deadline_unix_ms - inputAt >= 10_000);
-        assert.ok(toolReq.req.deadline_unix_ms - toolAt <= 3_000);
-        assert.equal(firstInput.parsed.startup_unborn, true);
-        assert.equal("startup_unborn" in secondInput.parsed, false);
-
-        for (const [label, opts, reason] of [
-          ["ok-start", { sessionId: "pi-ok", sessionFile: absentFile }, "startup"],
-          ["resume", { sessionId: "pi-res", sessionFile: absentFile }, "resume"],
-          ["existing-file", { sessionId: "pi-ex", sessionFile: existingFile }, "startup"],
-          [
-            "existing-entries",
-            {
-              sessionId: "pi-ent",
-              sessionFile: absentFile,
-              entries: [{ type: "message", message: { role: "user" } }],
-            },
-            "startup",
-          ],
-        ]) {
-          const h = makeHarness(opts);
-          failNextStart = label !== "ok-start";
+      await withEnv(
+        { CAPT_HOOKD_SOCKET: daemon.sockPath, PI_SESSION_ID: undefined, PI_REPLAYED: undefined },
+        async () => {
+          const { handlers, ctx } = makeHarness({ sessionId: "pi-new", sessionFile: absentFile });
+          failNextStart = true;
+          const startAt = Date.now();
           await captureStderr(() =>
-            h.handlers.get("session_start")({ type: "session_start", reason }, h.ctx),
+            handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx),
           );
-          await h.handlers.get("input")({ type: "input", text: label, source: "rpc" }, h.ctx);
-          assert.equal(
-            "startup_unborn" in daemon.state.requests.at(-1).parsed,
-            false,
-            `unexpected startup_unborn for ${label}`,
+          const firstAt = Date.now();
+          await handlers.get("input")({ type: "input", text: "first", source: "rpc" }, ctx);
+          const before = await handlers.get("before_agent_start")({}, ctx);
+          const secondAt = Date.now();
+          await handlers.get("input")({ type: "input", text: "second", source: "rpc" }, ctx);
+          const toolAt = Date.now();
+          await handlers.get("tool_call")(
+            { type: "tool_call", toolCallId: "t1", toolName: "bash", input: { command: "ls" } },
+            ctx,
           );
-        }
-      });
+
+          const [startReq, replayReq, firstInput, secondInput, toolReq] = daemon.state.requests;
+          assert.deepEqual(
+            daemon.state.requests.map((r) => r.req.event),
+            ["session_start", "session_start", "input", "input", "tool_call"],
+          );
+          assert.equal(replayReq.parsed.reason, "startup");
+          assert.equal(process.env.PI_REPLAYED, "1");
+          assert.equal(before?.message?.content, "START_CTX\n\nPROMPT_CTX");
+          assert.ok(startReq.req.deadline_unix_ms - startAt >= 10_000);
+          assert.ok(replayReq.req.deadline_unix_ms - firstAt >= 10_000);
+          assert.ok(firstInput.req.deadline_unix_ms - firstAt >= 10_000);
+          assert.ok(secondInput.req.deadline_unix_ms - secondAt <= 3_000);
+          assert.ok(toolReq.req.deadline_unix_ms - toolAt <= 3_000);
+
+          for (const [label, opts, reason] of [
+            ["ok-start", { sessionId: "pi-ok", sessionFile: absentFile }, "startup"],
+            ["resume", { sessionId: "pi-res", sessionFile: absentFile }, "resume"],
+            ["existing-file", { sessionId: "pi-ex", sessionFile: existingFile }, "startup"],
+            [
+              "existing-entries",
+              {
+                sessionId: "pi-ent",
+                sessionFile: absentFile,
+                entries: [{ type: "message", message: { role: "user" } }],
+              },
+              "startup",
+            ],
+          ]) {
+            const beforeLen = daemon.state.requests.length;
+            const h = makeHarness(opts);
+            failNextStart = label !== "ok-start";
+            await captureStderr(() =>
+              h.handlers.get("session_start")({ type: "session_start", reason }, h.ctx),
+            );
+            await h.handlers.get("input")({ type: "input", text: label, source: "rpc" }, h.ctx);
+            assert.deepEqual(
+              daemon.state.requests.slice(beforeLen).map((r) => r.req.event),
+              ["session_start", "input"],
+              `unexpected replay for ${label}`,
+            );
+          }
+        },
+      );
     } finally {
       await daemon.close();
       rmSync(dir, { recursive: true, force: true });
