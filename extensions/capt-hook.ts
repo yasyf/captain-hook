@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { userInfo } from "node:os";
 import { join } from "node:path";
@@ -9,14 +9,22 @@ const HOST_SCHEMA = "captain-hook.host.v2";
 const MISMATCH_PREFIX = "capt-hook protocol mismatch";
 const HDR_LEN = 32;
 const TIMEOUT_MS = 2_000;
+const LAUNCH_TIMEOUT_MS = 15_000;
 const DRAIN = new Error("daemon draining");
 const EDIT_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit"]);
 const TOOL_ACTIONS = new Set(["allow", "block", "ask", "rewrite"]);
+const HISTORY_RE = /^(message|compaction|branch_summary)$/;
 const SCOPED_ENV_RE =
   /^((XDG_(CACHE|STATE)_HOME|CEREBRAS_API_KEY|AI_AGENT)$|(CAPT_HOOK|CAPTAIN_HOOK|HOOKS|PI)_)/;
 const permissionMode = () => process.env.PI_CC_PERMISSION_MODE?.trim() || undefined;
+const chErr = (msg: string) => new Error(`capt-hook error: ${msg}`);
+const timeoutErr = (ms: number) => new Error(`capt-hookd timeout after ${ms}ms`);
 const formatErr = (e: { code?: string; message?: string }) =>
   [e.code, e.message].filter(Boolean).join(": ") || "daemon error";
+const unbornFile = (ctx: ExtensionContext, f = ctx.sessionManager.getSessionFile()) => {
+  const seen = (ctx.sessionManager.getEntries?.() ?? []).some((e) => HISTORY_RE.test(e.type));
+  return f && !existsSync(f) && !seen ? f : undefined;
+};
 
 type WireResp = {
   protocol?: number;
@@ -67,9 +75,8 @@ export function findSocketPath(): string | null {
 
 export function scopedEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(env)) {
+  for (const [k, v] of Object.entries(env))
     if (v !== undefined && SCOPED_ENV_RE.test(k)) out[k] = v;
-  }
   return { ...out, CAPT_HOOK_PROVIDER: "pi" };
 }
 
@@ -95,17 +102,15 @@ export function encodePacket(
 }
 
 export function decodeFrame(body: Buffer): { kind: number; id: bigint; payload: Buffer } {
-  if (body.length < HDR_LEN || body.toString("ascii", 0, 4) !== "DKS1") {
-    throw new Error("capt-hook error: invalid daemonkit frame");
-  }
+  if (body.length < HDR_LEN || body.toString("ascii", 0, 4) !== "DKS1")
+    throw chErr("invalid daemonkit frame");
   const proto = body.readUInt16BE(4);
-  if (proto !== PROTO_V) {
+  if (proto !== PROTO_V)
     throw new Error(
       `${MISMATCH_PREFIX}: daemon speaks protocol ${proto}, extension requires protocol ${PROTO_V}`,
     );
-  }
   const start = HDR_LEN + body.readUInt16BE(28) + body.readUInt16BE(30);
-  if (start > body.length) throw new Error("capt-hook error: truncated daemonkit frame");
+  if (start > body.length) throw chErr("truncated daemonkit frame");
   return { kind: body[6], id: body.readBigUInt64BE(8), payload: body.subarray(start) };
 }
 
@@ -115,6 +120,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
   let mismatchErr: Error | null = null;
   let warnedMismatch: string | null = null;
   let nextId = 0n;
+  let launch: { missed?: [string, string, unknown] } | null = null;
   const pending = new Map<bigint, [(r: WireResp) => void, (e: Error) => void]>();
   const pendingMessages: string[] = [];
   const toolNotes = new Map<string, string>();
@@ -123,10 +129,8 @@ export default function captHookExtension(pi: ExtensionAPI): void {
     const prev = sock;
     const wasReady = !connectP;
     sock = connectP = mismatchErr = null;
-    if (prev) {
-      if (!err && wasReady) prev.end(encodePacket(8, Buffer.alloc(0)));
-      else prev.destroy(err);
-    }
+    if (!err && wasReady) prev?.end(encodePacket(8, Buffer.alloc(0)));
+    else prev?.destroy(err);
     for (const [, reject] of pending.values()) reject(err ?? new Error("daemon closed"));
     pending.clear();
   };
@@ -142,7 +146,9 @@ export default function captHookExtension(pi: ExtensionAPI): void {
       sock = s;
       let session: Buffer | null = null;
       let buf = Buffer.alloc(0);
+      const hs = setTimeout(() => fail(timeoutErr(TIMEOUT_MS)), TIMEOUT_MS).unref();
       const fail = (err: Error) => {
+        clearTimeout(hs);
         if (sock === s) reset(err);
         reject(err);
       };
@@ -157,29 +163,22 @@ export default function captHookExtension(pi: ExtensionAPI): void {
             const frame = decodeFrame(buf.subarray(4, 4 + len));
             buf = buf.subarray(4 + len);
             if (!session) {
-              if (frame.kind !== 2) throw new Error("capt-hook error: expected hello ack");
+              if (frame.kind !== 2) throw chErr("expected hello ack");
               const ack = JSON.parse(frame.payload.toString()) as WireResp;
               const mismatch = checkAckVersion(ack, false);
-              if (mismatch) {
-                if (ack.rejected || !ack.session) return fail(mismatch);
-                session = Buffer.from(ack.session, "base64");
-                if (sock === s) {
-                  connectP = null;
-                  mismatchErr = mismatch;
-                  s.unref();
-                }
-                return reject(mismatch);
-              }
-              if (ack.rejected || !ack.session) {
-                return fail(
-                  new Error(`capt-hook error: ${ack.reason || ack.code || "handshake rejected"}`),
-                );
-              }
-              const missing = checkAckVersion(ack, true);
+              if (ack.rejected || !ack.session)
+                return fail(mismatch ?? chErr(ack.reason || ack.code || "handshake rejected"));
+              const missing = mismatch ? null : checkAckVersion(ack, true);
               if (missing) return fail(missing);
               session = Buffer.from(ack.session, "base64");
-              if (sock === s) connectP = mismatchErr = warnedMismatch = null;
-              if (!pending.size) s.unref();
+              clearTimeout(hs);
+              if (sock === s) {
+                connectP = null;
+                mismatchErr = mismatch;
+                if (!mismatch) warnedMismatch = null;
+              }
+              if (mismatch || !pending.size) s.unref();
+              if (mismatch) return reject(mismatch);
               resolve(s);
             } else if (frame.kind === 8) {
               return fail(new Error("daemon goaway"));
@@ -222,10 +221,10 @@ export default function captHookExtension(pi: ExtensionAPI): void {
     event: string,
     raw: unknown,
     ctx: ExtensionContext,
+    timeoutMs = event === "session_start" ? LAUNCH_TIMEOUT_MS : TIMEOUT_MS,
   ): Promise<DispatchResult> => {
-    const file = ctx.sessionManager.getSessionFile();
-    const mode = permissionMode();
-    const deadlineMs = Date.now() + TIMEOUT_MS;
+    if (event !== "session_start") launch = null;
+    const deadlineMs = Date.now() + timeoutMs;
     const reqBuf = Buffer.from(
       JSON.stringify({
         schema: 1,
@@ -237,44 +236,38 @@ export default function captHookExtension(pi: ExtensionAPI): void {
           ...(raw as Record<string, unknown>),
           session_id: ctx.sessionManager.getSessionId(),
           cwd: ctx.cwd,
-          ...(file ? { transcript_path: file } : {}),
-          ...(mode ? { permission_mode: mode } : {}),
+          transcript_path: ctx.sessionManager.getSessionFile() || undefined,
+          permission_mode: permissionMode(),
         }),
         client_pid: process.pid,
         client_ppid: process.ppid,
         deadline_unix_ms: deadlineMs,
       }),
     );
-    const timer = setTimeout(
-      () => reset(new Error(`capt-hookd timeout after ${TIMEOUT_MS}ms`)),
-      TIMEOUT_MS,
-    ).unref();
+    const timer = setTimeout(() => reset(timeoutErr(timeoutMs)), timeoutMs).unref();
     try {
-      const resp = await sendOnce(reqBuf, deadlineMs).catch((err) => {
-        if (err !== DRAIN) throw err;
-        return sendOnce(reqBuf, deadlineMs);
-      });
-      const errMsg = (resp.rejected && (resp.reason || resp.code || "rejected")) || resp.err;
-      if (errMsg) throw new Error(`capt-hook error: ${errMsg}`);
-      if (resp.payload?.error) throw new Error(`capt-hook error: ${formatErr(resp.payload.error)}`);
-      if (!resp.payload?.Body) throw new Error("capt-hook error: empty daemon response");
+      const resp = await sendOnce(reqBuf, deadlineMs).catch((err) =>
+        err === DRAIN ? sendOnce(reqBuf, deadlineMs) : Promise.reject(err),
+      );
+      const err = (resp.rejected && (resp.reason || resp.code || "rejected")) || resp.err;
+      if (err || resp.payload?.error) throw chErr(err || formatErr(resp.payload?.error ?? {}));
+      if (!resp.payload?.Body) throw chErr("empty daemon response");
       const body = JSON.parse(Buffer.from(resp.payload.Body, "base64").toString()) as EventReply;
-      if ((body.status && body.status !== "ok") || (body.exit !== undefined && body.exit !== 0)) {
-        const detail =
+      if ((body.status && body.status !== "ok") || body.exit)
+        throw chErr(
           body.stderr?.trim() ||
-          (body.exit ? `daemon exited with code ${body.exit}` : `daemon error (${body.status})`);
-        throw new Error(`capt-hook error: ${detail}`);
-      }
-      if (!body.stdout?.trim()) throw new Error("capt-hook error: empty daemon response");
+            (body.exit ? `daemon exited with code ${body.exit}` : `daemon error (${body.status})`),
+        );
+      if (!body.stdout?.trim()) throw chErr("empty daemon response");
       const reply = JSON.parse(body.stdout) as V1Reply;
-      if (!reply || typeof reply !== "object") {
-        throw new Error("capt-hook error: invalid daemon reply");
-      }
-      if (reply.type === "error") throw new Error(`capt-hook error: ${formatErr(reply)}`);
-      if (event === "tool_call" && !TOOL_ACTIONS.has(reply.action ?? "")) {
-        throw new Error(`capt-hook error: unexpected reply action ${String(reply.action)}`);
-      }
+      if (!reply || typeof reply !== "object") throw chErr("invalid daemon reply");
+      if (reply.type === "error") throw chErr(formatErr(reply));
+      if (event === "tool_call" && !TOOL_ACTIONS.has(reply.action ?? ""))
+        throw chErr(`unexpected reply action ${String(reply.action)}`);
       if (reply.system_message) ctx.ui.notify(reply.system_message, "info");
+      if (event === "session_start" && reply.env) Object.assign(process.env, reply.env);
+      if (reply.additional_context && event.startsWith("session_"))
+        pendingMessages.push(reply.additional_context);
       return { reply };
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
@@ -299,23 +292,31 @@ export default function captHookExtension(pi: ExtensionAPI): void {
   pi.on("session_start", async (event, ctx) => {
     toolNotes.clear();
     pendingMessages.length = 0;
-    process.env.PI_SESSION_ID = ctx.sessionManager.getSessionId();
-    const { reply } = await dispatch("session_start", event, ctx);
-    if (reply?.env) Object.assign(process.env, reply.env);
-    if (reply?.additional_context) pendingMessages.push(reply.additional_context);
+    launch = {};
+    const sid = ctx.sessionManager.getSessionId();
+    process.env.PI_SESSION_ID = sid;
+    const file = event.reason === "startup" ? unbornFile(ctx) : undefined;
+    const { error } = await dispatch("session_start", event, ctx);
+    if (error && file && launch) launch.missed = [sid, file, event];
   });
 
   pi.on("input", async (event, ctx) => {
-    const { reply } = await dispatch("input", event, ctx);
+    const cur = launch;
+    launch = null;
+    const m = cur?.missed;
+    if (m && m[0] === ctx.sessionManager.getSessionId() && m[1] === unbornFile(ctx)) {
+      const { error } = await dispatch("session_start", m[2], ctx);
+      if (error?.startsWith("guard unavailable:")) return;
+    }
+    const { reply } = await dispatch("input", event, ctx, cur ? LAUNCH_TIMEOUT_MS : TIMEOUT_MS);
     if (!reply) return;
     if (reply.action === "block") {
       ctx.ui.notify(reply.reason || "Blocked by capt-hook", "warning");
       return { action: "handled" as const };
     }
     if (reply.additional_context) pendingMessages.push(reply.additional_context);
-    if (reply.action === "transform" && typeof reply.transformed_prompt === "string") {
+    if (reply.action === "transform" && typeof reply.transformed_prompt === "string")
       return { action: "transform" as const, text: reply.transformed_prompt };
-    }
   });
 
   pi.on("before_agent_start", async () => {
@@ -358,11 +359,10 @@ export default function captHookExtension(pi: ExtensionAPI): void {
       reply?.additional_context,
     ].filter(Boolean);
     if (!notes.length) return;
+    const { structuredContent } = event;
     return {
       content: [...event.content, { type: "text" as const, text: notes.join("\n\n") }],
-      ...(event.structuredContent !== undefined
-        ? { structuredContent: event.structuredContent }
-        : {}),
+      ...(structuredContent !== undefined ? { structuredContent } : {}),
       ...(blocked ? { isError: true } : {}),
     };
   });
@@ -371,7 +371,6 @@ export default function captHookExtension(pi: ExtensionAPI): void {
     const { signal: _, branchEntries: __, preparation: p, ...rest } = event;
     const preparation = p && { tokensBefore: p.tokensBefore, firstKeptEntryId: p.firstKeptEntryId };
     const { reply } = await dispatch("session_before_compact", { ...rest, preparation }, ctx);
-    if (reply?.additional_context) pendingMessages.push(reply.additional_context);
     if (reply?.action === "cancel") {
       if (reply.reason) ctx.ui.notify(reply.reason, "warning");
       return { cancel: true };
