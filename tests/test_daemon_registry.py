@@ -907,6 +907,32 @@ def test_path_named_session_pack_reloads_on_edit_and_reuses_cache_when_unchanged
     assert reg.get() is after_nested
 
 
+def test_pi_explicit_packs_load_the_mandatory_git_stash_guard(project: CliState, tmp_path: Path) -> None:
+    pack_root = tmp_path / "probe-pack"
+    make_session_pack(pack_root, name="probe")
+    pi_cfg = Path(os.environ["PI_CODING_AGENT_DIR"])
+    (pi_cfg / "settings.json").write_text(json.dumps({"packages": [str(pack_root)]}))
+    pi_env = state_env() | {
+        "CAPT_HOOK_PROVIDER": "pi",
+        "CAPT_HOOK_PACKS": "probe@pi",
+        "PI_CODING_AGENT_DIR": str(pi_cfg),
+    }
+    request = reqenv.RequestOverrides(env=pi_env, cwd=str(project.root), client_ppid=1, session_id="pi")
+    with reqenv.use_request(request):
+        packs = plugins.session_packs()
+        assert packs == ("probe@pi",)
+        snapshot = Registry(CliState(root=project.root, hooks=project.hooks, packs=packs, plugin_dirs=())).get()
+
+    assert [pack.pack_id for pack in snapshot.resolved] == ["builtin:general", "plugin:probe@pi"]
+    stash_guards = [
+        h for h in snapshot.state.hooks if h.pack_name == "general" and "git stash" in (h.spec.message or "")
+    ]
+    assert len(stash_guards) == 1
+    assert stash_guards[0].spec.mandatory
+    assert all(h.spec.mandatory for h in snapshot.state.hooks if h.pack_name == "general")
+    assert any(h.pack_name == "probe@pi" and h.spec.message == "pp" for h in snapshot.state.hooks)
+
+
 def test_concurrent_fingerprints_walk_each_input_once(project: CliState, monkeypatch: pytest.MonkeyPatch) -> None:
     marker_walks: list[Path] = []
     roster_reads: list[Path] = []
