@@ -76,6 +76,8 @@ PLUGIN_ROSTER_SOURCE = "plugin roster"
 
 DECISION_EVENTS = frozenset({Event.PreToolUse, Event.Stop, Event.SubagentStop, Event.PermissionRequest})
 
+PI_BLOCK_MODULES = frozenset({("general", "commands"), ("graphite", "vcs")})
+
 type DiscoveryScope = Literal["all", "hooks"]
 
 
@@ -122,24 +124,28 @@ class CliState:
         load_gitignore(self.root)
         if (root := str(self.root)) not in sys.path:
             sys.path.append(root)
-        pi_scope = plugins.plugin_scope() == "pi"
+        pi_default = self.packs is None and plugins.plugin_scope() == "pi"
         if self.packs is None:
             discover_hooks(self.hooks_dir)
         if scope == "hooks":
             return []
-        if self.packs is None and not pi_scope:
+        scoped = manager.GUARD_PACKS | {p for p, _ in PI_BLOCK_MODULES} if pi_default else manager.GUARD_PACKS
+        if self.packs is None and not pi_default:
             names = manager.active_builtins(self.root) if languages is None else manager.builtins_for(languages)
-            packs = [*(manager.resolve_builtin(name) for name in names), *self.plugin_packs()]
-            resource_packs = packs
+            packs = resource_packs = [*(manager.resolve_builtin(name) for name in names), *self.plugin_packs()]
         else:
-            guards = [manager.resolve_builtin(name) for name in sorted(manager.GUARD_PACKS)]
             extra = self.plugin_packs() if self.packs is None else plugins.resolve_session_packs(self.root, self.packs)
-            packs = [*guards, *extra]
-            resource_packs = extra
+            packs, resource_packs = [*(manager.resolve_builtin(name) for name in sorted(scoped)), *extra], extra
+        extra_scoped = scoped - manager.GUARD_PACKS
         for pack_ in packs:
-            discover_pack(pack_.name, pack_.path)
-        if self.packs is not None or pi_scope:
-            _state.hooks[:] = [h for h in _state.hooks if h.pack_name not in manager.GUARD_PACKS or h.spec.mandatory]
+            mods = {m for p, m in PI_BLOCK_MODULES if p == pack_.name} if pack_.name in extra_scoped else None
+            discover_pack(pack_.name, pack_.path, modules=mods)
+        if self.packs is not None or pi_default:
+            _state.hooks[:] = [
+                h for h in _state.hooks
+                if h.pack_name not in scoped or (h.pack_name in manager.GUARD_PACKS and h.spec.mandatory)
+                or (pi_default and h.spec.block and (h.pack_name, Path(h.source_file).stem) in PI_BLOCK_MODULES)
+            ]
         register_pack_tools(packs)
         before = len(_state.hooks)
         # Resource provisioning is one shared SessionStart hook; register it once with the union.

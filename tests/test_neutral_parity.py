@@ -1262,10 +1262,21 @@ class TestNeutralPackDiscovery:
             fp_before = Fingerprint.compute(cli_state, fresh=True)
             packs = cli_state.discover()
             pi_hooks = list(current_state().hooks)
-            assert [pack.pack_id for pack in packs] == ["builtin:general"]
-            assert all(h.spec.mandatory for h in pi_hooks if h.pack_name == "general")
-            assert not any("models.py" in str(h.source_file) for h in pi_hooks)
-            assert not any("plans.py" in str(h.source_file) for h in pi_hooks)
+            assert [pack.pack_id for pack in packs] == ["builtin:general", "builtin:graphite"]
+            non_mandatory_builtins = [
+                (h.pack_name, Path(h.source_file).name, h.spec.block)
+                for h in pi_hooks
+                if h.pack_name is not None and not h.spec.mandatory
+            ]
+            assert non_mandatory_builtins == [
+                ("general", "commands.py", True),
+                ("graphite", "vcs.py", True),
+            ]
+            assert any(h.pack_name == "general" and h.spec.mandatory for h in pi_hooks)
+            assert not any(
+                Path(h.source_file).name in {"models.py", "plans.py", "secret_stores.py", "search.py", "queue.py"}
+                for h in pi_hooks
+            )
             assert not any(h.pack_name == "claude-only@claude" for h in pi_hooks)
             assert any("pi_repo_guard.py" in str(h.source_file) for h in pi_hooks)
 
@@ -1399,9 +1410,10 @@ class TestNeutralPackDiscovery:
 
             packs = CliState(root=proj, packs=plugins.session_packs(), plugin_dirs=()).discover()
             assert [pack.pack_id for pack in packs] == ["builtin:general", "plugin:cc-notes@pi"]
-            assert [h.spec.message for h in current_state().hooks if h.pack_name == "cc-notes@pi"] == [
-                "from-cc-notes-pack"
-            ]
+            pi_pack_hooks = list(current_state().hooks)
+            assert all(h.spec.mandatory for h in pi_pack_hooks if h.pack_name == "general")
+            assert not any(h.pack_name == "graphite" for h in pi_pack_hooks)
+            assert [h.spec.message for h in pi_pack_hooks if h.pack_name == "cc-notes@pi"] == ["from-cc-notes-pack"]
 
     def test_pi_packages_without_a_pack_load_nothing_without_crashing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolate_modules: None
@@ -1448,4 +1460,4 @@ class TestNeutralPackDiscovery:
             }
             assert plugins.resolve_plugin_packs(proj) == []
             packs = CliState(root=proj, plugin_dirs=()).discover()
-            assert [pack.pack_id for pack in packs] == ["builtin:general"]
+            assert [pack.pack_id for pack in packs] == ["builtin:general", "builtin:graphite"]

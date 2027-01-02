@@ -20,7 +20,7 @@ from captain_hook.types import Event
 from captain_hook.util.caller import PACK_PACKAGE_PREFIX
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
     from captain_hook.events import BaseHookEvent
     from captain_hook.types import HookResult
@@ -215,7 +215,7 @@ def register_load_error_warnings(errors: Sequence[LoadError]) -> None:
         )
 
 
-def discover_pack(name: str, pack_dir: Path) -> None:
+def discover_pack(name: str, pack_dir: Path, *, modules: Collection[str] | None = None) -> None:
     from captain_hook.packs.manager import pack_module_name
 
     pkg = f"{PACK_PACKAGE_PREFIX}.{pack_module_name(name)}"
@@ -226,7 +226,7 @@ def discover_pack(name: str, pack_dir: Path) -> None:
         fqn = f"{pkg}.{path.stem}"
         if path.stem.startswith("_") or path.stem == CONF_MODULE or is_test_module(path.stem):
             continue
-        if is_skip_marked(path) or fqn in sys.modules:
+        if (modules is not None and path.stem not in modules) or is_skip_marked(path) or fqn in sys.modules:
             continue
         # Broad catch is deliberate: one unloadable or non-hook .py must not abort
         # the whole pack. Logged loudly at WARNING and recorded in ``load_errors`` so
