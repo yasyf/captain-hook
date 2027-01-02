@@ -251,7 +251,7 @@ describe("pi capt-hook extension", () => {
     }
   });
 
-  it("blocks tool_call with guard unavailable on unreachable daemon without throwing on lifecycle events", async () => {
+  it("runs tool_call unchecked and tells the agent on an unreachable daemon without throwing on lifecycle events", async () => {
     await withEnv({ CAPT_HOOKD_SOCKET: "", PI_SESSION_ID: undefined }, async () => {
       const { handlers, notifications, ctx } = makeHarness();
       const { result, lines } = await captureStderr(async () => {
@@ -264,22 +264,26 @@ describe("pi capt-hook extension", () => {
           { type: "tool_call", toolCallId: "t2", toolName: "bash", input: { command: "pwd" } },
           ctx,
         );
+        const after = await handlers.get("tool_result")(
+          { type: "tool_result", toolCallId: "t1", content: [{ type: "text", text: "a.txt" }] },
+          ctx,
+        );
         await handlers.get("session_shutdown")({ type: "session_shutdown", reason: "quit" }, ctx);
-        return { first, second };
+        return { first, second, after };
       });
-      assert.deepEqual(result.first, {
-        block: true,
-        reason: "guard unavailable: capt-hookd socket not found",
+      assert.equal(result.first, undefined);
+      assert.equal(result.second, undefined);
+      assert.deepEqual(result.after, {
+        content: [
+          { type: "text", text: "a.txt" },
+          { type: "text", text: "guard unavailable: capt-hookd socket not found; ran unchecked" },
+        ],
       });
-      assert.deepEqual(result.second, {
-        block: true,
-        reason: "guard unavailable: capt-hookd socket not found",
-      });
-      assert.equal(lines.length, 4);
+      assert.equal(lines.length, 5);
       for (const line of lines) {
         assert.match(line, /^guard unavailable: capt-hookd socket not found\n$/);
       }
-      assert.equal(notifications.length, 4);
+      assert.equal(notifications.length, 5);
       for (const [msg, level] of notifications) {
         assert.equal(level, "warning");
         assert.match(msg, /^guard unavailable: /);
@@ -308,15 +312,13 @@ describe("pi capt-hook extension", () => {
               ctx,
             ),
           );
-          assert.equal(result?.block, true);
-          assert.match(result.reason, /^guard unavailable: /);
-          assert.match(result.reason, codeRe);
+          assert.equal(result, undefined);
           assert.equal(lines.length, 1);
           assert.match(lines[0], /^guard unavailable: /);
           assert.match(lines[0], codeRe);
           assert.equal(notifications.length, 1);
           assert.equal(notifications[0][1], "warning");
-          assert.equal(notifications[0][0], result.reason);
+          assert.equal(`${notifications[0][0]}\n`, lines[0]);
         });
       }
     } finally {
@@ -324,7 +326,7 @@ describe("pi capt-hook extension", () => {
     }
   });
 
-  it("blocks tool_call with guard unavailable after 2s timeout, warns without throwing on session_start, and reconnects cleanly", async () => {
+  it("runs tool_call unchecked after a 2s timeout, warns without throwing on session_start, and reconnects cleanly", async () => {
     const hungHandshake = await startMockDaemon(() => {}, { hangHandshake: true });
     try {
       await withEnv(
@@ -375,16 +377,13 @@ describe("pi capt-hook extension", () => {
           ),
         );
         const elapsed = Date.now() - started;
-        assert.deepEqual(result, {
-          block: true,
-          reason: "guard unavailable: capt-hookd timeout after 2000ms",
-        });
+        assert.equal(result, undefined);
         assert.ok(elapsed >= 1_800 && elapsed < 4_000, `event timeout bound missed: ${elapsed}ms`);
         assert.equal(lines.length, 1);
         assert.match(lines[0], /^guard unavailable: capt-hookd timeout after 2000ms\n$/);
         assert.equal(notifications.length, 1);
         assert.equal(notifications[0][1], "warning");
-        assert.equal(notifications[0][0], result.reason);
+        assert.equal(notifications[0][0], "guard unavailable: capt-hookd timeout after 2000ms");
 
         const next = await handlers.get("tool_call")(
           { type: "tool_call", toolCallId: "h2", toolName: "bash", input: { command: "ls" } },
@@ -1273,7 +1272,7 @@ describe("pi capt-hook extension", () => {
     }
   });
 
-  it("warns once naming both versions on schema or protocol mismatch and blocks every guarded tool_call", async () => {
+  it("warns once naming both versions on schema or protocol mismatch and runs every tool_call unchecked", async () => {
     const schemaDaemon = await startMockDaemon(() => {}, {
       ackProtocol: 3,
       ackSchema: "captain-hook.host.v1",
@@ -1312,26 +1311,31 @@ describe("pi capt-hook extension", () => {
               },
               ctx,
             );
+            const after = await handlers.get("tool_result")(
+              { type: "tool_result", toolCallId: "mm-1", content: [] },
+              ctx,
+            );
             await handlers.get("session_shutdown")(
               { type: "session_shutdown", reason: "quit" },
               ctx,
             );
-            return { inp, first, second };
+            return { inp, first, second, after };
           });
 
           assert.equal(result.inp, undefined);
-          for (const blocked of [result.first, result.second]) {
-            assert.equal(blocked?.block, true);
-            assert.ok(blocked.reason.includes("captain-hook.host.v1"));
-            assert.ok(blocked.reason.includes("captain-hook.host.v2"));
-            assert.ok(blocked.reason.includes("protocol 3"));
-          }
+          assert.equal(result.first, undefined);
+          assert.equal(result.second, undefined);
+          const note = result.after.content[0].text;
+          assert.ok(note.includes("captain-hook.host.v1"));
+          assert.ok(note.includes("captain-hook.host.v2"));
+          assert.ok(note.includes("protocol 3"));
+          assert.ok(note.endsWith("; ran unchecked"));
           assert.equal(lines.length, 1);
           assert.ok(lines[0].includes("captain-hook.host.v1"));
           assert.ok(lines[0].includes("captain-hook.host.v2"));
           assert.equal(notifications.length, 1);
           assert.equal(notifications[0][1], "warning");
-          assert.equal(notifications[0][0], result.first.reason);
+          assert.equal(`${notifications[0][0]}; ran unchecked`, note);
           assert.equal(schemaDaemon.state.connections, 1);
           assert.equal(schemaDaemon.state.requests.length, 0);
         },
@@ -1351,11 +1355,8 @@ describe("pi capt-hook extension", () => {
           return { first, second };
         });
 
-        for (const blocked of [result.first, result.second]) {
-          assert.equal(blocked?.block, true);
-          assert.ok(blocked.reason.includes("protocol 4"));
-          assert.ok(blocked.reason.includes("protocol 3"));
-        }
+        assert.equal(result.first, undefined);
+        assert.equal(result.second, undefined);
         assert.equal(lines.length, 1);
         assert.ok(lines[0].includes("protocol 4"));
         assert.ok(lines[0].includes("protocol 3"));
@@ -1430,6 +1431,86 @@ describe("pi capt-hook extension", () => {
     } finally {
       await daemon.close();
     }
+  });
+
+  it("keeps explicit blocks and headless asks refusing while a daemon crash mid-call runs unchecked", async () => {
+    let crashed = null;
+    const daemon = await startMockDaemon(({ parsed, reply }) => {
+      const action = { "rm -rf build": "block", "git push": "ask" }[parsed.input?.command];
+      if (action) {
+        reply(encodeEventReply({ v: 1, type: "tool.before.ok", id: "pi", action, reason: action }));
+      } else {
+        crashed = daemon.close();
+      }
+    });
+    try {
+      await withEnv(
+        { CAPT_HOOKD_SOCKET: daemon.sockPath, PI_CC_PERMISSION_MODE: undefined },
+        async () => {
+          const { handlers, notifications, ctx } = makeHarness();
+          const call = (toolCallId, command) =>
+            handlers.get("tool_call")(
+              { type: "tool_call", toolCallId, toolName: "bash", input: { command } },
+              ctx,
+            );
+          const { result, lines } = await captureStderr(async () => ({
+            denied: await call("x-1", "rm -rf build"),
+            asked: await call("x-2", "git push"),
+            crash: await call("x-3", "make"),
+            after: await call("x-4", "rm -rf build"),
+            guarded: await call("x-5", "pkill -f pi"),
+            note: await handlers.get("tool_result")(
+              { type: "tool_result", toolCallId: "x-3", content: [] },
+              ctx,
+            ),
+          }));
+          assert.deepEqual(result.denied, { block: true, reason: "block" });
+          assert.deepEqual(result.asked, { block: true, reason: "ask" });
+          assert.equal(result.crash, undefined);
+          assert.equal(result.after, undefined);
+          assert.equal(result.guarded?.block, true);
+          assert.match(result.guarded.reason, /^guard unavailable: /);
+          assert.match(result.note.content[0].text, /^guard unavailable: .+; ran unchecked$/);
+          assert.equal(lines.length, 4);
+          assert.equal(notifications.length, 4);
+          for (const [msg, level] of notifications) {
+            assert.equal(level, "warning");
+            assert.match(msg, /^guard unavailable: /);
+          }
+        },
+      );
+    } finally {
+      await (crashed ?? daemon.close());
+    }
+  });
+
+  it("keeps refusing calls the session guard covers while capt-hookd is unavailable", async () => {
+    await withEnv({ CAPT_HOOKD_SOCKET: "" }, async () => {
+      const { handlers, ctx } = makeHarness();
+      const call = (toolName, input) =>
+        handlers.get("tool_call")({ type: "tool_call", toolCallId: "g", toolName, input }, ctx);
+      await captureStderr(async () => {
+        for (const command of [
+          "pkill node",
+          "ls\nkill 1",
+          "k'il'l 1",
+          "\u212Aill 1",
+          "tmux kill-server",
+        ]) {
+          assert.deepEqual(await call("bash", { command }), {
+            block: true,
+            reason: "guard unavailable: capt-hookd socket not found",
+          });
+        }
+        assert.equal((await call("find", { pattern: "*.ts" }))?.block, true);
+        assert.equal(
+          (await call("write", { path: "x.sh", content: "launchctl stop" }))?.block,
+          true,
+        );
+        assert.equal(await call("bash", { command: "ls\nmake" }), undefined);
+        assert.equal(await call("read", { path: "notes.md" }), undefined);
+      });
+    });
   });
 
   it("keeps connections, per-call requests, and handles flat at 1 and 100 tool calls", async () => {
