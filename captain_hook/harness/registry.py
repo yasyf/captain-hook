@@ -28,6 +28,7 @@ class NormalizedEvent:
     original_tool_name: str | None = None
     original_tool_input: dict[str, Any] | None = None
     session_env: dict[str, str] | None = None
+    startup_unborn: bool = False
 
     @property
     def session_id(self) -> str | None:
@@ -52,6 +53,7 @@ class V1FrontendCall:
     rewrite_capable: bool = True
     agent_transcript_path: str | None = None
     omitted_fields: frozenset[str] = frozenset()
+    startup_unborn: bool = False
 
     @property
     def session_id(self) -> str | None:
@@ -71,6 +73,7 @@ class V1FrontendCall:
             original_tool_name=self.original_tool_name,
             original_tool_input=self.original_tool_input,
             session_env=self.session_env,
+            startup_unborn=self.startup_unborn,
         )
 
 

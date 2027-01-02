@@ -318,7 +318,7 @@ def _prepare_event_dispatch(
 ) -> tuple[Any, Any, Callable[[], None], bool]:
     from captain_hook.context import HookContext
     from captain_hook.harness.cursor.cloud import claim_lazy_init, mark_session_initialized
-    from captain_hook.harness.registry import current_provider
+    from captain_hook.harness.registry import current_dispatch, current_provider
     from captain_hook.heartbeat import record_heartbeat
     from captain_hook.orca import coordinator_transcript
     from captain_hook.transcripts import (
@@ -328,6 +328,7 @@ def _prepare_event_dispatch(
         record_unborn,
         registered_sources,
         root_transcript,
+        spend_unborn,
     )
     from captain_hook.util import reqenv
 
@@ -355,12 +356,25 @@ def _prepare_event_dispatch(
         and (is_claude_session or (provider == "pi" and not pi_parent))
     )
     if root_session and event is Event.SessionStart and raw.get("source") == "startup" and parent:
-        record_unborn(session_dir, parent)
+        record_unborn(session_dir, parent, spend_if_present=provider == "pi")
+    elif provider == "pi" and event is Event.SessionStart and not in_lane and not raw.get("agent_id") and not pi_parent:
+        spend_unborn(session_dir)
     unborn = threading.Event()
+    allow_missed_startup = provider == "pi" and bool((d := current_dispatch()) and d.startup_unborn)
     if (
         (event is Event.SubagentStop and raw.get("agent_transcript_path"))
         or (event in TOOL_EVENTS and in_lane)
-        or (root_session and event is Event.UserPromptSubmit and parent is not None and claim_unborn(session_dir, parent))
+        or (
+            root_session
+            and event is Event.UserPromptSubmit
+            and parent is not None
+            and claim_unborn(
+                session_dir,
+                parent,
+                allow_missed_startup=allow_missed_startup,
+                spend_absent=provider == "pi",
+            )
+        )
     ):
         unborn.set()
 

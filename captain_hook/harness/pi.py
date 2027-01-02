@@ -125,6 +125,7 @@ class PiAdapter(ClaudeCodeAdapter):
             original_tool_input=orig_inp,
             ask_capable=ask_capable,
             omitted_fields=omitted,
+            startup_unborn=event is Event.UserPromptSubmit and raw.get("startup_unborn") is True,
         )
 
     def from_v1_response(self, response: Mapping[str, Any], call: V1FrontendCall) -> Envelope | None:

@@ -220,6 +220,7 @@ class ProductRuntime:
         agent_transcript_path: str | None = None,
         ephemeral_cwd: bool = False,
         omitted_fields: frozenset[str] = frozenset(),
+        startup_unborn: bool = False,
     ) -> tuple[NeutralOutcome | NeutralError, Background | None]:
         req_type = str(msg["type"])
         req_id = str(msg["id"])
@@ -276,6 +277,7 @@ class ProductRuntime:
                     session_env=session_env,
                     buffers=buffers,
                     discovery_stdout=discovery_stdout,
+                    startup_unborn=startup_unborn,
                 )
             except SystemExit as exc:
                 if discovery_stdout is not None and (extra := buffers.stdout.getvalue()):
@@ -353,6 +355,7 @@ class ProductRuntime:
         session_env: Mapping[str, str] | None,
         buffers: RequestBuffers,
         discovery_stdout: list[str] | None,
+        startup_unborn: bool = False,
     ) -> tuple[NeutralOutcome, Background]:
         from captain_hook.harness.registry import NormalizedEvent, use_dispatch
 
@@ -362,7 +365,9 @@ class ProductRuntime:
             proc.SESSION_PLUGIN_DIRS.discard(session_id)
 
         scope = "pi" if provider == "pi" else "claude"
-        normalized = NormalizedEvent(provider=provider, event=event, raw=raw, source_event=native_event)
+        normalized = NormalizedEvent(
+            provider=provider, event=event, raw=raw, source_event=native_event, startup_unborn=startup_unborn
+        )
         unfinished_cause = ""
         with use_dispatch(normalized):
             def get_snapshot() -> Any:
@@ -530,6 +535,7 @@ class ProductRuntime:
                 agent_transcript_path=call.agent_transcript_path,
                 ephemeral_cwd=call.ephemeral_cwd,
                 omitted_fields=call.omitted_fields,
+                startup_unborn=call.startup_unborn,
             )
             if isinstance(outcome, NeutralError):
                 stdout = "".join(captured_stdout)

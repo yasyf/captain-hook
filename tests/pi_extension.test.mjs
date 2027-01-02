@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHook } from "node:async_hooks";
-import { linkSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,6 +25,7 @@ function makeHarness(overrides = {}) {
     sessionManager: {
       getSessionId: () => overrides.sessionId ?? "pi-sess-1",
       getSessionFile: () => overrides.sessionFile ?? "/sessions/pi-sess-1.jsonl",
+      getEntries: () => overrides.entries ?? [],
     },
     ui: {
       notify: (msg, level) => notifications.push([msg, level]),
@@ -1530,5 +1531,82 @@ describe("pi capt-hook extension", () => {
     assert.equal(atHundred.liveTimeouts, 0);
     assert.equal(atOne.goaways, 1);
     assert.equal(atHundred.goaways, 1);
+  });
+
+  it("gives startup and input a 15s deadline while keeping tool_call at 2s and flags only a genuinely new first input after failed startup", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "chpi-unborn-"));
+    const existingFile = join(dir, "existing.jsonl");
+    writeFileSync(existingFile, "{}\n");
+    const absentFile = join(dir, "absent.jsonl");
+    let failNextStart = false;
+    const daemon = await startMockDaemon(({ req, reply }) => {
+      if (req.event === "session_start" && failNextStart) {
+        failNextStart = false;
+        reply(Buffer.from(JSON.stringify({ err: "cold worker startup timed out" }), "utf8"));
+        return;
+      }
+      const type =
+        req.event === "session_start"
+          ? "session.start.ok"
+          : req.event === "input"
+            ? "prompt.submit.ok"
+            : "tool.before.ok";
+      reply(encodeEventReply({ v: 1, type, id: "pi", action: "allow" }));
+    });
+    try {
+      await withEnv({ CAPT_HOOKD_SOCKET: daemon.sockPath, PI_SESSION_ID: undefined }, async () => {
+        const { handlers, ctx } = makeHarness({ sessionId: "pi-new", sessionFile: absentFile });
+        failNextStart = true;
+        const startAt = Date.now();
+        await captureStderr(() =>
+          handlers.get("session_start")({ type: "session_start", reason: "startup" }, ctx),
+        );
+        const inputAt = Date.now();
+        await handlers.get("input")({ type: "input", text: "first", source: "rpc" }, ctx);
+        await handlers.get("input")({ type: "input", text: "second", source: "rpc" }, ctx);
+        const toolAt = Date.now();
+        await handlers.get("tool_call")(
+          { type: "tool_call", toolCallId: "t1", toolName: "bash", input: { command: "ls" } },
+          ctx,
+        );
+
+        const [startReq, firstInput, secondInput, toolReq] = daemon.state.requests;
+        assert.ok(startReq.req.deadline_unix_ms - startAt >= 10_000);
+        assert.ok(firstInput.req.deadline_unix_ms - inputAt >= 10_000);
+        assert.ok(toolReq.req.deadline_unix_ms - toolAt <= 3_000);
+        assert.equal(firstInput.parsed.startup_unborn, true);
+        assert.equal("startup_unborn" in secondInput.parsed, false);
+
+        for (const [label, opts, reason] of [
+          ["ok-start", { sessionId: "pi-ok", sessionFile: absentFile }, "startup"],
+          ["resume", { sessionId: "pi-res", sessionFile: absentFile }, "resume"],
+          ["existing-file", { sessionId: "pi-ex", sessionFile: existingFile }, "startup"],
+          [
+            "existing-entries",
+            {
+              sessionId: "pi-ent",
+              sessionFile: absentFile,
+              entries: [{ type: "message", message: { role: "user" } }],
+            },
+            "startup",
+          ],
+        ]) {
+          const h = makeHarness(opts);
+          failNextStart = label !== "ok-start";
+          await captureStderr(() =>
+            h.handlers.get("session_start")({ type: "session_start", reason }, h.ctx),
+          );
+          await h.handlers.get("input")({ type: "input", text: label, source: "rpc" }, h.ctx);
+          assert.equal(
+            "startup_unborn" in daemon.state.requests.at(-1).parsed,
+            false,
+            `unexpected startup_unborn for ${label}`,
+          );
+        }
+      });
+    } finally {
+      await daemon.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

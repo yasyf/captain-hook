@@ -57,6 +57,7 @@ from captain_hook.protocol.v1 import (
     v1_request_to_dsl_raw,
     v1_response_denies,
 )
+from captain_hook.snapshots.client import GATE_WORK_SECONDS, foreground_seconds
 from captain_hook.testing.helpers import build_context, run_inline_tests
 from captain_hook.types import Action
 from captain_hook.util import paths, proc, reqenv
@@ -1018,6 +1019,93 @@ class TestPiWaitingCondition:
             assert "sync_float" in second_resp.get("system_message", "")
             assert sync_seen == [0]
             assert async_seen == [0]
+        finally:
+            runtime.close()
+
+    def test_missed_startup_allows_only_genuinely_new_first_prompt_and_preserves_resume_missing_report(
+        self, tmp_path: Path
+    ) -> None:
+        assert foreground_seconds("input") == GATE_WORK_SECONDS
+        sync_seen: list[int] = []
+        async_seen: list[int] = []
+
+        @on(Event.UserPromptSubmit)
+        def sync_float(evt: UserPromptSubmitEvent) -> HookResult:
+            sync_seen.append(len(evt.ctx.t))
+            return evt.warn("SYNC_RAN")
+
+        @on(Event.UserPromptSubmit, async_=True)
+        def async_record(evt: UserPromptSubmitEvent) -> None:
+            async_seen.append(len(evt.ctx.t))
+
+        snapshot = SimpleNamespace(state=current_state(), tools={}, discovery_stdout="", discovery_stderr="")
+        registry = SimpleNamespace(get=lambda *, stale_after=None: snapshot)
+        runtime = ProductRuntime(registry_factory=lambda _: registry, install_writer=False)
+        pi_env = dict(os.environ) | {"CAPT_HOOK_PROVIDER": "pi", "PI_PROJECT_DIR": str(tmp_path)}
+        deadline = int(time.time() * 1000) + 30_000
+
+        def send(req_id: int, event: str, payload: dict[str, Any]) -> dict[str, Any]:
+            out, bg = runtime.dispatch(
+                EventRequest(
+                    id=req_id,
+                    event=event,
+                    root=str(tmp_path),
+                    cwd=str(tmp_path),
+                    env=pi_env,
+                    payload_raw=json.dumps(payload),
+                    client_pid=0,
+                    client_ppid=0,
+                    deadline_unix_ms=deadline,
+                )
+            )
+            if bg is not None:
+                bg()
+            return json.loads(out.stdout)
+
+        try:
+            missed_base = {
+                "session_id": "pi-missed-1",
+                "transcript_path": str(tmp_path / "missed.jsonl"),
+                "cwd": str(tmp_path),
+            }
+            call = adapter_for("pi").to_v1_request(
+                "input", missed_base | {"text": "hello", "startup_unborn": True}, root=str(tmp_path)
+            )
+            assert call.startup_unborn is True
+            assert_v1_schema(call.request)
+
+            first = send(1, "input", missed_base | {"text": "hello", "startup_unborn": True})
+            assert first["type"] == "prompt.submit.ok"
+            assert first["additional_context"] == "SYNC_RAN"
+            assert "system_message" not in first
+            assert sync_seen == [0]
+            assert async_seen == [0]
+
+            later = send(2, "input", missed_base | {"text": "again", "startup_unborn": True})
+            assert "sync_float" in later.get("system_message", "")
+            assert sync_seen == [0]
+            assert async_seen == [0]
+
+            resume_base = {
+                "session_id": "pi-resume-1",
+                "transcript_path": str(tmp_path / "resume.jsonl"),
+                "cwd": str(tmp_path),
+            }
+            assert send(3, "session_start", resume_base | {"reason": "resume"})["type"] == "session.start.ok"
+            resumed = send(4, "input", resume_base | {"text": "hello", "startup_unborn": True})
+            assert "sync_float" in resumed.get("system_message", "")
+            assert sync_seen == [0]
+
+            missed_resume_base = {
+                "session_id": "pi-resume-2",
+                "transcript_path": str(tmp_path / "resume-missed.jsonl"),
+                "cwd": str(tmp_path),
+            }
+            missed_resume = send(5, "input", missed_resume_base | {"text": "hello"})
+            assert "sync_float" in missed_resume.get("system_message", "")
+            later_after_resume = send(6, "input", missed_resume_base | {"text": "again", "startup_unborn": True})
+            assert "sync_float" in later_after_resume.get("system_message", "")
+            assert sync_seen == [0]
         finally:
             runtime.close()
 

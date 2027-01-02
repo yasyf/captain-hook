@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { userInfo } from "node:os";
 import { join } from "node:path";
@@ -9,12 +9,20 @@ const HOST_SCHEMA = "captain-hook.host.v2";
 const MISMATCH_PREFIX = "capt-hook protocol mismatch";
 const HDR_LEN = 32;
 const TIMEOUT_MS = 2_000;
+const LAUNCH_TIMEOUT_MS = 15_000;
 const DRAIN = new Error("daemon draining");
 const EDIT_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit"]);
 const TOOL_ACTIONS = new Set(["allow", "block", "ask", "rewrite"]);
+const HISTORY_ENTRIES = new Set(["message", "compaction", "branch_summary"]);
 const SCOPED_ENV_RE =
   /^((XDG_(CACHE|STATE)_HOME|CEREBRAS_API_KEY|AI_AGENT)$|(CAPT_HOOK|CAPTAIN_HOOK|HOOKS|PI)_)/;
 const permissionMode = () => process.env.PI_CC_PERMISSION_MODE?.trim() || undefined;
+const timeoutFor = (event: string) =>
+  event === "session_start" || event === "input" ? LAUNCH_TIMEOUT_MS : TIMEOUT_MS;
+const isUnborn = (ctx: ExtensionContext, file?: string): boolean =>
+  !!file &&
+  !existsSync(file) &&
+  !(ctx.sessionManager.getEntries?.() ?? []).some((e) => HISTORY_ENTRIES.has(e.type));
 const formatErr = (e: { code?: string; message?: string }) =>
   [e.code, e.message].filter(Boolean).join(": ") || "daemon error";
 
@@ -115,6 +123,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
   let mismatchErr: Error | null = null;
   let warnedMismatch: string | null = null;
   let nextId = 0n;
+  let missedStartup: [string, string] | null = null;
   const pending = new Map<bigint, [(r: WireResp) => void, (e: Error) => void]>();
   const pendingMessages: string[] = [];
   const toolNotes = new Map<string, string>();
@@ -142,7 +151,12 @@ export default function captHookExtension(pi: ExtensionAPI): void {
       sock = s;
       let session: Buffer | null = null;
       let buf = Buffer.alloc(0);
+      const handshakeTimer = setTimeout(
+        () => fail(new Error(`capt-hookd timeout after ${TIMEOUT_MS}ms`)),
+        TIMEOUT_MS,
+      ).unref();
       const fail = (err: Error) => {
+        clearTimeout(handshakeTimer);
         if (sock === s) reset(err);
         reject(err);
       };
@@ -163,6 +177,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
               if (mismatch) {
                 if (ack.rejected || !ack.session) return fail(mismatch);
                 session = Buffer.from(ack.session, "base64");
+                clearTimeout(handshakeTimer);
                 if (sock === s) {
                   connectP = null;
                   mismatchErr = mismatch;
@@ -178,6 +193,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
               const missing = checkAckVersion(ack, true);
               if (missing) return fail(missing);
               session = Buffer.from(ack.session, "base64");
+              clearTimeout(handshakeTimer);
               if (sock === s) connectP = mismatchErr = warnedMismatch = null;
               if (!pending.size) s.unref();
               resolve(s);
@@ -223,9 +239,11 @@ export default function captHookExtension(pi: ExtensionAPI): void {
     raw: unknown,
     ctx: ExtensionContext,
   ): Promise<DispatchResult> => {
+    if (event !== "session_start") missedStartup = null;
     const file = ctx.sessionManager.getSessionFile();
     const mode = permissionMode();
-    const deadlineMs = Date.now() + TIMEOUT_MS;
+    const timeoutMs = timeoutFor(event);
+    const deadlineMs = Date.now() + timeoutMs;
     const reqBuf = Buffer.from(
       JSON.stringify({
         schema: 1,
@@ -246,8 +264,8 @@ export default function captHookExtension(pi: ExtensionAPI): void {
       }),
     );
     const timer = setTimeout(
-      () => reset(new Error(`capt-hookd timeout after ${TIMEOUT_MS}ms`)),
-      TIMEOUT_MS,
+      () => reset(new Error(`capt-hookd timeout after ${timeoutMs}ms`)),
+      timeoutMs,
     ).unref();
     try {
       const resp = await sendOnce(reqBuf, deadlineMs).catch((err) => {
@@ -299,14 +317,28 @@ export default function captHookExtension(pi: ExtensionAPI): void {
   pi.on("session_start", async (event, ctx) => {
     toolNotes.clear();
     pendingMessages.length = 0;
-    process.env.PI_SESSION_ID = ctx.sessionManager.getSessionId();
-    const { reply } = await dispatch("session_start", event, ctx);
+    missedStartup = null;
+    const sid = ctx.sessionManager.getSessionId();
+    const file = ctx.sessionManager.getSessionFile();
+    const unborn = event.reason === "startup" && isUnborn(ctx, file);
+    process.env.PI_SESSION_ID = sid;
+    const { reply, error } = await dispatch("session_start", event, ctx);
+    if (error && unborn && file) missedStartup = [sid, file];
     if (reply?.env) Object.assign(process.env, reply.env);
     if (reply?.additional_context) pendingMessages.push(reply.additional_context);
   });
 
   pi.on("input", async (event, ctx) => {
-    const { reply } = await dispatch("input", event, ctx);
+    const missed = missedStartup;
+    missedStartup = null;
+    const file = ctx.sessionManager.getSessionFile();
+    const startupUnborn =
+      !!missed &&
+      missed[0] === ctx.sessionManager.getSessionId() &&
+      missed[1] === file &&
+      isUnborn(ctx, file);
+    const payload = startupUnborn ? { ...event, startup_unborn: true } : event;
+    const { reply } = await dispatch("input", payload, ctx);
     if (!reply) return;
     if (reply.action === "block") {
       ctx.ui.notify(reply.reason || "Blocked by capt-hook", "warning");
