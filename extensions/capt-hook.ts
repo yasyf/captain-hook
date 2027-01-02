@@ -3,6 +3,7 @@ import { createConnection, type Socket } from "node:net";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import GUARD from "../internal/wireproto/guard.json" with { type: "json" };
 
 const PROTO_V = 3;
 const HOST_SCHEMA = "captain-hook.host.v2";
@@ -10,15 +11,17 @@ const MISMATCH_PREFIX = "capt-hook protocol mismatch";
 const HDR_LEN = 32;
 const TIMEOUT_MS = 2_000;
 const LAUNCH_TIMEOUT_MS = 15_000;
-const DRAIN = new Error("daemon draining");
+class GuardUnavailable extends Error {}
+const DRAIN = new GuardUnavailable("daemon draining");
 const EDIT_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit"]);
 const TOOL_ACTIONS = new Set(["allow", "block", "ask", "rewrite"]);
+const QUOTING_RE = new RegExp(GUARD.quoting, "g");
 const HISTORY_RE = /^(message|compaction|branch_summary)$/;
 const SCOPED_ENV_RE =
   /^((XDG_(CACHE|STATE)_HOME|CEREBRAS_API_KEY|AI_AGENT)$|(CAPT_HOOK|CAPTAIN_HOOK|HOOKS|PI)_)/;
 const permissionMode = () => process.env.PI_CC_PERMISSION_MODE?.trim() || undefined;
 const chErr = (msg: string) => new Error(`capt-hook error: ${msg}`);
-const timeoutErr = (ms: number) => new Error(`capt-hookd timeout after ${ms}ms`);
+const timeoutErr = (ms: number) => new GuardUnavailable(`capt-hookd timeout after ${ms}ms`);
 const formatErr = (e: { code?: string; message?: string }) =>
   [e.code, e.message].filter(Boolean).join(": ") || "daemon error";
 const unbornFile = (ctx: ExtensionContext, f = ctx.sessionManager.getSessionFile()) => {
@@ -50,14 +53,13 @@ type V1Reply = {
   system_message?: string;
   env?: Record<string, string>;
 };
-type DispatchResult = { reply: V1Reply; error?: undefined } | { reply?: undefined; error: string };
 
 function checkAckVersion(ack: WireResp, requirePresent: boolean): Error | null {
   const protoBad = ack.protocol !== undefined ? ack.protocol !== PROTO_V : requirePresent;
   const schemaBad = ack.schema !== undefined ? ack.schema !== HOST_SCHEMA : requirePresent;
   if (!protoBad && !schemaBad) return null;
   const got = `${ack.schema ?? "unknown"} (protocol ${ack.protocol ?? "unknown"})`;
-  return new Error(
+  return new GuardUnavailable(
     `${MISMATCH_PREFIX}: daemon speaks ${got}, extension requires ${HOST_SCHEMA} (protocol ${PROTO_V})`,
   );
 }
@@ -106,7 +108,7 @@ export function decodeFrame(body: Buffer): { kind: number; id: bigint; payload: 
     throw chErr("invalid daemonkit frame");
   const proto = body.readUInt16BE(4);
   if (proto !== PROTO_V)
-    throw new Error(
+    throw new GuardUnavailable(
       `${MISMATCH_PREFIX}: daemon speaks protocol ${proto}, extension requires protocol ${PROTO_V}`,
     );
   const start = HDR_LEN + body.readUInt16BE(28) + body.readUInt16BE(30);
@@ -140,7 +142,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
     if (connectP) return connectP;
     if (sock) return Promise.resolve(sock);
     const sockPath = findSocketPath();
-    if (!sockPath) return Promise.reject(new Error("capt-hookd socket not found"));
+    if (!sockPath) return Promise.reject(new GuardUnavailable("capt-hookd socket not found"));
     return (connectP = new Promise<Socket>((resolve, reject) => {
       const s = createConnection(sockPath);
       sock = s;
@@ -181,7 +183,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
               if (mismatch) return reject(mismatch);
               resolve(s);
             } else if (frame.kind === 8) {
-              return fail(new Error("daemon goaway"));
+              return fail(new GuardUnavailable("daemon goaway"));
             } else if (frame.kind === 4) {
               const resp = JSON.parse(frame.payload.toString()) as WireResp;
               if (resp.ack && sock === s) s.write(encodePacket(10, session, frame.id));
@@ -192,8 +194,8 @@ export default function captHookExtension(pi: ExtensionAPI): void {
           fail(err instanceof Error ? err : new Error(String(err)));
         }
       });
-      s.on("error", fail);
-      s.on("close", () => fail(new Error("daemon socket closed")));
+      s.on("error", (err) => fail(new GuardUnavailable(err.message)));
+      s.on("close", () => fail(new GuardUnavailable("daemon socket closed")));
     }));
   };
 
@@ -222,7 +224,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
     raw: unknown,
     ctx: ExtensionContext,
     timeoutMs = event === "session_start" ? LAUNCH_TIMEOUT_MS : TIMEOUT_MS,
-  ): Promise<DispatchResult> => {
+  ) => {
     if (event !== "session_start") launch = null;
     const deadlineMs = Date.now() + timeoutMs;
     const reqBuf = Buffer.from(
@@ -272,18 +274,15 @@ export default function captHookExtension(pi: ExtensionAPI): void {
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       const mismatch = detail.startsWith(MISMATCH_PREFIX);
-      const msg =
-        mismatch || detail.startsWith("capt-hook ")
-          ? detail
-          : err instanceof SyntaxError
-            ? `capt-hook error: invalid daemon JSON: ${detail}`
-            : `guard unavailable: ${detail}`;
+      const msg = detail.startsWith("capt-hook ")
+        ? detail
+        : `${err instanceof GuardUnavailable ? "guard unavailable" : "capt-hook error"}: ${detail}`;
       if (!mismatch || warnedMismatch !== msg) {
         if (mismatch) warnedMismatch = msg;
         process.stderr.write(`${msg}\n`);
         ctx.ui.notify(msg, "warning");
       }
-      return { error: msg };
+      return { error: msg, outage: err instanceof GuardUnavailable };
     } finally {
       clearTimeout(timer);
     }
@@ -305,8 +304,7 @@ export default function captHookExtension(pi: ExtensionAPI): void {
     launch = null;
     const m = cur?.missed;
     if (m && m[0] === ctx.sessionManager.getSessionId() && m[1] === unbornFile(ctx)) {
-      const { error } = await dispatch("session_start", m[2], ctx);
-      if (error?.startsWith("guard unavailable:")) return;
+      if ((await dispatch("session_start", m[2], ctx)).outage) return;
     }
     const { reply } = await dispatch("input", event, ctx, cur ? LAUNCH_TIMEOUT_MS : TIMEOUT_MS);
     if (!reply) return;
@@ -326,7 +324,11 @@ export default function captHookExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("tool_call", async (event, ctx) => {
-    const { reply, error } = await dispatch("tool_call", event, ctx);
+    const { reply, error, outage } = await dispatch("tool_call", event, ctx);
+    const call = JSON.stringify([event.toolName, event.input]).replace(/\\[nrt]/g, " ");
+    const text = Object.entries(GUARD.folds).reduce((s, [k, v]) => s.replaceAll(k, v), call);
+    const guarded = new RegExp(GUARD.guarded, "i").test(text.replace(QUOTING_RE, ""));
+    if (outage && !guarded) return void toolNotes.set(event.toolCallId, `${error}; ran unchecked`);
     if (error) return { block: true, reason: error };
     const reason = reply.reason || "Blocked by capt-hook";
     if (reply.action === "block") return { block: true, reason };
@@ -336,9 +338,8 @@ export default function captHookExtension(pi: ExtensionAPI): void {
         mode === "bypassPermissions" ||
         (mode === "acceptEdits" && EDIT_TOOLS.has(event.toolName.toLowerCase()));
       const canAsk = mode !== "dontAsk" && ctx.hasUI && ctx.mode !== "rpc";
-      if (!bypass && (!canAsk || !(await ctx.ui.confirm("capt-hook", reason)))) {
+      if (!bypass && (!canAsk || !(await ctx.ui.confirm("capt-hook", reason))))
         return { block: true, reason };
-      }
     }
     if (reply.action === "rewrite" && reply.updated_input) {
       const inp = event.input as Record<string, unknown>;
